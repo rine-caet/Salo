@@ -6,6 +6,9 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   server-linux-x86_64:
     runs-on: ubuntu-22.04
@@ -20,9 +23,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
       - run: pnpm --dir web install && pnpm --dir web run build
       - run: cargo build --release -p salo-server
+      - run: cargo build --release --manifest-path crates/salo-control/Cargo.toml
+      - run: ./deploy/pack-bundle.sh --include-binary
       - run: cp target/release/salo-server salo-server-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salo-server-bundle
+          path: salo-server-bundle.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: salo-server-linux-x86_64
@@ -98,19 +110,68 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
       - run: pnpm --dir web install && pnpm --dir web run build
-      - run: cargo install tauri-cli --version "^2" --locked
-      - run: |
+      - env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
           export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
           rm -rf src-tauri/gen/android
-          cargo tauri android init --ci
+          ./web/node_modules/.bin/tauri android init --ci
           git checkout -- \
             src-tauri/gen/android/app/proguard-rules.pro \
             src-tauri/gen/android/app/src/main/AndroidManifest.xml \
             src-tauri/gen/android/app/src/main/java/app/salo/tracker/MainActivity.kt
-          cargo tauri android build --apk
+          ./web/node_modules/.bin/tauri android build --apk --target aarch64 --target armv7
+
+          UNSIGNED="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          KEYSTORE="/tmp/salo-release.keystore"
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-salo}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            KS_PASS="salo-release-key"
+            KEY_ALIAS="salo"
+            KEY_PASS="salo-release-key"
+            keytool -genkeypair -v -keystore "$KEYSTORE" -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=Salo Self-Hosted, OU=Salo, O=Salo, L=Local, ST=Local, C=US"
+          fi
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$UNSIGNED" /tmp/salo-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out salo-android.apk \
+            /tmp/salo-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose salo-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: salo-android-apk
-          path: src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
+          path: salo-android.apk
+
+  publish-release:
+    needs: [server-linux-x86_64, server-linux-aarch64, android-apk]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/salo-server-bundle.tar.gz
+            release-assets/salo-android.apk
+            release-assets/salo-server-linux-x86_64
+            release-assets/salo-server-linux-aarch64
