@@ -1,0 +1,44 @@
+# Rust & Caches
+/target
+/crates/*/target
+/src-tauri/target
+
+# Generated Android build trees (keep customized manifest, MainActivity & ProGuard rules)
+/src-tauri/gen/*
+!/src-tauri/gen/android/
+/src-tauri/gen/android/*
+!/src-tauri/gen/android/app/
+/src-tauri/gen/android/app/*
+!/src-tauri/gen/android/app/proguard-rules.pro
+!/src-tauri/gen/android/app/src/
+/src-tauri/gen/android/app/src/*
+!/src-tauri/gen/android/app/src/main/
+/src-tauri/gen/android/app/src/main/*
+!/src-tauri/gen/android/app/src/main/AndroidManifest.xml
+!/src-tauri/gen/android/app/src/main/java/
+/src-tauri/gen/android/app/src/main/java/*
+!/src-tauri/gen/android/app/src/main/java/app/
+/src-tauri/gen/android/app/src/main/java/app/*
+!/src-tauri/gen/android/app/src/main/java/app/salo/
+/src-tauri/gen/android/app/src/main/java/app/salo/*
+!/src-tauri/gen/android/app/src/main/java/app/salo/tracker/
+/src-tauri/gen/android/app/src/main/java/app/salo/tracker/*
+!/src-tauri/gen/android/app/src/main/java/app/salo/tracker/MainActivity.kt
+
+# Release artifacts & packages
+*.apk
+*.apk.idsig
+salo-server-bundle*.tar.gz
+/web/node_modules
+/web/dist
+
+# Runtime data, databases, secrets & keys
+/data/*
+!/data/.gitkeep
+*.db*
+*.keystore
+*.keystore.*
+keystore.properties
+.jwt_secret
+.env
+*.log

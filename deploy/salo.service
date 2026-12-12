@@ -1,0 +1,24 @@
+[Unit]
+Description=Salo Self-Hosted Calorie & Nutrition Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=salo
+Group=salo
+WorkingDirectory=/var/lib/salo
+EnvironmentFile=-/etc/salo/salo.env
+ExecStart=/usr/local/bin/salo-server
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/salo
+
+[Install]
+WantedBy=multi-user.target

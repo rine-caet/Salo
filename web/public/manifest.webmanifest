@@ -1,0 +1,17 @@
+{
+  "name": "Salo",
+  "short_name": "Salo",
+  "description": "Privacy-first self-hosted calorie and nutrition tracker",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e8e0d8",
+  "theme_color": "#e8e0d8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

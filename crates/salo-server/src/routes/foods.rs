@@ -1,0 +1,523 @@
+//! Food search, barcode lookup, external caching, and custom food CRUD.
+
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::Json;
+use chrono::Utc;
+use salo_core::{validate_nutrients_per_100, BaseUnit, FoodPortion, FoodSource, NutrientsPer100};
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqlitePool};
+use uuid::Uuid;
+
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::providers::web_import::{self, ImportedNutritionPreview};
+use crate::providers::{cache_external_foods, openfoodfacts, usda};
+use crate::routes::settings::get_effective_usda_key;
+use crate::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: Option<String>,
+    pub include_external: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FoodDto {
+    pub id: String,
+    pub source: String,
+    pub barcode: Option<String>,
+    pub name: String,
+    pub brand: Option<String>,
+    pub base_unit: String,
+    pub owner_user_id: Option<String>,
+    pub nutrients_per_100: NutrientsPer100,
+    pub portions: Vec<FoodPortion>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCustomFoodRequest {
+    pub name: String,
+    pub brand: Option<String>,
+    pub barcode: Option<String>,
+    pub base_unit: BaseUnit,
+    pub nutrients_per_100: NutrientsPer100,
+    #[serde(default)]
+    pub portions: Vec<FoodPortion>,
+}
+
+/// Searches local SQLite FTS5 catalog and optionally proxies Open Food Facts + USDA.
+pub async fn search_foods(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Query(params): Query<SearchQuery>,
+) -> AppResult<Json<Vec<FoodDto>>> {
+    let raw_q = params.q.unwrap_or_default();
+    let trimmed = raw_q.trim();
+
+    if trimmed.is_empty() {
+        let initial = fetch_foods_default(&state.pool, &auth.user_id, 40).await?;
+        return Ok(Json(initial));
+    }
+
+    let mut local = search_local_fts(&state.pool, &auth.user_id, trimmed, 25).await?;
+    let include_external = params.include_external.unwrap_or(true);
+
+    if include_external && state.config.external_lookups && trimmed.len() >= 2 && local.len() < 8 {
+        let usda_key = get_effective_usda_key(&state.pool, &state.config).await;
+        let (off_items, usda_items) = tokio::join!(
+            openfoodfacts::search_products(&state.http, trimmed, 8),
+            usda::search_foods(&state.http, &usda_key, trimmed, 8)
+        );
+        let mut combined = off_items;
+        combined.extend(usda_items);
+        if !combined.is_empty() {
+            if let Err(err) = cache_external_foods(&state.pool, &combined).await {
+                tracing::warn!(error = %err, "failed to cache external food results");
+            } else {
+                local = search_local_fts(&state.pool, &auth.user_id, trimmed, 30).await?;
+            }
+        }
+    }
+
+    Ok(Json(local))
+}
+
+/// Explicitly queries Open Food Facts & USDA FoodData Central regardless of local matches.
+pub async fn search_online_foods(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Query(params): Query<SearchQuery>,
+) -> AppResult<Json<Vec<FoodDto>>> {
+    let trimmed = params.q.unwrap_or_default().trim().to_string();
+    if trimmed.len() < 2 || !state.config.external_lookups {
+        return Ok(Json(Vec::new()));
+    }
+
+    let usda_key = get_effective_usda_key(&state.pool, &state.config).await;
+    let (off_items, usda_items) = tokio::join!(
+        openfoodfacts::search_products(&state.http, &trimmed, 12),
+        usda::search_foods(&state.http, &usda_key, &trimmed, 12)
+    );
+
+    let mut combined = off_items;
+    combined.extend(usda_items);
+    if combined.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+
+    let ids: Vec<String> = combined.iter().map(|i| i.id.clone()).collect();
+    if let Err(err) = cache_external_foods(&state.pool, &combined).await {
+        tracing::warn!(error = %err, "failed to cache online search foods");
+        return Ok(Json(Vec::new()));
+    }
+
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        r#"
+        SELECT id, source, barcode, name, brand, base_unit, owner_user_id,
+               kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+               fiber_per_100, sugar_per_100, sodium_mg_per_100
+        FROM foods
+        WHERE id IN ({placeholders})
+        "#
+    );
+    let mut query = sqlx::query(&sql);
+    for id in &ids {
+        query = query.bind(id);
+    }
+    let rows = query.fetch_all(&state.pool).await?;
+    let mut hydrated = hydrate_food_rows(&state.pool, rows).await?;
+
+    // Preserve interleaved provider order where possible
+    let order: HashMap<String, usize> = ids
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    hydrated.sort_by_key(|f| order.get(&f.id).copied().unwrap_or(usize::MAX));
+
+    Ok(Json(hydrated))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportUrlRequest {
+    pub url: String,
+}
+
+/// Anonymously fetches a public webpage and extracts structured nutrition metadata.
+pub async fn import_food_url(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<ImportUrlRequest>,
+) -> AppResult<Json<ImportedNutritionPreview>> {
+    let preview = web_import::fetch_and_extract(&state.http, &req.url).await?;
+    Ok(Json(preview))
+}
+
+/// Resolves a barcode from local cache first, falling back to Open Food Facts.
+pub async fn lookup_barcode(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> AppResult<Json<FoodDto>> {
+    let trimmed = code.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::BadRequest("barcode cannot be empty".to_string()));
+    }
+
+    if let Some(food) = find_by_barcode(&state.pool, &auth.user_id, trimmed).await? {
+        return Ok(Json(food));
+    }
+
+    if state.config.external_lookups {
+        if let Some(external) = openfoodfacts::lookup_barcode(&state.http, trimmed).await {
+            cache_external_foods(&state.pool, &[external]).await?;
+            if let Some(food) = find_by_barcode(&state.pool, &auth.user_id, trimmed).await? {
+                return Ok(Json(food));
+            }
+        }
+    }
+
+    Err(AppError::NotFound(format!(
+        "no product found for barcode '{trimmed}'"
+    )))
+}
+
+/// Returns the user's most recently logged distinct foods for fast 1-tap logging.
+pub async fn recent_foods(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<FoodDto>>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT f.id, f.source, f.barcode, f.name, f.brand, f.base_unit, f.owner_user_id,
+               f.kcal_per_100, f.protein_per_100, f.carbs_per_100, f.fat_per_100,
+               f.fiber_per_100, f.sugar_per_100, f.sodium_mg_per_100
+        FROM foods f
+        JOIN (
+            SELECT food_id, MAX(created_at) AS last_used
+            FROM diary_entries
+            WHERE user_id = ? AND deleted_at IS NULL AND food_id IS NOT NULL
+            GROUP BY food_id
+            ORDER BY last_used DESC
+            LIMIT 20
+        ) recent ON recent.food_id = f.id
+        ORDER BY recent.last_used DESC
+        "#,
+    )
+    .bind(&auth.user_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let items = hydrate_food_rows(&state.pool, rows).await?;
+    Ok(Json(items))
+}
+
+/// Creates a custom user-owned food or drink item.
+pub async fn create_custom_food(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<CreateCustomFoodRequest>,
+) -> AppResult<Json<FoodDto>> {
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("food name is required".to_string()));
+    }
+    validate_nutrients_per_100(&req.nutrients_per_100)?;
+
+    let food_id = format!("cust_{}", Uuid::new_v4().simple());
+    let base_unit = match req.base_unit {
+        BaseUnit::Gram => "gram",
+        BaseUnit::Milliliter => "milliliter",
+    };
+    let source = match FoodSource::Custom {
+        FoodSource::Custom => "custom",
+        _ => "custom",
+    };
+    let barcode = req
+        .barcode
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(ToString::to_string);
+    let brand = req
+        .brand
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(ToString::to_string);
+    let now = Utc::now().to_rfc3339();
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        r#"
+        INSERT INTO foods (
+            id, source, external_id, barcode, name, brand, owner_user_id,
+            base_unit, kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+            fiber_per_100, sugar_per_100, sodium_mg_per_100, cached_at
+        )
+        VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(&food_id)
+    .bind(source)
+    .bind(&barcode)
+    .bind(&name)
+    .bind(&brand)
+    .bind(&auth.user_id)
+    .bind(base_unit)
+    .bind(req.nutrients_per_100.kcal)
+    .bind(req.nutrients_per_100.protein_g)
+    .bind(req.nutrients_per_100.carbs_g)
+    .bind(req.nutrients_per_100.fat_g)
+    .bind(req.nutrients_per_100.fiber_g)
+    .bind(req.nutrients_per_100.sugar_g)
+    .bind(req.nutrients_per_100.sodium_mg)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        if e.to_string().contains("UNIQUE") {
+            AppError::Conflict("a food with this barcode already exists".to_string())
+        } else {
+            AppError::Sqlx(e)
+        }
+    })?;
+
+    for (idx, p) in req.portions.iter().enumerate() {
+        if p.gram_weight <= 0.0 || !p.gram_weight.is_finite() {
+            return Err(AppError::BadRequest(
+                "portion gram_weight must be positive".to_string(),
+            ));
+        }
+        let pid = format!("{food_id}_p{idx}");
+        sqlx::query("INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)")
+            .bind(pid)
+            .bind(&food_id)
+            .bind(p.label.trim())
+            .bind(p.gram_weight)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+
+    let created = find_food_by_id(&state.pool, &auth.user_id, &food_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("failed to reload created food".to_string()))?;
+    Ok(Json(created))
+}
+
+/// Deletes a custom food owned by the current user.
+pub async fn delete_custom_food(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    let res = sqlx::query(
+        "DELETE FROM foods WHERE id = ? AND owner_user_id = ? AND source = 'custom'",
+    )
+    .bind(&id)
+    .bind(&auth.user_id)
+    .execute(&state.pool)
+    .await?;
+
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("custom food not found".to_string()));
+    }
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+/// Loads a food item accessible to `user_id` (shared or owned).
+pub async fn find_food_by_id(
+    pool: &SqlitePool,
+    user_id: &str,
+    food_id: &str,
+) -> AppResult<Option<FoodDto>> {
+    let row = sqlx::query(
+        r#"
+        SELECT id, source, barcode, name, brand, base_unit, owner_user_id,
+               kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+               fiber_per_100, sugar_per_100, sodium_mg_per_100
+        FROM foods
+        WHERE id = ? AND (owner_user_id IS NULL OR owner_user_id = ?)
+        "#,
+    )
+    .bind(food_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    let mut items = hydrate_food_rows(pool, vec![r]).await?;
+    Ok(items.pop())
+}
+
+async fn find_by_barcode(
+    pool: &SqlitePool,
+    user_id: &str,
+    barcode: &str,
+) -> AppResult<Option<FoodDto>> {
+    let row = sqlx::query(
+        r#"
+        SELECT id, source, barcode, name, brand, base_unit, owner_user_id,
+               kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+               fiber_per_100, sugar_per_100, sodium_mg_per_100
+        FROM foods
+        WHERE barcode = ? AND (owner_user_id IS NULL OR owner_user_id = ?)
+        "#,
+    )
+    .bind(barcode)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    let mut items = hydrate_food_rows(pool, vec![r]).await?;
+    Ok(items.pop())
+}
+
+async fn fetch_foods_default(
+    pool: &SqlitePool,
+    user_id: &str,
+    limit: i64,
+) -> AppResult<Vec<FoodDto>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, source, barcode, name, brand, base_unit, owner_user_id,
+               kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+               fiber_per_100, sugar_per_100, sodium_mg_per_100
+        FROM foods
+        WHERE owner_user_id IS NULL OR owner_user_id = ?
+        ORDER BY CASE source WHEN 'recipe' THEN 0 WHEN 'custom' THEN 1 WHEN 'seed' THEN 2 ELSE 3 END, name ASC
+        LIMIT ?
+        "#,
+    )
+    .bind(user_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+
+    hydrate_food_rows(pool, rows).await
+}
+
+async fn search_local_fts(
+    pool: &SqlitePool,
+    user_id: &str,
+    query: &str,
+    limit: i64,
+) -> AppResult<Vec<FoodDto>> {
+    // Build prefix-friendly FTS5 query tokens (e.g., "pork sini" -> "pork* sini*").
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("{t}*"))
+        .collect();
+
+    let rows = if tokens.is_empty() {
+        let like_pattern = format!("%{query}%");
+        sqlx::query(
+            r#"
+            SELECT id, source, barcode, name, brand, base_unit, owner_user_id,
+                   kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+                   fiber_per_100, sugar_per_100, sodium_mg_per_100
+            FROM foods
+            WHERE (owner_user_id IS NULL OR owner_user_id = ?)
+              AND (name LIKE ? OR COALESCE(brand, '') LIKE ? OR COALESCE(barcode, '') = ?)
+            LIMIT ?
+            "#,
+        )
+        .bind(user_id)
+        .bind(&like_pattern)
+        .bind(&like_pattern)
+        .bind(query)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?
+    } else {
+        let fts_expr = tokens.join(" ");
+        sqlx::query(
+            r#"
+            SELECT f.id, f.source, f.barcode, f.name, f.brand, f.base_unit, f.owner_user_id,
+                   f.kcal_per_100, f.protein_per_100, f.carbs_per_100, f.fat_per_100,
+                   f.fiber_per_100, f.sugar_per_100, f.sodium_mg_per_100
+            FROM foods_fts fts
+            JOIN foods f ON f.id = fts.food_id
+            WHERE foods_fts MATCH ?
+              AND (f.owner_user_id IS NULL OR f.owner_user_id = ?)
+            ORDER BY CASE f.source WHEN 'recipe' THEN 0 WHEN 'custom' THEN 1 WHEN 'seed' THEN 2 ELSE 3 END, rank
+            LIMIT ?
+            "#,
+        )
+        .bind(&fts_expr)
+        .bind(user_id)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?
+    };
+
+    hydrate_food_rows(pool, rows).await
+}
+
+async fn hydrate_food_rows(
+    pool: &SqlitePool,
+    rows: Vec<sqlx::sqlite::SqliteRow>,
+) -> AppResult<Vec<FoodDto>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT food_id, label, gram_weight FROM food_portions WHERE food_id IN ({placeholders})"
+    );
+    let mut query = sqlx::query(&sql);
+    for id in &ids {
+        query = query.bind(id);
+    }
+    let portion_rows = query.fetch_all(pool).await?;
+
+    let mut portions_map: HashMap<String, Vec<FoodPortion>> = HashMap::new();
+    for pr in portion_rows {
+        let fid: String = pr.get("food_id");
+        portions_map.entry(fid).or_default().push(FoodPortion {
+            label: pr.get("label"),
+            gram_weight: pr.get("gram_weight"),
+        });
+    }
+
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let id: String = r.get("id");
+            let portions = portions_map.remove(&id).unwrap_or_default();
+            FoodDto {
+                id,
+                source: r.get("source"),
+                barcode: r.get("barcode"),
+                name: r.get("name"),
+                brand: r.get("brand"),
+                base_unit: r.get("base_unit"),
+                owner_user_id: r.get("owner_user_id"),
+                nutrients_per_100: NutrientsPer100 {
+                    kcal: r.get("kcal_per_100"),
+                    protein_g: r.get("protein_per_100"),
+                    carbs_g: r.get("carbs_per_100"),
+                    fat_g: r.get("fat_per_100"),
+                    fiber_g: r.get("fiber_per_100"),
+                    sugar_g: r.get("sugar_per_100"),
+                    sodium_mg: r.get("sodium_mg_per_100"),
+                },
+                portions,
+            }
+        })
+        .collect())
+}

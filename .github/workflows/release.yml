@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  server-linux-x86_64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm --dir web install && pnpm --dir web run build
+      - run: cargo build --release -p salo-server
+      - run: cp target/release/salo-server salo-server-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salo-server-linux-x86_64
+          path: salo-server-linux-x86_64
+
+  server-linux-aarch64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - run: pnpm --dir web install && pnpm --dir web run build
+      - env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --target aarch64-unknown-linux-gnu -p salo-server
+      - run: cp target/aarch64-unknown-linux-gnu/release/salo-server salo-server-linux-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salo-server-linux-aarch64
+          path: salo-server-linux-aarch64
+
+  desktop-apps:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: pnpm --dir web install
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: .
+          uploadPlainBinary: true
+
+  android-apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - run: pnpm --dir web install && pnpm --dir web run build
+      - run: cargo install tauri-cli --version "^2" --locked
+      - run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973"
+          export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          cargo tauri android init --ci
+          python3 -c 'p="src-tauri/gen/android/app/src/main/AndroidManifest.xml"; s=open(p).read().replace("${usesCleartextTraffic}", "true"); open(p,"w").write(s if "usesCleartextTraffic" in s else s.replace("<application","<application android:usesCleartextTraffic=\"true\"",1))'
+          cargo tauri android build --apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salo-android-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk

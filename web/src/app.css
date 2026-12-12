@@ -1,0 +1,218 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  --bg-outer: #ddd4ca;
+  --bg-app: #e8e0d8;
+  --bg-card: #f5f1ec;
+  --bg-card-2: #e5dbd0;
+  --bg-input: #efe9e2;
+  --border: #c2b6a9;
+  --text: #2f221c;
+  --text-muted: #6b5b51;
+  --text-dim: #8c7b70;
+  --accent: #7d2b2b;
+  --on-accent: #f5f1ec;
+  --accent-soft: rgba(125, 43, 43, 0.12);
+  --green: #306c4c;
+  --green-soft: rgba(48, 108, 76, 0.13);
+  --amber: #ab5807;
+  --amber-soft: rgba(171, 88, 7, 0.13);
+  --rose: #b34040;
+  --rose-soft: rgba(179, 64, 64, 0.13);
+  --purple: #6b4c6e;
+  --purple-soft: rgba(107, 76, 110, 0.13);
+  --teal: #2e6a63;
+  --shadow: 0 24px 60px rgba(47, 34, 28, 0.14);
+  --nav-h: 64px;
+  --radius: 18px;
+}
+
+[data-theme="dark"] {
+  --bg-outer: #141110;
+  --bg-app: #1c1816;
+  --bg-card: #26201d;
+  --bg-card-2: #312925;
+  --bg-input: #201b18;
+  --border: #4d423b;
+  --text: #efe7de;
+  --text-muted: #b6a699;
+  --text-dim: #8b7b6f;
+  --accent: #c9655a;
+  --on-accent: #1c1816;
+  --accent-soft: rgba(201, 101, 90, 0.16);
+  --green: #5ba882;
+  --green-soft: rgba(91, 168, 130, 0.16);
+  --amber: #df9245;
+  --amber-soft: rgba(223, 146, 69, 0.16);
+  --rose: #e07a72;
+  --rose-soft: rgba(224, 122, 114, 0.16);
+  --purple: #b88eb8;
+  --purple-soft: rgba(184, 142, 184, 0.16);
+  --teal: #5fa8a0;
+  --shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overscroll-behavior-y: contain;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, system-ui, sans-serif;
+  background: var(--bg-outer);
+  color: var(--text);
+}
+
+@layer components {
+  .salo-shell {
+    width: 100%;
+    max-width: 480px;
+    height: 100dvh;
+    margin: 0 auto;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--bg-app);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+
+  @media (min-width: 600px) {
+    #app {
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .salo-shell {
+      max-width: 430px;
+      height: min(880px, calc(100dvh - 32px));
+      border-radius: 30px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+  }
+
+  .salo-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+
+  .salo-input,
+  .salo-select {
+    width: 100%;
+    min-width: 0;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 14px;
+    outline: none;
+  }
+
+  .salo-input:focus,
+  .salo-select:focus {
+    border-color: var(--accent);
+  }
+
+  .salo-btn-primary {
+    width: 100%;
+    border: none;
+    border-radius: 12px;
+    padding: 12px 14px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .salo-btn-primary:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .salo-btn-secondary {
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 9px 12px;
+    background: var(--bg-card-2);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .salo-btn-danger {
+    width: 100%;
+    border: 1px solid color-mix(in srgb, var(--rose) 35%, transparent);
+    border-radius: 12px;
+    padding: 11px 14px;
+    background: var(--rose-soft);
+    color: var(--rose);
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .salo-switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease;
+  }
+
+  .salo-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.15s ease;
+  }
+
+  .salo-switch.on {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .salo-switch.on::after {
+    transform: translateX(20px);
+  }
+}
+
+html.salo-native-scan,
+html.salo-native-scan body,
+html.salo-native-scan #app,
+html.salo-native-scan .salo-shell {
+  background: transparent !important;
+}
+
+html.salo-native-scan body * {
+  visibility: hidden !important;
+}
+
+html.salo-native-scan .salo-native-viewfinder,
+html.salo-native-scan .salo-native-viewfinder * {
+  visibility: visible !important;
+}

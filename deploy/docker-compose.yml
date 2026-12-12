@@ -1,0 +1,18 @@
+services:
+  salo:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: salo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ../data:/data
+    environment:
+      SALO_HOST: 0.0.0.0
+      SALO_PORT: 8080
+      SALO_DB_PATH: /data/salo.db
+      SALO_EXTERNAL_LOOKUPS: "true"
+      # Optional: register a free USDA API key for higher lookup rate limits
+      SALO_USDA_API_KEY: DEMO_KEY

@@ -1,0 +1,363 @@
+//! Shared pure-Rust RPG progression, recurrence rules, and pixel hero catalog for Salo Quests.
+
+use serde::{Deserialize, Serialize};
+
+pub const HABIT_XP: i64 = 10;
+pub const HABIT_COINS: i64 = 4;
+pub const DAILY_XP: i64 = 15;
+pub const DAILY_COINS: i64 = 6;
+pub const TODO_XP: i64 = 20;
+pub const TODO_COINS: i64 = 8;
+pub const MEAL_XP: i64 = 5;
+pub const MEAL_COINS: i64 = 2;
+pub const EXERCISE_XP: i64 = 15;
+pub const EXERCISE_COINS: i64 = 6;
+pub const LEVEL_UP_BONUS_COINS: i64 = 25;
+pub const NEGATIVE_HP_DAMAGE: i64 = 5;
+pub const DEFAULT_MAX_HP: i64 = 50;
+pub const MAX_MEAL_REWARDS_PER_DAY: i64 = 4;
+pub const MAX_EXERCISE_REWARDS_PER_DAY: i64 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HabitPolarity {
+    Positive,
+    Negative,
+    Both,
+}
+
+impl HabitPolarity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Positive => "positive",
+            Self::Negative => "negative",
+            Self::Both => "both",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "positive" => Some(Self::Positive),
+            "negative" => Some(Self::Negative),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskKind {
+    Daily,
+    Todo,
+}
+
+impl TaskKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Todo => "todo",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "daily" => Some(Self::Daily),
+            "todo" => Some(Self::Todo),
+            _ => None,
+        }
+    }
+}
+
+/// Recurrence schedule for `daily` tasks (`0 = Sunday .. 6 = Saturday`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RecurrenceRule {
+    Daily,
+    Weekdays { days: Vec<u8> },
+    Weekly { weekday: u8 },
+    Monthly { day_of_month: u8 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RpgDeltaResult {
+    pub level: i64,
+    pub xp: i64,
+    pub xp_to_next: i64,
+    pub coins: i64,
+    pub hp: i64,
+    pub max_hp: i64,
+    pub xp_delta: i64,
+    pub coins_delta: i64,
+    pub hp_delta: i64,
+    pub leveled_up: bool,
+    pub levels_gained: i64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PixelShopItem {
+    pub id: &'static str,
+    pub slot: &'static str,
+    pub name: &'static str,
+    pub price: i64,
+    pub description: &'static str,
+}
+
+pub const PIXEL_SHOP_CATALOG: &[PixelShopItem] = &[
+    // Hats
+    PixelShopItem {
+        id: "salakot",
+        slot: "hat",
+        name: "Salakot",
+        price: 20,
+        description: "Traditional woven wide-brimmed Filipino farmer hat.",
+    },
+    PixelShopItem {
+        id: "straw_hat",
+        slot: "hat",
+        name: "Kasa Straw Hat",
+        price: 25,
+        description: "Classic conical straw hat for sunlit quests.",
+    },
+    PixelShopItem {
+        id: "samurai_helmet",
+        slot: "hat",
+        name: "Samurai Helmet",
+        price: 60,
+        description: "Crested kabuto helm forged for disciplined warriors.",
+    },
+    PixelShopItem {
+        id: "chef_toque",
+        slot: "hat",
+        name: "Chef Toque",
+        price: 30,
+        description: "Crisp white hat for home-cooked meal masters.",
+    },
+    PixelShopItem {
+        id: "wizard_hat",
+        slot: "hat",
+        name: "Starlight Wizard Hat",
+        price: 45,
+        description: "Midnight-blue pointed hat stitched with gold stars.",
+    },
+    // Outfits
+    PixelShopItem {
+        id: "adventurer_tunic",
+        slot: "outfit",
+        name: "Adventurer Tunic",
+        price: 0,
+        description: "Starter linen tunic for daily quests.",
+    },
+    PixelShopItem {
+        id: "barong",
+        slot: "outfit",
+        name: "Barong Tagalog",
+        price: 40,
+        description: "Embroidered ivory barong suited for special feasts.",
+    },
+    PixelShopItem {
+        id: "kimono",
+        slot: "outfit",
+        name: "Indigo Kimono",
+        price: 45,
+        description: "Traditional indigo kimono with warm obi sash.",
+    },
+    PixelShopItem {
+        id: "apron",
+        slot: "outfit",
+        name: "Kitchen Apron",
+        price: 25,
+        description: "Sturdy culinary apron for sinigang and ramen prep.",
+    },
+    PixelShopItem {
+        id: "knight_armor",
+        slot: "outfit",
+        name: "Steel Plate Armor",
+        price: 75,
+        description: "Polished knight armor for unbreakable streaks.",
+    },
+    // Accessories
+    PixelShopItem {
+        id: "wooden_spoon",
+        slot: "accessory",
+        name: "Wooden Ladle",
+        price: 15,
+        description: "Trusty sandok ready for simmering pots.",
+    },
+    PixelShopItem {
+        id: "katana",
+        slot: "accessory",
+        name: "Katana",
+        price: 65,
+        description: "Gleaming blade for cutting through overdue tasks.",
+    },
+    PixelShopItem {
+        id: "lantern",
+        slot: "accessory",
+        name: "Paper Lantern",
+        price: 30,
+        description: "Warm glowing chochin lantern for evening checklists.",
+    },
+    PixelShopItem {
+        id: "rice_bowl",
+        slot: "accessory",
+        name: "Steaming Rice Bowl",
+        price: 20,
+        description: "Freshly cooked rice bowl paired with wooden chopsticks.",
+    },
+    // Pets
+    PixelShopItem {
+        id: "shiba_inu",
+        slot: "pet",
+        name: "Shiba Inu",
+        price: 50,
+        description: "Loyal orange Shiba pup cheering on every habit.",
+    },
+    PixelShopItem {
+        id: "tarsier",
+        slot: "pet",
+        name: "Bohol Tarsier",
+        price: 55,
+        description: "Wide-eyed pocket companion watching your calendar.",
+    },
+    PixelShopItem {
+        id: "calico_cat",
+        slot: "pet",
+        name: "Maneki Calico",
+        price: 45,
+        description: "Lucky spotted cat that attracts extra coins.",
+    },
+    PixelShopItem {
+        id: "mini_slime",
+        slot: "pet",
+        name: "Matcha Slime",
+        price: 35,
+        description: "Bouncy green pixel companion.",
+    },
+];
+
+pub fn find_shop_item(item_id: &str) -> Option<&'static PixelShopItem> {
+    PIXEL_SHOP_CATALOG.iter().find(|item| item.id == item_id)
+}
+
+pub fn xp_for_next_level(level: i64) -> i64 {
+    let lvl = level.max(1);
+    100 + (lvl - 1) * 50
+}
+
+pub fn apply_reward(
+    level: i64,
+    xp: i64,
+    coins: i64,
+    hp: i64,
+    max_hp: i64,
+    xp_gain: i64,
+    coin_gain: i64,
+) -> RpgDeltaResult {
+    let mut cur_level = level.max(1);
+    let mut cur_xp = (xp + xp_gain).max(0);
+    let mut levels_gained = 0_i64;
+    let max_hp = max_hp.max(1);
+
+    loop {
+        let needed = xp_for_next_level(cur_level);
+        if cur_xp < needed {
+            break;
+        }
+        cur_xp -= needed;
+        cur_level += 1;
+        levels_gained += 1;
+    }
+
+    let leveled_up = levels_gained > 0;
+    let bonus_coins = levels_gained * LEVEL_UP_BONUS_COINS;
+    let total_coin_delta = coin_gain + bonus_coins;
+    let cur_coins = (coins + total_coin_delta).max(0);
+    let cur_hp = if leveled_up {
+        max_hp
+    } else {
+        hp.clamp(0, max_hp)
+    };
+
+    RpgDeltaResult {
+        level: cur_level,
+        xp: cur_xp,
+        xp_to_next: xp_for_next_level(cur_level),
+        coins: cur_coins,
+        hp: cur_hp,
+        max_hp,
+        xp_delta: xp_gain,
+        coins_delta: total_coin_delta,
+        hp_delta: cur_hp - hp,
+        leveled_up,
+        levels_gained,
+    }
+}
+
+pub fn apply_hp_damage(
+    level: i64,
+    xp: i64,
+    coins: i64,
+    hp: i64,
+    max_hp: i64,
+    damage: i64,
+) -> RpgDeltaResult {
+    let cur_level = level.max(1);
+    let max_hp = max_hp.max(1);
+    let cur_hp = (hp - damage.max(0)).clamp(0, max_hp);
+
+    RpgDeltaResult {
+        level: cur_level,
+        xp: xp.max(0),
+        xp_to_next: xp_for_next_level(cur_level),
+        coins: coins.max(0),
+        hp: cur_hp,
+        max_hp,
+        xp_delta: 0,
+        coins_delta: 0,
+        hp_delta: cur_hp - hp,
+        leveled_up: false,
+        levels_gained: 0,
+    }
+}
+
+/// Parses `YYYY-MM-DD` and returns `(year, month, day)`.
+pub fn parse_ymd(date: &str) -> Option<(i32, u8, u8)> {
+    let parts: Vec<&str> = date.split('-').collect();
+    if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+        return None;
+    }
+    let year: i32 = parts[0].parse().ok()?;
+    let month: u8 = parts[1].parse().ok()?;
+    let day: u8 = parts[2].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+/// Returns day of week (`0 = Sunday .. 6 = Saturday`) using Tomohiko Sakamoto's algorithm.
+pub fn weekday_from_ymd(year: i32, month: u8, day: u8) -> u8 {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let mut y = year;
+    if month < 3 {
+        y -= 1;
+    }
+    let dow = (y + y / 4 - y / 100 + y / 400 + OFFSETS[(month - 1) as usize] + day as i32)
+        .rem_euclid(7);
+    dow as u8
+}
+
+/// Returns whether a recurring daily task with `rule` falls on `date` (`YYYY-MM-DD`).
+pub fn is_due_on_date(rule: &RecurrenceRule, date: &str) -> bool {
+    let Some((year, month, day)) = parse_ymd(date) else {
+        return false;
+    };
+    let dow = weekday_from_ymd(year, month, day);
+    match rule {
+        RecurrenceRule::Daily => true,
+        RecurrenceRule::Weekdays { days } => days.contains(&dow),
+        RecurrenceRule::Weekly { weekday } => dow == *weekday,
+        RecurrenceRule::Monthly { day_of_month } => day == *day_of_month,
+    }
+}

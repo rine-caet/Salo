@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Salo Server Control
+GenericName=Server Control Center
+Comment=Control Salo self-hosted server, Tailscale exposure, logs, backups, and updates
+Exec=/usr/local/bin/salo-control
+Icon=salo-control
+Terminal=false
+Categories=System;Utility;Network;
+StartupNotify=true
+Keywords=salo;server;tailscale;nutrition;quests;

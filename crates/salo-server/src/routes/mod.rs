@@ -1,0 +1,14 @@
+//! REST API route modules mounted under `/api/v1`.
+
+pub mod auth;
+pub mod diary;
+pub mod export;
+pub mod foods;
+pub mod health;
+pub mod hero;
+pub mod notifications;
+pub mod profile;
+pub mod quests;
+pub mod recipes;
+pub mod settings;
+pub mod weight;
