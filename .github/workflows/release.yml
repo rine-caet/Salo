@@ -92,7 +92,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - uses: android-actions/setup-android@v3
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -100,10 +100,15 @@ jobs:
       - run: pnpm --dir web install && pnpm --dir web run build
       - run: cargo install tauri-cli --version "^2" --locked
       - run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
           export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          rm -rf src-tauri/gen/android
           cargo tauri android init --ci
-          python3 -c 'p="src-tauri/gen/android/app/src/main/AndroidManifest.xml"; s=open(p).read().replace("${usesCleartextTraffic}", "true"); open(p,"w").write(s if "usesCleartextTraffic" in s else s.replace("<application","<application android:usesCleartextTraffic=\"true\"",1))'
+          git checkout -- \
+            src-tauri/gen/android/app/proguard-rules.pro \
+            src-tauri/gen/android/app/src/main/AndroidManifest.xml \
+            src-tauri/gen/android/app/src/main/java/app/salo/tracker/MainActivity.kt
           cargo tauri android build --apk
       - uses: actions/upload-artifact@v4
         with:
