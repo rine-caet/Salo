@@ -118,7 +118,7 @@
         </div>
       </div>
 
-      <button type="button" class="salo-btn-primary" onclick={() => (step = 2)}>Next</button>
+      <button type="button" class="salo-btn-primary w-full" onclick={() => (step = 2)}>Next</button>
     </div>
   {:else if step === 2}
     <div class="salo-card space-y-2.5">

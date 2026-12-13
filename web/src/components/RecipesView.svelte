@@ -270,7 +270,7 @@
       </div>
     {/if}
 
-    <button type="button" class="salo-btn-primary" onclick={saveRecipe}>Save Recipe</button>
+    <button type="button" class="salo-btn-primary w-full" onclick={saveRecipe}>Save Recipe</button>
   </div>
 </ModalSheet>
 
@@ -291,7 +291,7 @@
         <label class="mb-1 block text-xs text-[var(--text-dim)]" for="rl-serv">Servings</label>
         <input id="rl-serv" type="number" step="0.25" min="0.25" class="salo-input" bind:value={logServings} />
       </div>
-      <button type="button" class="salo-btn-primary" onclick={logRecipeServing}>Add to Diary</button>
+      <button type="button" class="salo-btn-primary w-full" onclick={logRecipeServing}>Add to Diary</button>
     </div>
   {/if}
 </ModalSheet>

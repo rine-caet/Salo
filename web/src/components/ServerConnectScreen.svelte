@@ -66,7 +66,7 @@
       <div><strong>Tailscale / Tunnel:</strong> <span class="font-mono">https://&lt;host&gt;.ts.net</span></div>
     </div>
 
-    <button type="submit" class="salo-btn-primary" disabled={testing}>
+    <button type="submit" class="salo-btn-primary w-full" disabled={testing}>
       {testing ? 'Testing Connection...' : 'Connect'}
     </button>
   </form>

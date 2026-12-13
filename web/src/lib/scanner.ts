@@ -1,4 +1,8 @@
-import { Html5Qrcode } from 'html5-qrcode';
+import {
+  Html5Qrcode,
+  Html5QrcodeScannerState,
+  type Html5QrcodeCameraScanConfig,
+} from 'html5-qrcode';
 
 export interface ActiveScannerHandle {
   stop: () => Promise<void>;
@@ -30,11 +34,37 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function isCameraFallbackError(err: unknown): boolean {
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = String((err as { name?: unknown }).name ?? '');
+    if (name === 'OverconstrainedError' || name === 'NotFoundError') {
+      return true;
+    }
+  }
+  const msg = extractErrorMessage(err, '').toLowerCase();
+  return (
+    msg.includes('overconstrained') ||
+    msg.includes('notfounderror') ||
+    msg.includes('requested device not found')
+  );
+}
 function setNativeScanMode(active: boolean, onNativeActive?: (active: boolean) => void): void {
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('salo-native-scan', active);
   }
   onNativeActive?.(active);
+}
+
+function getResponsiveQrbox(viewfinderWidth: number, viewfinderHeight: number) {
+  const width = Math.min(
+    viewfinderWidth,
+    Math.max(50, Math.min(260, Math.floor(viewfinderWidth * 0.8))),
+  );
+  const height = Math.min(
+    viewfinderHeight,
+    Math.max(50, Math.min(140, Math.floor(viewfinderHeight * 0.5))),
+  );
+  return { width, height };
 }
 
 export async function openScannerAppSettings(): Promise<void> {
@@ -140,44 +170,117 @@ export async function startBarcodeScan(
     return { stop: stopNative };
   }
 
-  const scanner = new Html5Qrcode(elementId);
+  if (
+    typeof window === 'undefined' ||
+    !window.isSecureContext ||
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices?.getUserMedia
+  ) {
+    onError(
+      'Browser camera scanning requires HTTPS or localhost. Use manual barcode entry below, or use the Android app over plain HTTP.',
+    );
+    return { stop: async () => {} };
+  }
+
+  let scanner: Html5Qrcode | null = null;
   let stopped = false;
+  let running = false;
 
   const safeStop = async () => {
     if (stopped) return;
     stopped = true;
+    const activeScanner = scanner;
+    if (!activeScanner) return;
+
+    let shouldStop = running;
     try {
-      await scanner.stop();
+      const state = activeScanner.getState();
+      shouldStop =
+        shouldStop ||
+        state === Html5QrcodeScannerState.SCANNING ||
+        state === Html5QrcodeScannerState.PAUSED;
     } catch {
-      // ignore if never started
+      // ignore state query errors
     }
+
+    if (shouldStop) {
+      try {
+        await activeScanner.stop();
+      } catch {
+        // ignore if already stopped
+      }
+    }
+    running = false;
+
     try {
-      scanner.clear();
+      activeScanner.clear();
     } catch {
-      // ignore
+      // ignore cleanup errors
     }
   };
 
   try {
-    await scanner.start(
-      { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 250, height: 130 } },
-      (decodedText) => {
-        const clean = decodedText.trim();
-        if (clean) {
-          void safeStop().then(() => onDetected(clean));
-        }
-      },
-      () => {
-        // Ignore frame-level decode misses while camera is scanning
-      },
-    );
+    if (typeof document === 'undefined' || !document.getElementById(elementId)) {
+      throw new Error('Scanner viewport element is not ready.');
+    }
+
+    try {
+      scanner = new Html5Qrcode(elementId);
+    } catch {
+      scanner = new Html5Qrcode(elementId, {
+        verbose: false,
+        useBarCodeDetectorIfSupported: false,
+      });
+    }
+
+    const scanConfig: Html5QrcodeCameraScanConfig = {
+      fps: 10,
+      qrbox: getResponsiveQrbox,
+    };
+
+    const onDecodeSuccess = (decodedText: string) => {
+      const clean = decodedText.trim();
+      if (clean) {
+        void safeStop().then(() => onDetected(clean));
+      }
+    };
+
+    const onDecodeMiss = () => {
+      // Ignore frame-level decode misses while camera is scanning
+    };
+
+    try {
+      await scanner.start(
+        { facingMode: 'environment' },
+        scanConfig,
+        onDecodeSuccess,
+        onDecodeMiss,
+      );
+    } catch (primaryErr) {
+      if (!isCameraFallbackError(primaryErr)) {
+        throw primaryErr;
+      }
+      const cameras = await Html5Qrcode.getCameras();
+      if (cameras.length === 0) {
+        throw new Error('No camera devices found in this browser.');
+      }
+      const preferred =
+        cameras.find((cam) => /back|rear|environment/i.test(cam.label)) ?? cameras[0];
+      await scanner.start(preferred.id, scanConfig, onDecodeSuccess, onDecodeMiss);
+    }
+
+    if (stopped) {
+      running = true;
+      await safeStop();
+    } else {
+      running = true;
+    }
   } catch (err) {
     await safeStop();
     onError(
       extractErrorMessage(
         err,
-        'Camera unavailable. Make sure camera permission is allowed over HTTPS.',
+        'Camera unavailable. Allow camera permission in your browser or enter the barcode manually.',
       ),
     );
   }

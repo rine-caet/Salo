@@ -666,7 +666,7 @@
             </div>
           {/if}
 
-          <button type="submit" disabled={submitting} class="salo-btn-primary disabled:opacity-50">
+          <button type="submit" disabled={submitting} class="salo-btn-primary w-full disabled:opacity-50">
             {submitting ? 'Adding...' : 'Add Calories'}
           </button>
         </form>
@@ -745,7 +745,7 @@
       <button
         type="button"
         disabled={submitting}
-        class="salo-btn-primary disabled:opacity-50"
+        class="salo-btn-primary w-full disabled:opacity-50"
         onclick={confirmAdd}
       >
         {submitting ? 'Adding...' : 'Add to Diary'}
@@ -847,7 +847,7 @@
         <input class="salo-input" bind:value={cPortionLabel} placeholder="Serving label" />
         <input type="number" min="1" class="salo-input" bind:value={cPortionGrams} placeholder="Grams" />
       </div>
-      <button type="submit" class="salo-btn-primary">Save &amp; Select</button>
+      <button type="submit" class="salo-btn-primary w-full">Save &amp; Select</button>
     </form>
   {/if}
 </ModalSheet>

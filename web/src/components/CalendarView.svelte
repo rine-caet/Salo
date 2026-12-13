@@ -128,6 +128,11 @@
   function pickMonthFromYear(m: number, e: MouseEvent) {
     const origin = computeOriginFromTarget(e.currentTarget);
     viewMonth = m;
+    if (viewYear === todayY && m === todayM) {
+      selectedDate = currentToday;
+    } else {
+      selectedDate = `${viewYear}-${String(m).padStart(2, '0')}-01`;
+    }
     transitionTo('month', origin, 0.42);
   }
 
@@ -143,6 +148,11 @@
     }
     viewYear = y;
     viewMonth = m;
+    if (y === todayY && m === todayM) {
+      selectedDate = currentToday;
+    } else {
+      selectedDate = `${y}-${String(m).padStart(2, '0')}-01`;
+    }
   }
 
   function stepYear(delta: number) {
@@ -205,7 +215,7 @@
       : [],
   );
   const dayDetail = $derived(
-    level === 'day'
+    level === 'day' || level === 'month'
       ? computeLocalCalendarDay(selectedDate, salo.tasks, salo.dailyCompletions)
       : null,
   );
@@ -453,23 +463,32 @@
           {#each activeMonthData.days as s, idx (s.date)}
             {@const dayNum = idx + 1}
             {@const isToday = s.date === currentToday}
-            {@const incompleteCount =
-              s.todo_due_count + (s.daily_due_count - s.daily_completed_count)}
-            {@const totalItems =
-              s.todo_due_count + s.todo_completed_count + s.daily_due_count}
+            {@const isSelected = s.date === selectedDate}
+            {@const isFuture = s.date > currentToday}
+            {@const incompleteCount = isFuture
+              ? s.todo_due_count
+              : s.todo_due_count + (s.daily_due_count - s.daily_completed_count)}
+            {@const totalItems = isFuture
+              ? s.todo_due_count + s.todo_completed_count
+              : s.todo_due_count + s.todo_completed_count + s.daily_due_count}
             {@const allDone = totalItems > 0 && incompleteCount === 0}
             {@const hasUrgent = s.urgent_or_important_count > 0}
 
             <button
               type="button"
-              onclick={(e) => openDayZoom(s.date, e)}
-              class="relative flex aspect-[0.9] flex-col items-center justify-between rounded-xl border px-1 py-1.5 transition active:scale-95 {isToday
-                ? 'border-[var(--accent)] shadow-[inset_0_0_0_1px_var(--accent)]'
-                : allDone
-                  ? 'border-[var(--green)]/40'
-                  : 'border-[var(--border)]'} {allDone
+              onclick={() => (selectedDate = s.date)}
+              ondblclick={(e) => openDayZoom(s.date, e)}
+              class="relative flex aspect-[0.9] flex-col items-center justify-between rounded-xl border px-1 py-1.5 transition active:scale-95 {isSelected
+                ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
+                : isToday
+                  ? 'border-[var(--accent)]/60'
+                  : allDone
+                    ? 'border-[var(--green)]/40'
+                    : 'border-[var(--border)]'} {allDone
                 ? 'bg-[var(--green-soft)]'
-                : 'bg-[var(--bg-card)] hover:border-[var(--accent)]'}"
+                : isSelected
+                  ? 'bg-[var(--accent-soft)]/50'
+                  : 'bg-[var(--bg-card)] hover:border-[var(--accent)]'}"
             >
               {#if hasUrgent}
                 <span
@@ -482,7 +501,7 @@
                 </span>
               {/if}
 
-              <span class="text-xs font-bold {isToday ? 'text-[var(--accent)]' : ''}">
+              <span class="text-xs font-bold {isToday || isSelected ? 'text-[var(--accent)]' : ''}">
                 {dayNum}
               </span>
 
@@ -503,14 +522,109 @@
           {/each}
         </div>
 
-        <div class="my-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-[var(--text-dim)]">
+        <div class="my-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-0.5 text-[11px] text-[var(--text-dim)]">
           <span class="inline-flex items-center gap-1.5">
             <span class="h-1.5 w-1.5 rounded-full bg-[var(--rose)]"></span> Urgent / Important
           </span>
-          <span class="inline-flex items-center gap-1.5">
-            <span class="h-1.5 w-1.5 rounded-full bg-[var(--green)]"></span> All due done
+          <span class="inline-flex items-center gap-1">
+            <span class="text-[10px] font-extrabold text-[var(--green)]">✓</span> All due done
           </span>
-          <span>Tap day to zoom</span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="inline-flex gap-0.5">
+              <span class="h-1.5 w-1.5 rounded-full bg-[#38bdf8]"></span>
+              <span class="h-1.5 w-1.5 rounded-full bg-[#22c55e]"></span>
+            </span>
+            Task tags
+          </span>
+        </div>
+
+        <!-- SELECTED DAY INLINE AGENDA PANEL -->
+        {@const selTodos = dayDetail?.todos_due ?? []}
+        {@const selDailies = dayDetail?.dailies_due ?? []}
+        <div class="mb-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-3">
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="truncate text-xs font-extrabold">
+                {dayFullTitle}{selectedDate === currentToday ? ' · Today' : ''}
+              </div>
+              <div class="text-[11px] text-[var(--text-muted)]">
+                {selTodos.length} To-Do{selTodos.length === 1 ? '' : 's'} · {selDailies.length} Daily{selDailies.length === 1 ? '' : 's'}
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onclick={() => onAddForDate(selectedDate)}
+                class="rounded-full border border-[var(--border)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
+              >
+                + Add
+              </button>
+              <button
+                type="button"
+                onclick={(e) => openDayZoom(selectedDate, e)}
+                class="rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent)]"
+              >
+                Day View &rarr;
+              </button>
+            </div>
+          </div>
+
+          {#if selTodos.length === 0 && selDailies.length === 0}
+            <div class="rounded-xl border border-dashed border-[var(--border)] bg-[var(--bg-input)]/60 px-3 py-2.5 text-center text-xs text-[var(--text-dim)]">
+              No quests scheduled for this date.
+            </div>
+          {:else}
+            <div class="space-y-1.5">
+              {#each selTodos as todo (todo.id)}
+                <div class="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-2.5 py-2 {todo.completed ? 'opacity-60' : ''}">
+                  <button
+                    type="button"
+                    onclick={() => salo.toggleTaskLocal(todo, selectedDate)}
+                    aria-label={`Toggle ${todo.title}`}
+                    class="grid h-4.5 w-4.5 shrink-0 place-items-center rounded border text-[10px] font-extrabold {todo.completed
+                      ? 'border-[var(--green)] bg-[var(--green)] text-white'
+                      : 'border-[var(--border)] bg-[var(--bg-card)] text-transparent'}"
+                  >
+                    ✓
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => onEditTask(todo)}
+                    class="min-w-0 flex-1 truncate text-left text-xs font-semibold {todo.completed ? 'line-through text-[var(--text-muted)]' : ''}"
+                  >
+                    {todo.title}
+                  </button>
+                  <span class="shrink-0 rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--text-dim)]">
+                    To-Do
+                  </span>
+                </div>
+              {/each}
+              {#each selDailies as daily (daily.id)}
+                <div class="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-2.5 py-2 {daily.completed_on_date ? 'opacity-60' : ''}">
+                  <button
+                    type="button"
+                    onclick={() => salo.toggleTaskLocal(daily, selectedDate)}
+                    aria-label={`Toggle ${daily.title}`}
+                    class="grid h-4.5 w-4.5 shrink-0 place-items-center rounded border text-[10px] font-extrabold {daily.completed_on_date
+                      ? 'border-[var(--green)] bg-[var(--green)] text-white'
+                      : 'border-[var(--border)] bg-[var(--bg-card)] text-transparent'}"
+                  >
+                    ✓
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => onEditTask(daily)}
+                    class="min-w-0 flex-1 truncate text-left text-xs font-semibold {daily.completed_on_date ? 'line-through text-[var(--text-muted)]' : ''}"
+                  >
+                    {daily.title}
+                  </button>
+                  <span class="shrink-0 rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--text-dim)]">
+                    Daily
+                  </span>
+                </div>
+              {/each}
+            </div>
+          {/if}
         </div>
 
         {#if activeMonthData.undated_todos.length > 0}

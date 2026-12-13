@@ -118,7 +118,7 @@
     <button
       type="button"
       disabled={submitting}
-      class="salo-btn-primary disabled:opacity-50"
+      class="salo-btn-primary w-full disabled:opacity-50"
       onclick={saveExercise}
     >
       {submitting ? 'Saving...' : 'Save Exercise'}

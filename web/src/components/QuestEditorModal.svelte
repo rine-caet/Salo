@@ -323,16 +323,21 @@
         <div class="flex items-center gap-2">
           <input
             type="date"
-            class="salo-input flex-1 disabled:opacity-45"
+            class="salo-input min-w-0 flex-1 font-medium text-[var(--text)] disabled:text-[var(--text-dim)] disabled:opacity-45"
             bind:value={dueDate}
             disabled={noDeadline}
           />
           <button
             type="button"
-            onclick={() => (noDeadline = !noDeadline)}
-            class="shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition {noDeadline
+            onclick={() => {
+              noDeadline = !noDeadline;
+              if (!noDeadline && !dueDate) {
+                dueDate = todayIsoDate();
+              }
+            }}
+            class="shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] {noDeadline
               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]'}"
+              : 'border-[var(--border)]/70 bg-transparent text-[var(--text-dim)] hover:border-[var(--border)] hover:text-[var(--text-muted)]'}"
           >
             No deadline
           </button>
@@ -406,7 +411,7 @@
           <button
             type="button"
             onclick={() => (newTagOpen = !newTagOpen)}
-            class="text-xs font-semibold text-[var(--accent)]"
+            class="rounded-full px-2 py-0.5 text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)] focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             {newTagOpen ? 'Cancel tag' : '+ New tag'}
           </button>
@@ -433,7 +438,7 @@
             <div class="flex gap-2">
               <input
                 type="text"
-                class="salo-input py-1.5 text-xs"
+                class="salo-input min-w-0 flex-1 py-1.5 text-xs"
                 bind:value={newTagName}
                 placeholder="Tag name (e.g., errands)"
               />
@@ -441,7 +446,7 @@
                 type="button"
                 disabled={!newTagName.trim()}
                 onclick={handleCreateTag}
-                class="salo-btn-primary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+                class="salo-btn-primary shrink-0 whitespace-nowrap px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 Add
               </button>

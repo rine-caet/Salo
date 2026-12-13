@@ -97,7 +97,7 @@
       </div>
     {/if}
 
-    <button type="submit" class="salo-btn-primary mt-1" disabled={busy}>
+    <button type="submit" class="salo-btn-primary mt-1 w-full" disabled={busy}>
       {busy
         ? 'Connecting...'
         : mode === 'register'

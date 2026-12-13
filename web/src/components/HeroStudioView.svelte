@@ -514,19 +514,19 @@
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">
                 <span class="truncate text-sm font-bold">{item.name}</span>
-                <span class="rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase">
+                <span class="shrink-0 rounded-full bg-[var(--bg-card-2)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase">
                   {item.slot}
                 </span>
               </div>
               <div class="mt-0.5 text-xs text-[var(--text-dim)]">{item.description}</div>
-              <div class="mt-1 text-[11px] font-bold {owned ? 'text-[var(--green)]' : 'text-[var(--amber)]'}">
+              <div class="mt-1 whitespace-nowrap text-[11px] font-bold {owned ? 'text-[var(--green)]' : 'text-[var(--amber)]'}">
                 {owned ? 'Owned' : `${item.price} Coins`}
               </div>
             </div>
 
             {#if equipped}
               {#if item.slot === 'outfit'}
-                <span class="shrink-0 rounded-xl bg-[var(--green-soft)] px-3 py-1.5 text-xs font-bold text-[var(--green)]">
+                <span class="shrink-0 whitespace-nowrap rounded-xl bg-[var(--green-soft)] px-3 py-1.5 text-xs font-bold text-[var(--green)]">
                   Equipped
                 </span>
               {:else}
@@ -534,7 +534,7 @@
                   type="button"
                   disabled={buyingId !== null}
                   onclick={() => handleEquipSlot(item.slot, null)}
-                  class="salo-btn-secondary shrink-0 px-3 py-1.5 text-xs"
+                  class="salo-btn-secondary shrink-0 whitespace-nowrap px-3 py-1.5 text-xs"
                 >
                   Unequip
                 </button>
@@ -544,7 +544,7 @@
                 type="button"
                 disabled={buyingId !== null}
                 onclick={() => handleEquipSlot(item.slot, item.id)}
-                class="salo-btn-primary shrink-0 px-3 py-1.5 text-xs"
+                class="salo-btn-primary shrink-0 whitespace-nowrap px-3 py-1.5 text-xs"
               >
                 Equip
               </button>
@@ -553,7 +553,7 @@
                 type="button"
                 disabled={!canAfford || buyingId !== null}
                 onclick={() => handleBuyAndEquip(item)}
-                class="salo-btn-primary shrink-0 px-3 py-1.5 text-xs disabled:opacity-45"
+                class="salo-btn-primary shrink-0 whitespace-nowrap px-3 py-1.5 text-xs disabled:opacity-45"
               >
                 {buyingId === item.id ? '...' : canAfford ? 'Buy & Equip' : `${item.price}c`}
               </button>
