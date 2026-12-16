@@ -353,6 +353,48 @@ async fn merged_offline_session_follows_its_client_id() {
     assert_eq!(xp(&srv, &tok).await - base, 3);
 }
 
+#[tokio::test]
+async fn one_bad_op_does_not_reject_the_batch() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+
+    let (status, res) = srv
+        .req(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&tok),
+            Some(json!({ "operations": [
+                { "op": "put_preferences", "light_mode": "dusk" },
+                { "op": "from_a_newer_client", "id": "op-x", "anything": [1, 2] },
+                { "op": "put_preferences", "default_rest_sec": 120 }
+            ]})),
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{res}");
+    assert_eq!(res["processed"], 2, "{res}");
+    let errors = res["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{res}");
+    assert!(errors[0].as_str().unwrap().starts_with("op-x: "), "{res}");
+    let prefs = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&tok), None)
+        .await;
+    assert_eq!(prefs["light_mode"], "dusk");
+    assert_eq!(prefs["default_rest_sec"], 120);
+
+    // Without an id the error names the op's position.
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [{ "op": "log_weight", "weight_kg": "heavy" }] }),
+    )
+    .await;
+    assert_eq!(res["processed"], 0, "{res}");
+    assert!(
+        res["errors"][0].as_str().unwrap().starts_with("op[0]: "),
+        "{res}"
+    );
+}
+
 /// Two weigh-ins on `2026-12-14` (as an upgraded 0.1.x database can hold), the first of which
 /// another device deletes. Returns the id of the one left.
 async fn one_of_two_weigh_ins_deleted_elsewhere(srv: &TestServer, tok: &str) -> String {

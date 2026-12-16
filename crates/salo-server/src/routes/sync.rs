@@ -217,7 +217,9 @@ pub enum SyncOperation {
 
 #[derive(Debug, Deserialize)]
 pub struct SyncBatchRequest {
-    pub operations: Vec<SyncOperation>,
+    /// Parsed one at a time, so a malformed or unknown op is reported in `errors` instead of
+    /// rejecting the whole batch (a 0.1.x client would resend a rejected batch forever).
+    pub operations: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -251,7 +253,19 @@ pub async fn sync_batch(
     let mut skipped_duplicates = 0;
     let mut errors = Vec::new();
 
-    for (idx, op) in req.operations.into_iter().enumerate() {
+    for (idx, raw) in req.operations.into_iter().enumerate() {
+        let raw_id = raw
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned);
+        let op = match serde_json::from_value::<SyncOperation>(raw) {
+            Ok(op) => op,
+            Err(e) => {
+                let label = raw_id.unwrap_or_else(|| format!("op[{idx}]"));
+                errors.push(format!("{label}: invalid operation: {e}"));
+                continue;
+            }
+        };
         // Dates whose fuel goal must be re-checked once the op's own writes have committed.
         let mut fuel_dates: Vec<String> = Vec::new();
         let result: AppResult<bool> = match op {
