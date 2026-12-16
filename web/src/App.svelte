@@ -5,7 +5,7 @@
   import DiaryView from './components/DiaryView.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
   import FoodPickerModal from './components/FoodPickerModal.svelte';
-  import HeroStudioView from './components/HeroStudioView.svelte';
+  import HeroTab from './components/hero/HeroTab.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
   import ProgressView from './components/ProgressView.svelte';
   import RecipesView from './components/RecipesView.svelte';
@@ -212,7 +212,7 @@
       {:else if salo.activeTab === 'plan'}
         <PlanTab onSwapWorkout={(d) => salo.setTab('workout') /* PLAN-5: open the day-override sheet for d */} />
       {:else if salo.activeTab === 'hero'}
-        <HeroStudioView />
+        <HeroTab />
       {:else}
         <SettingsView />
       {/if}

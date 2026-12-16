@@ -52,14 +52,32 @@ export const PAINTER_PALETTE = [
   '#ec4899',
 ];
 
+/** A `size`×`size` grid of empty cells (16 for the hero, 12 for the tapestry). */
+export function createEmptyGrid(size: number): PixelGrid16 {
+  return Array.from({ length: size }, () => Array<string | null>(size).fill(null));
+}
+
+/**
+ * A deep copy at `size`×`size`. Missing rows and cells are padded with null, and anything that
+ * is not a colour string (an old or damaged cache) becomes null, so the result always draws.
+ */
+export function cloneGrid(grid: PixelGrid16, size: number): PixelGrid16 {
+  const rows: unknown = grid;
+  return Array.from({ length: size }, (_, y) => {
+    const row: unknown = Array.isArray(rows) ? rows[y] : undefined;
+    return Array.from({ length: size }, (_, x) => {
+      const cell: unknown = Array.isArray(row) ? row[x] : undefined;
+      return typeof cell === 'string' ? cell : null;
+    });
+  });
+}
+
 export function createEmptyGrid16(): PixelGrid16 {
-  return Array.from({ length: 16 }, () => Array<string | null>(16).fill(null));
+  return createEmptyGrid(16);
 }
 
 export function cloneGrid16(grid: PixelGrid16): PixelGrid16 {
-  return Array.from({ length: 16 }, (_, y) =>
-    Array.from({ length: 16 }, (_, x) => grid[y]?.[x] ?? null),
-  );
+  return cloneGrid(grid, 16);
 }
 
 export function shadeHex(hex: string, factor: number): string {

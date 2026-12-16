@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The sync status under the top nav. It floats over the page, so showing it never moves the
-  // content; a write that syncs at once shows nothing at all.
+  // The sync status under the top nav. It shows only for a sync slower than SLOW_SYNC_MS, a
+  // failed one, or offline, and then takes its own room in the page, so it never covers a
+  // control; a write that syncs at once shows nothing and moves nothing.
   import { outboxStatus, SLOW_SYNC_MS } from '../../lib/outbox';
   import { salo } from '../../lib/state.svelte';
   import Icon from './Icon.svelte';
@@ -28,7 +29,7 @@
   );
 </script>
 
-<div class="anchor" aria-live="polite">
+<div class="slot" aria-live="polite">
   {#if status}
     <button type="button" class="banner" onclick={() => salo.syncNow()}>
       <span class="icon"><Icon name="sync" size={16} /></span>
@@ -39,20 +40,16 @@
 </div>
 
 <style>
-  /* No height of its own: the banner hangs from it over the top of <main>, under the nav
-     (z 20) and below sheets (z 50). */
-  .anchor {
-    position: relative;
-    z-index: 15;
+  /* Between the nav and <main> (the scroller), so a banner stays at the top and pushes the page
+     down instead of covering it. Empty, the slot has no height. */
+  .slot {
+    display: flex;
+    flex-direction: column;
     flex-shrink: 0;
-    height: 0;
   }
 
   .banner {
-    position: absolute;
-    top: 8px;
-    left: 16px;
-    right: 16px;
+    margin: 8px 16px 0;
     display: flex;
     align-items: center;
     gap: 8px;

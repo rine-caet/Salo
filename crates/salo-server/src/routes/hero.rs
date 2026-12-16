@@ -362,7 +362,7 @@ pub(crate) async fn update_avatar_internal(
     let hero_name = match req.hero_name {
         Some(name) => {
             let trimmed = name.trim();
-            if trimmed.is_empty() || trimmed.len() > 40 {
+            if trimmed.is_empty() || trimmed.chars().count() > 40 {
                 return Err(AppError::BadRequest(
                     "hero_name must be 1..=40 characters".to_string(),
                 ));
@@ -467,6 +467,22 @@ pub async fn buy_shop_item(
     user: AuthUser,
     Json(req): Json<BuyShopItemRequest>,
 ) -> AppResult<Json<HeroProfileDto>> {
+    Ok(Json(
+        buy_shop_item_internal(&state.pool, &user.user_id, req).await?,
+    ))
+}
+
+/// Buys a shop item: the read, the checks and the write run in one `BEGIN IMMEDIATE`
+/// transaction, and the price comes off with a relative `coins = coins - price`, so a reward
+/// landing meanwhile is never overwritten.
+///
+/// Purchases are spends, deliberately outside the reward ledger: they have no event key and no
+/// reversal, and the unlock check (409 on a re-buy) already makes them idempotent.
+pub(crate) async fn buy_shop_item_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    req: BuyShopItemRequest,
+) -> AppResult<HeroProfileDto> {
     let Some(item) = find_shop_item(req.item_id.trim()) else {
         return Err(AppError::NotFound(format!(
             "shop item '{}' not found",
@@ -474,32 +490,41 @@ pub async fn buy_shop_item(
         )));
     };
 
-    let current = load_rpg_profile(&state.pool, &user.user_id).await?;
-    let mut unlocked = current.unlocked_items.clone();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    ensure_rpg_profile(&mut *tx, user_id).await?;
+    let row = sqlx::query(
+        "SELECT coins, unlocked_items_json, outfit, hat, accessory, pet FROM rpg_profiles WHERE user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let coins: i64 = row.get("coins");
+    let unlocked_raw: String = row.get("unlocked_items_json");
+    let mut unlocked = serde_json::from_str::<Vec<String>>(&unlocked_raw)
+        .unwrap_or_else(|_| vec!["adventurer_tunic".to_string()]);
     if unlocked.iter().any(|id| id == item.id) {
         return Err(AppError::Conflict(format!(
             "item '{}' is already unlocked",
             item.name
         )));
     }
-    if current.coins < item.price {
+    if coins < item.price {
         return Err(AppError::BadRequest(format!(
             "not enough coins: need {}, have {}",
-            item.price, current.coins
+            item.price, coins
         )));
     }
 
     unlocked.push(item.id.to_string());
     let unlocked_json =
         serde_json::to_string(&unlocked).map_err(|e| AppError::Internal(e.to_string()))?;
-    let new_coins = current.coins - item.price;
     let now = Utc::now().to_rfc3339();
 
     let equip = req.equip.unwrap_or(false);
-    let mut outfit = current.outfit;
-    let mut hat = current.hat;
-    let mut accessory = current.accessory;
-    let mut pet = current.pet;
+    let mut outfit: String = row.get("outfit");
+    let mut hat: Option<String> = row.get("hat");
+    let mut accessory: Option<String> = row.get("accessory");
+    let mut pet: Option<String> = row.get("pet");
     if equip {
         match item.slot {
             "outfit" => outfit = item.id.to_string(),
@@ -513,22 +538,23 @@ pub async fn buy_shop_item(
     sqlx::query(
         r#"
         UPDATE rpg_profiles
-        SET coins = ?, unlocked_items_json = ?, outfit = ?, hat = ?, accessory = ?, pet = ?, updated_at = ?
+        SET coins = coins - ?, unlocked_items_json = ?, outfit = ?, hat = ?, accessory = ?, pet = ?, updated_at = ?
         WHERE user_id = ?
         "#,
     )
-    .bind(new_coins)
+    .bind(item.price)
     .bind(&unlocked_json)
     .bind(&outfit)
     .bind(&hat)
     .bind(&accessory)
     .bind(&pet)
     .bind(&now)
-    .bind(&user.user_id)
-    .execute(&state.pool)
+    .bind(user_id)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
-    Ok(Json(load_rpg_profile(&state.pool, &user.user_id).await?))
+    load_rpg_profile(pool, user_id).await
 }
 
 /// `PUT /api/v1/hero/settings`
@@ -551,7 +577,7 @@ pub(crate) async fn update_hero_settings_internal(
     let hero_name = match req.hero_name {
         Some(name) => {
             let trimmed = name.trim();
-            if trimmed.is_empty() || trimmed.len() > 40 {
+            if trimmed.is_empty() || trimmed.chars().count() > 40 {
                 return Err(AppError::BadRequest(
                     "hero_name must be 1..=40 characters".to_string(),
                 ));
