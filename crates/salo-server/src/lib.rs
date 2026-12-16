@@ -136,6 +136,10 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/settings",
             get(routes::settings::get_admin_settings).put(routes::settings::put_admin_settings),
         )
+        .route(
+            "/preferences",
+            get(routes::preferences::get_preferences).put(routes::preferences::put_preferences),
+        )
         .route("/hero", get(routes::hero::get_hero))
         .route("/hero/avatar", put(routes::hero::put_avatar))
         .route("/hero/shop/buy", post(routes::hero::buy_shop_item))
