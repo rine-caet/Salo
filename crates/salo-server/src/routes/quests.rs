@@ -225,6 +225,19 @@ fn validate_recurrence(rule: &RecurrenceRule) -> AppResult<()> {
             }
             Ok(())
         }
+        RecurrenceRule::IntervalDays { every_n, anchor_date } => {
+            if !(1..=365).contains(every_n) {
+                return Err(AppError::BadRequest(
+                    "interval every_n must be in 1..=365".to_string(),
+                ));
+            }
+            if salo_core::days_between(anchor_date, anchor_date).is_none() {
+                return Err(AppError::BadRequest(
+                    "interval anchor_date must be YYYY-MM-DD".to_string(),
+                ));
+            }
+            Ok(())
+        }
     }
 }
 

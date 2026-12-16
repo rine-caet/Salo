@@ -2,12 +2,14 @@
 
 pub mod models;
 pub mod rpg;
+pub mod schedule;
 pub mod science;
 pub mod units;
 pub mod validation;
 
 pub use models::*;
 pub use rpg::*;
+pub use schedule::*;
 pub use science::*;
 pub use units::*;
 pub use validation::*;

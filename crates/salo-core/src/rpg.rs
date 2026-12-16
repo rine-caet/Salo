@@ -77,6 +77,7 @@ pub enum RecurrenceRule {
     Weekdays { days: Vec<u8> },
     Weekly { weekday: u8 },
     Monthly { day_of_month: u8 },
+    IntervalDays { every_n: u16, anchor_date: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -358,6 +359,40 @@ pub fn is_due_on_date(rule: &RecurrenceRule, date: &str) -> bool {
         RecurrenceRule::Daily => true,
         RecurrenceRule::Weekdays { days } => days.contains(&dow),
         RecurrenceRule::Weekly { weekday } => dow == *weekday,
-        RecurrenceRule::Monthly { day_of_month } => day == *day_of_month,
+        RecurrenceRule::Monthly { day_of_month } => {
+            day == (*day_of_month).min(crate::schedule::last_day_of_month(year, month))
+        }
+        RecurrenceRule::IntervalDays { every_n, anchor_date } => {
+            let n = i64::from(*every_n);
+            n > 0
+                && crate::schedule::days_between(anchor_date, date)
+                    .is_some_and(|d| d >= 0 && d % n == 0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monthly_clamps_to_month_end() {
+        let r = RecurrenceRule::Monthly { day_of_month: 31 };
+        assert!(is_due_on_date(&r, "2027-02-28"));
+        assert!(!is_due_on_date(&r, "2027-02-27"));
+        assert!(is_due_on_date(&r, "2026-12-31"));
+        assert!(!is_due_on_date(&r, "2026-12-30"));
+    }
+
+    #[test]
+    fn interval_days_across_month_boundary() {
+        let r = RecurrenceRule::IntervalDays {
+            every_n: 2,
+            anchor_date: "2026-12-30".into(),
+        };
+        assert!(is_due_on_date(&r, "2026-12-30"));
+        assert!(is_due_on_date(&r, "2027-01-01"));
+        assert!(!is_due_on_date(&r, "2026-12-31"));
+        assert!(!is_due_on_date(&r, "2026-12-28"));
     }
 }
