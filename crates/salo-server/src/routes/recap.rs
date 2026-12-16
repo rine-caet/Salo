@@ -80,7 +80,7 @@ pub struct HearthRequest {
     pub today: Option<String>,
 }
 
-fn resolve_today(today: Option<String>) -> AppResult<String> {
+pub(crate) fn resolve_today(today: Option<String>) -> AppResult<String> {
     match today {
         Some(t) => {
             validate_iso_date(&t)?;

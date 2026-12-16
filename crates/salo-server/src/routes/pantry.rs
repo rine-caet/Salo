@@ -4,7 +4,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Row, SqlitePool};
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -101,16 +101,26 @@ pub async fn save_pantry_item(
     State(state): State<AppState>,
     Json(req): Json<SavePantryItemRequest>,
 ) -> AppResult<Json<PantryItemDto>> {
-    let food = find_food_by_id(&state.pool, &auth.user_id, &req.food_id)
+    Ok(Json(
+        save_pantry_item_internal(&state.pool, &auth.user_id, &req.food_id).await?,
+    ))
+}
+
+pub(crate) async fn save_pantry_item_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    food_id: &str,
+) -> AppResult<PantryItemDto> {
+    let food = find_food_by_id(pool, user_id, food_id)
         .await?
         .ok_or_else(|| AppError::NotFound("food not found".to_string()))?;
     sqlx::query("INSERT OR IGNORE INTO pantry_items (user_id, food_id, added_at) VALUES (?, ?, ?)")
-        .bind(&auth.user_id)
+        .bind(user_id)
         .bind(&food.id)
         .bind(Utc::now().to_rfc3339())
-        .execute(&state.pool)
+        .execute(pool)
         .await?;
-    Ok(Json(PantryItemDto { kind: "saved".to_string(), food, recipe_id: None }))
+    Ok(PantryItemDto { kind: "saved".to_string(), food, recipe_id: None })
 }
 
 /// Removes a saved food from the pantry (never the food itself); missing items are fine.
@@ -119,10 +129,19 @@ pub async fn remove_pantry_item(
     State(state): State<AppState>,
     Path(food_id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    sqlx::query("DELETE FROM pantry_items WHERE user_id = ? AND food_id = ?")
-        .bind(&auth.user_id)
-        .bind(&food_id)
-        .execute(&state.pool)
-        .await?;
+    remove_pantry_item_internal(&state.pool, &auth.user_id, &food_id).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+pub(crate) async fn remove_pantry_item_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    food_id: &str,
+) -> AppResult<()> {
+    sqlx::query("DELETE FROM pantry_items WHERE user_id = ? AND food_id = ?")
+        .bind(user_id)
+        .bind(food_id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }

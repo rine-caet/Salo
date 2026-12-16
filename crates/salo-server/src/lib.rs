@@ -112,7 +112,7 @@ pub fn build_app(state: AppState) -> Router {
             "/exercise/entries/{id}",
             delete(routes::diary::delete_exercise_entry),
         )
-        .route("/sync/batch", post(routes::diary::sync_batch))
+        .route("/sync/batch", post(routes::sync::sync_batch))
         .route(
             "/weight",
             get(routes::weight::get_weights).post(routes::weight::post_weight),

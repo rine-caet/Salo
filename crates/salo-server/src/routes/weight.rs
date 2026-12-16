@@ -5,7 +5,8 @@ use axum::Json;
 use chrono::{Duration, Local, Utc};
 use salo_core::{calculate_targets, RewardKind};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
@@ -288,7 +289,7 @@ pub async fn put_weight(
     Path(id): Path<String>,
     Json(req): Json<UpdateWeightRequest>,
 ) -> AppResult<Json<WeightLogDto>> {
-    Ok(Json(update_weight_internal(&state.pool, &auth.user_id, &id, req).await?))
+    Ok(Json(update_weight_internal(&state.pool, &auth.user_id, &id, None, req).await?))
 }
 
 /// `DELETE /api/v1/weight/{id}`
@@ -297,17 +298,52 @@ pub async fn delete_weight(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    delete_weight_internal(&state.pool, &auth.user_id, &id).await?;
+    delete_weight_internal(&state.pool, &auth.user_id, &id, None).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
-/// Edits one entry (matched by row id or `client_uuid`). Moving it onto a date that already has
-/// another entry is a 409. Rewards follow the dates: a date left empty is reversed, a new date
-/// is awarded.
+/// The entry `id` names (row id or `client_uuid`). When neither matches and `original_date` is
+/// given, the latest entry on that date: a same-date POST merges into the older row, so the
+/// client's uuid may never have been stored (offline sync sends the date it last saw).
+async fn find_entry(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    id: &str,
+    original_date: Option<&str>,
+) -> AppResult<SqliteRow> {
+    let by_id = sqlx::query(
+        "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE user_id = ? AND (id = ? OR client_uuid = ?) ORDER BY (id = ?) DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let row = match (by_id, original_date) {
+        (Some(row), _) => Some(row),
+        (None, Some(date)) => {
+            sqlx::query(
+                "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE user_id = ? AND logged_date = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            )
+            .bind(user_id)
+            .bind(date)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+        (None, None) => None,
+    };
+    row.ok_or_else(|| AppError::NotFound("weight entry not found".to_string()))
+}
+
+/// Edits one entry (matched by row id or `client_uuid`, else `original_date`, see `find_entry`).
+/// Moving it onto a date that already has another entry is a 409. Rewards follow the dates: a
+/// date left empty is reversed, a new date is awarded.
 pub(crate) async fn update_weight_internal(
     pool: &SqlitePool,
     user_id: &str,
     id: &str,
+    original_date: Option<&str>,
     req: UpdateWeightRequest,
 ) -> AppResult<WeightLogDto> {
     if let Some(kg) = req.weight_kg {
@@ -316,18 +352,12 @@ pub(crate) async fn update_weight_internal(
     if let Some(d) = req.logged_date.as_deref() {
         validate_iso_date(d)?;
     }
+    if let Some(d) = original_date {
+        validate_iso_date(d)?;
+    }
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = sqlx::query(
-        "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE user_id = ? AND (id = ? OR client_uuid = ?) ORDER BY (id = ?) DESC LIMIT 1",
-    )
-    .bind(user_id)
-    .bind(id)
-    .bind(id)
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("weight entry not found".to_string()))?;
+    let row = find_entry(&mut tx, user_id, id, original_date).await?;
     let row_id: String = row.get("id");
     let old_date: String = row.get("logged_date");
     let new_date = req.logged_date.clone().unwrap_or_else(|| old_date.clone());
@@ -399,24 +429,19 @@ pub(crate) async fn update_weight_internal(
     })
 }
 
-/// Hard-deletes one entry (matched by row id or `client_uuid`). Deleting the last entry of a
-/// date reverses that date's weigh-in reward.
+/// Hard-deletes one entry (matched by row id or `client_uuid`, else `original_date`, see
+/// `find_entry`). Deleting the last entry of a date reverses that date's weigh-in reward.
 pub(crate) async fn delete_weight_internal(
     pool: &SqlitePool,
     user_id: &str,
     id: &str,
+    original_date: Option<&str>,
 ) -> AppResult<()> {
+    if let Some(d) = original_date {
+        validate_iso_date(d)?;
+    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = sqlx::query(
-        "SELECT id, logged_date FROM weight_logs WHERE user_id = ? AND (id = ? OR client_uuid = ?) ORDER BY (id = ?) DESC LIMIT 1",
-    )
-    .bind(user_id)
-    .bind(id)
-    .bind(id)
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("weight entry not found".to_string()))?;
+    let row = find_entry(&mut tx, user_id, id, original_date).await?;
     let row_id: String = row.get("id");
     let date: String = row.get("logged_date");
     let max_before: Option<String> =

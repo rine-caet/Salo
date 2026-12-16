@@ -867,20 +867,29 @@ pub async fn swap_days(
     user: AuthUser,
     Json(req): Json<SwapDaysRequest>,
 ) -> AppResult<Json<Vec<DayPlanDto>>> {
-    Ok(Json(swap_days_internal(&state.pool, &user.user_id, &req).await?))
+    let (plans, _) = swap_days_internal(&state.pool, &user.user_id, &req, false).await?;
+    Ok(Json(plans))
 }
 
+/// Swaps what two dates train. A swap is a toggle, so a replayed one would undo it: with
+/// `skip_if_swapped` (offline sync) nothing is written when both dates already hold overrides
+/// pointing at each other, and the returned flag is `true`.
 pub(crate) async fn swap_days_internal(
     pool: &SqlitePool,
     user_id: &str,
     req: &SwapDaysRequest,
-) -> AppResult<Vec<DayPlanDto>> {
+    skip_if_swapped: bool,
+) -> AppResult<(Vec<DayPlanDto>, bool)> {
     validate_iso_date(&req.date_a)?;
     validate_iso_date(&req.date_b)?;
     if req.date_a == req.date_b {
         return Err(AppError::BadRequest("cannot swap a day with itself".to_string()));
     }
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if skip_if_swapped && swapped_with_each_other(&mut tx, user_id, req).await? {
+        drop(tx);
+        return Ok((pair_plans(pool, user_id, req).await?, true));
+    }
     let plan_a = resolve_day_plan_conn(&mut tx, user_id, &req.date_a).await?;
     let plan_b = resolve_day_plan_conn(&mut tx, user_id, &req.date_b).await?;
     for (date, other, other_date) in [
@@ -895,8 +904,37 @@ pub(crate) async fn swap_days_internal(
         }
     }
     tx.commit().await?;
+    Ok((pair_plans(pool, user_id, req).await?, false))
+}
+
+/// The plans of `date_a` and `date_b`, in that order.
+async fn pair_plans(
+    pool: &SqlitePool,
+    user_id: &str,
+    req: &SwapDaysRequest,
+) -> AppResult<Vec<DayPlanDto>> {
     Ok(vec![
         resolve_day_plan(pool, user_id, &req.date_a).await?,
         resolve_day_plan(pool, user_id, &req.date_b).await?,
     ])
+}
+
+/// Whether both dates hold overrides whose `swapped_with_date` points at the other one.
+async fn swapped_with_each_other(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    req: &SwapDaysRequest,
+) -> AppResult<bool> {
+    let pointing: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM workout_day_overrides WHERE user_id = ?
+         AND ((date = ? AND swapped_with_date = ?) OR (date = ? AND swapped_with_date = ?))",
+    )
+    .bind(user_id)
+    .bind(&req.date_a)
+    .bind(&req.date_b)
+    .bind(&req.date_b)
+    .bind(&req.date_a)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(pointing == 2)
 }

@@ -18,5 +18,6 @@ pub mod recap;
 pub mod recipes;
 pub mod sessions;
 pub mod settings;
+pub mod sync;
 pub mod weight;
 pub mod workouts;

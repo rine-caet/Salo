@@ -285,6 +285,17 @@ pub async fn update_custom_food(
     Path(id): Path<String>,
     Json(req): Json<CreateCustomFoodRequest>,
 ) -> AppResult<Json<FoodDto>> {
+    Ok(Json(
+        update_custom_food_internal(&state.pool, &auth.user_id, &id, req).await?,
+    ))
+}
+
+pub(crate) async fn update_custom_food_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+    req: CreateCustomFoodRequest,
+) -> AppResult<FoodDto> {
     let name = req.name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::BadRequest("food name is required".to_string()));
@@ -295,15 +306,15 @@ pub async fn update_custom_food(
     let barcode = clean_opt(req.barcode.as_deref());
     let brand = clean_opt(req.brand.as_deref());
 
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let row = sqlx::query("SELECT owner_user_id, source FROM foods WHERE id = ?")
-        .bind(&id)
+        .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("food not found".to_string()))?;
     let owner: Option<String> = row.get("owner_user_id");
     let source: String = row.get("source");
-    if owner.as_deref() != Some(auth.user_id.as_str()) || source != "custom" {
+    if owner.as_deref() != Some(user_id) || source != "custom" {
         return Err(AppError::Forbidden(
             "only your own custom foods can be edited; copy it first".to_string(),
         ));
@@ -329,22 +340,21 @@ pub async fn update_custom_food(
     .bind(req.nutrients_per_100.fiber_g)
     .bind(req.nutrients_per_100.sugar_g)
     .bind(req.nutrients_per_100.sodium_mg)
-    .bind(&id)
+    .bind(id)
     .execute(&mut *tx)
     .await
     .map_err(barcode_conflict)?;
 
     sqlx::query("DELETE FROM food_portions WHERE food_id = ?")
-        .bind(&id)
+        .bind(id)
         .execute(&mut *tx)
         .await?;
-    insert_portions(&mut tx, &id, &req.portions).await?;
+    insert_portions(&mut tx, id, &req.portions).await?;
     tx.commit().await?;
 
-    let updated = find_food_by_id(&state.pool, &auth.user_id, &id)
+    find_food_by_id(pool, user_id, id)
         .await?
-        .ok_or_else(|| AppError::Internal("failed to reload updated food".to_string()))?;
-    Ok(Json(updated))
+        .ok_or_else(|| AppError::Internal("failed to reload updated food".to_string()))
 }
 
 /// Copies any food the user can see into a new owned custom food (no barcode) they may edit.

@@ -493,7 +493,13 @@ pub(crate) async fn start_session_internal(
             .fetch_optional(&mut *tx)
             .await?;
     if let Some(existing) = existing {
+        // Started on another device: sets logged offline point at the client's exercise ids,
+        // so those exercises join the session.
+        if let Some(list) = &req.exercises {
+            append_client_exercises(&mut tx, &existing, list, &supplied_names).await?;
+        }
         let dto = load_session(&mut tx, user_id, &existing).await?;
+        tx.commit().await?;
         return Ok(dto);
     }
     let taken: Option<String> = sqlx::query_scalar("SELECT user_id FROM workout_sessions WHERE id = ?")
@@ -553,6 +559,45 @@ pub(crate) async fn start_session_internal(
     }
     tx.commit().await?;
     load_session(&mut *pool.acquire().await?, user_id, &id).await
+}
+
+/// Appends each client exercise whose id is not stored yet, after the session's last position.
+/// A replay appends nothing.
+async fn append_client_exercises(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    list: &[SessionExerciseInput],
+    names: &[String],
+) -> AppResult<()> {
+    let mut position: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM workout_session_exercises WHERE session_id = ?",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    for (e, name) in list.iter().zip(names) {
+        let ex_id = e.id.trim();
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT id FROM workout_session_exercises WHERE id = ?")
+                .bind(ex_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if stored.is_some() {
+            continue;
+        }
+        insert_exercise(
+            conn,
+            session_id,
+            ex_id,
+            position,
+            name,
+            (e.target_sets, e.target_reps, e.weight_kg, e.rest_sec),
+            clean_id(e.source_routine_exercise_id.as_deref()).as_deref(),
+        )
+        .await?;
+        position += 1;
+    }
+    Ok(())
 }
 
 async fn ensure_exercise_id_free(conn: &mut SqliteConnection, id: &str) -> AppResult<()> {

@@ -1,4 +1,4 @@
-//! Daily diary, exercise logging, day copying, and idempotent offline batch sync.
+//! Daily diary, exercise logging and day copying.
 
 use axum::extract::{Path, State};
 use axum::Json;
@@ -15,21 +15,10 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::ledger;
 use crate::routes::foods::find_food_by_id;
-use crate::routes::hero::{
-    award_nutrition_reward, update_avatar_internal, update_hero_settings_internal,
-    NutritionRewardKind, UpdateAvatarRequest, UpdateHeroSettingsRequest,
-};
+use crate::routes::hero::{award_nutrition_reward, NutritionRewardKind};
 use crate::routes::profile::{
     ensure_daily_goal_snapshot, load_profile, profile_to_biometrics,
 };
-use crate::routes::quests::{
-    create_habit_internal, create_tag_internal, create_task_internal, delete_habit_internal,
-    delete_tag_internal, delete_task_internal, score_habit_internal, toggle_task_internal,
-    update_habit_internal, update_task_internal, CreateHabitRequest, CreateTagRequest,
-    CreateTaskRequest, ScoreHabitRequest, ToggleTaskRequest, UpdateHabitRequest,
-    UpdateTaskRequest,
-};
-use crate::routes::weight::{record_weight_internal, LogWeightRequest};
 use crate::AppState;
 
 /// Column list of `diary_entries` read into a [`DiaryEntryDto`]; `$tail` starts at `FROM`.
@@ -167,62 +156,6 @@ pub struct CreateExerciseRequest {
     pub met_value: Option<f64>,
     pub duration_min: f64,
     pub calories_burned: Option<f64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum SyncOperation {
-    UpsertDiary(CreateDiaryEntryRequest),
-    QuickAddDiary(QuickAddDiaryRequest),
-    PatchDiary {
-        id: String,
-        #[serde(flatten)]
-        req: PatchDiaryEntryRequest,
-    },
-    DeleteDiary { id: String },
-    UpsertExercise(CreateExerciseRequest),
-    DeleteExercise { id: String },
-    LogWeight(LogWeightRequest),
-    CreateTag(CreateTagRequest),
-    DeleteTag { id: String },
-    CreateHabit(CreateHabitRequest),
-    UpdateHabit {
-        id: String,
-        #[serde(flatten)]
-        req: UpdateHabitRequest,
-    },
-    DeleteHabit { id: String },
-    ScoreHabit {
-        id: String,
-        #[serde(flatten)]
-        req: ScoreHabitRequest,
-    },
-    CreateTask(CreateTaskRequest),
-    UpdateTask {
-        id: String,
-        #[serde(flatten)]
-        req: UpdateTaskRequest,
-    },
-    DeleteTask { id: String },
-    ToggleTask {
-        id: String,
-        #[serde(flatten)]
-        req: ToggleTaskRequest,
-    },
-    UpdateHeroAvatar(UpdateAvatarRequest),
-    UpdateHeroSettings(UpdateHeroSettingsRequest),
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SyncBatchRequest {
-    pub operations: Vec<SyncOperation>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SyncBatchResponse {
-    pub processed: usize,
-    pub skipped_duplicates: usize,
-    pub errors: Vec<String>,
 }
 
 /// Returns a complete day's diary: entries, exercises, targets, and summary totals.
@@ -374,7 +307,7 @@ pub async fn patch_diary_entry(
     Ok(Json(dto))
 }
 
-async fn patch_diary_entry_internal(
+pub(crate) async fn patch_diary_entry_internal(
     pool: &SqlitePool,
     user_id: &str,
     id: &str,
@@ -657,7 +590,7 @@ pub async fn delete_exercise_entry(
 }
 
 /// Reverses the logging reward of each soft-deleted entry; entries never rewarded are skipped.
-async fn reverse_entry_rewards(
+pub(crate) async fn reverse_entry_rewards(
     pool: &SqlitePool,
     user_id: &str,
     kind: RewardKind,
@@ -766,222 +699,7 @@ pub async fn evaluate_fuel_goal(pool: &SqlitePool, user_id: &str, date: &str) ->
     Ok(())
 }
 
-fn ignore_not_found(res: AppResult<()>) -> AppResult<bool> {
-    match res {
-        Ok(()) | Err(AppError::NotFound(_)) => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-/// Replays queued offline client mutations idempotently.
-pub async fn sync_batch(
-    auth: AuthUser,
-    State(state): State<AppState>,
-    Json(req): Json<SyncBatchRequest>,
-) -> AppResult<Json<SyncBatchResponse>> {
-    let mut processed = 0;
-    let mut skipped_duplicates = 0;
-    let mut errors = Vec::new();
-
-    for (idx, op) in req.operations.into_iter().enumerate() {
-        // Dates whose fuel goal must be re-checked once the op's own writes have committed.
-        let mut fuel_dates: Vec<String> = Vec::new();
-        let result: AppResult<bool> = match op {
-            SyncOperation::UpsertDiary(entry) => {
-                match insert_diary_entry_internal(&state.pool, &auth.user_id, entry).await {
-                    Ok((dto, dup)) => {
-                        if !dup {
-                            fuel_dates.push(dto.logged_date.clone());
-                            award_nutrition_reward(
-                                &state.pool,
-                                &auth.user_id,
-                                &dto.id,
-                                &dto.logged_date,
-                                NutritionRewardKind::Meal,
-                            )
-                            .await
-                            .map(|_| false)
-                        } else {
-                            Ok(true)
-                        }
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-            SyncOperation::QuickAddDiary(qa) => {
-                match insert_quick_add_internal(&state.pool, &auth.user_id, qa).await {
-                    Ok((dto, dup)) => {
-                        if !dup {
-                            fuel_dates.push(dto.logged_date.clone());
-                            award_nutrition_reward(
-                                &state.pool,
-                                &auth.user_id,
-                                &dto.id,
-                                &dto.logged_date,
-                                NutritionRewardKind::Meal,
-                            )
-                            .await
-                            .map(|_| false)
-                        } else {
-                            Ok(true)
-                        }
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-            SyncOperation::PatchDiary { id, req } => {
-                patch_diary_entry_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|dto| {
-                        fuel_dates.push(dto.logged_date);
-                        false
-                    })
-            }
-            SyncOperation::DeleteDiary { id } => {
-                let deleted: Vec<(String, String)> = sqlx::query_as(
-                    "UPDATE diary_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id, logged_date",
-                )
-                .bind(Utc::now().to_rfc3339())
-                .bind(&id)
-                .bind(&id)
-                .bind(&auth.user_id)
-                .fetch_all(&state.pool)
-                .await?;
-                fuel_dates.extend(deleted.iter().map(|(_, d)| d.clone()));
-                let ids: Vec<String> = deleted.into_iter().map(|(id, _)| id).collect();
-                reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Meal, &ids)
-                    .await
-                    .map(|_| false)
-            }
-            SyncOperation::UpsertExercise(ex) => {
-                match insert_exercise_internal(&state.pool, &auth.user_id, ex).await {
-                    Ok((dto, dup)) => {
-                        if !dup {
-                            fuel_dates.push(dto.logged_date.clone());
-                            award_nutrition_reward(
-                                &state.pool,
-                                &auth.user_id,
-                                &dto.id,
-                                &dto.logged_date,
-                                NutritionRewardKind::Exercise,
-                            )
-                            .await
-                            .map(|_| false)
-                        } else {
-                            Ok(true)
-                        }
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-            SyncOperation::DeleteExercise { id } => {
-                let deleted: Vec<(String, String)> = sqlx::query_as(
-                    "UPDATE exercise_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id, logged_date",
-                )
-                .bind(Utc::now().to_rfc3339())
-                .bind(&id)
-                .bind(&id)
-                .bind(&auth.user_id)
-                .fetch_all(&state.pool)
-                .await?;
-                fuel_dates.extend(deleted.iter().map(|(_, d)| d.clone()));
-                let ids: Vec<String> = deleted.into_iter().map(|(id, _)| id).collect();
-                reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Cardio, &ids)
-                    .await
-                    .map(|_| false)
-            }
-            SyncOperation::LogWeight(w) => {
-                record_weight_internal(&state.pool, &auth.user_id, w)
-                    .await
-                    .map(|(_, dup)| dup)
-            }
-            SyncOperation::CreateTag(tag_req) => {
-                create_tag_internal(&state.pool, &auth.user_id, tag_req, true)
-                    .await
-                    .map(|(_, dup)| dup)
-            }
-            SyncOperation::DeleteTag { id } => {
-                ignore_not_found(delete_tag_internal(&state.pool, &auth.user_id, &id).await)
-            }
-            SyncOperation::CreateHabit(habit_req) => {
-                create_habit_internal(&state.pool, &auth.user_id, habit_req)
-                    .await
-                    .map(|(_, dup)| dup)
-            }
-            SyncOperation::UpdateHabit { id, req } => {
-                update_habit_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|_| false)
-            }
-            SyncOperation::DeleteHabit { id } => {
-                ignore_not_found(delete_habit_internal(&state.pool, &auth.user_id, &id).await)
-            }
-            SyncOperation::ScoreHabit { id, req } => {
-                score_habit_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|(_, dup)| dup)
-            }
-            SyncOperation::CreateTask(task_req) => {
-                create_task_internal(&state.pool, &auth.user_id, task_req)
-                    .await
-                    .map(|(_, dup)| dup)
-            }
-            SyncOperation::UpdateTask { id, req } => {
-                update_task_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|_| false)
-            }
-            SyncOperation::DeleteTask { id } => {
-                ignore_not_found(delete_task_internal(&state.pool, &auth.user_id, &id).await)
-            }
-            SyncOperation::ToggleTask { id, req } => {
-                toggle_task_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|_| false)
-            }
-            SyncOperation::UpdateHeroAvatar(avatar_req) => {
-                update_avatar_internal(&state.pool, &auth.user_id, avatar_req)
-                    .await
-                    .map(|_| false)
-            }
-            SyncOperation::UpdateHeroSettings(settings_req) => {
-                update_hero_settings_internal(&state.pool, &auth.user_id, settings_req)
-                    .await
-                    .map(|_| false)
-            }
-        };
-
-        let result = match result {
-            Ok(dup) => {
-                fuel_dates.sort_unstable();
-                fuel_dates.dedup();
-                let mut res = Ok(dup);
-                for date in &fuel_dates {
-                    if let Err(e) = evaluate_fuel_goal(&state.pool, &auth.user_id, date).await {
-                        res = Err(e);
-                        break;
-                    }
-                }
-                res
-            }
-            Err(e) => Err(e),
-        };
-
-        match result {
-            Ok(true) => skipped_duplicates += 1,
-            Ok(false) => processed += 1,
-            Err(e) => errors.push(format!("op[{idx}]: {e}")),
-        }
-    }
-
-    Ok(Json(SyncBatchResponse {
-        processed,
-        skipped_duplicates,
-        errors,
-    }))
-}
-
-async fn insert_diary_entry_internal(
+pub(crate) async fn insert_diary_entry_internal(
     pool: &SqlitePool,
     user_id: &str,
     req: CreateDiaryEntryRequest,
@@ -1083,7 +801,7 @@ async fn insert_diary_entry_internal(
     ))
 }
 
-async fn insert_quick_add_internal(
+pub(crate) async fn insert_quick_add_internal(
     pool: &SqlitePool,
     user_id: &str,
     req: QuickAddDiaryRequest,
@@ -1186,7 +904,7 @@ fn validate_optional_nonneg(val: Option<f64>, field: &str) -> AppResult<f64> {
     Ok(v)
 }
 
-async fn insert_exercise_internal(
+pub(crate) async fn insert_exercise_internal(
     pool: &SqlitePool,
     user_id: &str,
     req: CreateExerciseRequest,
