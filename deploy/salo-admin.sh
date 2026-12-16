@@ -37,19 +37,33 @@ ensure_salo_owner() {
   fi
 }
 
+# Copies the database files and .jwt_secret into a new backup directory and prints its path.
+# Returns 1, after removing the partial directory, if any copy fails or differs from its
+# source (for example on a full disk). Callers must check the status: it runs in $(...).
 create_safety_backup() {
   local prefix="$1"
-  local stamp bak_dir
+  local stamp bak_dir src
+  local sources=()
   stamp="$(date +%Y%m%d-%H%M%S)"
   bak_dir="${BACKUP_DIR}/${prefix}-${stamp}"
-  mkdir -p "$bak_dir"
+  mkdir -p "$bak_dir" || return 1
   if [[ -f "$DB_PATH" ]]; then
-    cp -a "${DB_PATH}"* "$bak_dir/" 2>/dev/null || true
+    sources+=("${DB_PATH}"*)
   fi
   if [[ -f "${DATA_DIR}/.jwt_secret" ]]; then
-    cp -a "${DATA_DIR}/.jwt_secret" "$bak_dir/" 2>/dev/null || true
+    sources+=("${DATA_DIR}/.jwt_secret")
   fi
-  ensure_salo_owner "$bak_dir"
+  for src in "${sources[@]}"; do
+    [[ -f "$src" ]] || continue
+    if ! cp -a "$src" "$bak_dir/" || ! cmp -s "$src" "${bak_dir}/$(basename "$src")"; then
+      rm -rf "$bak_dir"
+      return 1
+    fi
+  done
+  if ! ensure_salo_owner "$bak_dir"; then
+    rm -rf "$bak_dir"
+    return 1
+  fi
   echo "$bak_dir"
 }
 
@@ -246,14 +260,43 @@ case "$cmd" in
       exit 1
     fi
 
-    systemctl stop salo.service 2>/dev/null || true
-    safety_dir="$(create_safety_backup "pre-restore")"
-    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
-    mv -f "${staging}/salo.db" "$DB_PATH"
-    rm -rf "$staging"
-    if [[ -d "$target" ]]; then
-      [[ -f "${target}/.jwt_secret" ]] && cp -a "${target}/.jwt_secret" "${DATA_DIR}/.jwt_secret" || true
+    # Every step from here is checked. Until the live database is replaced, a failure
+    # restarts the service if it was running and leaves the live files as they were.
+    was_active=0
+    restore_aborted() { # <reason>
+      rm -rf "$staging"
+      if [[ $was_active -eq 1 ]]; then
+        systemctl start salo.service || echo "Could not restart salo.service." >&2
+      fi
+      echo "Restore of ${name} failed: $1; nothing was changed." >&2
+      exit 1
+    }
+    if [[ -d "$target" && -f "${target}/.jwt_secret" ]]; then
+      if ! cp -a "${target}/.jwt_secret" "${staging}/.jwt_secret" ||
+        ! cmp -s "${target}/.jwt_secret" "${staging}/.jwt_secret"; then
+        restore_aborted "could not copy the backup's .jwt_secret"
+      fi
     fi
+    if systemctl is-active --quiet salo.service 2>/dev/null; then
+      was_active=1
+    fi
+    systemctl stop salo.service || restore_aborted "could not stop salo.service"
+    if ! safety_dir="$(create_safety_backup "pre-restore")"; then
+      restore_aborted "could not make a complete safety backup (is the disk full?)"
+    fi
+
+    # Same-directory renames; a failure here is not expected, but is never ignored.
+    replace_failed() {
+      echo "Restore of ${name} failed while replacing the database; salo.service was left stopped." \
+        "The previous files are in ${safety_dir}." >&2
+      exit 1
+    }
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm" || replace_failed
+    mv -f "${staging}/salo.db" "$DB_PATH" || replace_failed
+    if [[ -f "${staging}/.jwt_secret" ]]; then
+      mv -f "${staging}/.jwt_secret" "${DATA_DIR}/.jwt_secret" || replace_failed
+    fi
+    rm -rf "$staging"
 
     ensure_salo_owner "$DATA_DIR"
     chmod 0750 "$DATA_DIR"
@@ -300,7 +343,11 @@ case "$cmd" in
     systemctl stop salo.service 2>/dev/null || true
     bak_dir=""
     if [[ -f "$DB_PATH" ]]; then
-      bak_dir="$(create_safety_backup "pre-reset")"
+      if ! bak_dir="$(create_safety_backup "pre-reset")"; then
+        systemctl start salo.service || echo "Could not restart salo.service." >&2
+        echo "Factory reset failed: could not make a complete safety backup (is the disk full?); nothing was deleted." >&2
+        exit 1
+      fi
     fi
     rm -f "$DB_PATH" "${DB_PATH}-wal" "${DB_PATH}-shm" "${DATA_DIR}/.jwt_secret"
     ensure_salo_owner "$DATA_DIR"

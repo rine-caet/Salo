@@ -24,7 +24,7 @@ mkdir -p "$STUBS"
 cat >"$STUBS/systemctl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_LOG_DIR/systemctl.log"
-[[ "${1:-}" == is-active ]] && exit 1
+[[ "${1:-}" == is-active ]] && exit "${STUB_IS_ACTIVE_EXIT:-1}"
 exit 0
 EOF
 cat >"$STUBS/chown" <<'EOF'
@@ -252,6 +252,47 @@ case_restore_no_tables() {
   assert_restore_refused "$d" "$status" "contains no tables"
 }
 
+# Runs inside `unshare -rm`: a 5 MiB tmpfs holds the data dir, with room for the live DB and
+# the staged copy but not the safety copy. Results are copied out before the mount goes away.
+DISK_FULL_INNER="$(
+  cat <<'EOF'
+set -euo pipefail
+d="$1" stubs="$2" m="$1/mnt"
+sql() { sqlite3 -batch -init /dev/null "$@"; }
+mount -t tmpfs -o size=5m tmpfs "$m"
+mkdir -p "$m/data/backups"
+sql "$m/data/salo.db" "CREATE TABLE marker(v TEXT); INSERT INTO marker VALUES ('live');
+  CREATE TABLE pad(b BLOB); INSERT INTO pad VALUES (randomblob(2000000));"
+cp "$m/data/salo.db" "$d/live-before.db"
+sql "$d/snapshot.db" "CREATE TABLE marker(v TEXT); INSERT INTO marker VALUES ('from-backup');
+  CREATE TABLE pad(b BLOB); INSERT INTO pad VALUES (zeroblob(2000000));"
+gzip -c "$d/snapshot.db" >"$m/data/backups/salo-20260101-000000.db.gz"
+status=0
+env PATH="$stubs:$PATH" STUB_LOG_DIR="$d" STUB_IS_ACTIVE_EXIT=0 \
+  bash "$d/salo-admin.sh" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+printf '%s\n' "$status" >"$d/status"
+cp "$m/data/salo.db" "$d/live-after.db"
+ls -A "$m/data" >"$d/data.ls"
+ls -A "$m/data/backups" >"$d/backups.ls"
+EOF
+)"
+
+case_restore_disk_full() {
+  local d
+  d="$(new_case_dir restore_disk_full)"
+  mkdir "$d/mnt"
+  patch_admin "$d"
+  printf 'SALO_DB_PATH=%s\n' "$d/mnt/data/salo.db" >"$d/salo.env"
+  unshare -rm bash -c "$DISK_FULL_INNER" _ "$d" "$STUBS" || die "disk-full setup failed"
+  [[ "$(cat "$d/status")" -ne 0 ]] || die "restore exited 0: $(cat "$d/out")"
+  grep -q 'nothing was changed' "$d/err" || die "stderr lacks 'nothing was changed': $(cat "$d/err")"
+  cmp -s "$d/live-before.db" "$d/live-after.db" || die "live DB changed"
+  ! grep -q '^pre-restore-' "$d/backups.ls" || die "a partial safety backup remains: $(cat "$d/backups.ls")"
+  ! grep -qx '.restore-staging' "$d/data.ls" || die ".restore-staging remains"
+  [[ "$(tr '\n' ';' <"$d/systemctl.log")" == 'is-active --quiet salo.service;stop salo.service;start salo.service;' ]] ||
+    die "expected is-active, stop, start; got: $(tr '\n' ';' <"$d/systemctl.log")"
+}
+
 case_restore_dir_with_wal() {
   local d
   d="$(new_case_dir restore_dir_with_wal)"
@@ -325,6 +366,12 @@ run_case backup_ok
 run_case backup_corrupt
 
 if unshare -r true 2>/dev/null; then
+  mkdir "$TMP/tmpfs-probe"
+  if unshare -rm mount -t tmpfs -o size=1m tmpfs "$TMP/tmpfs-probe" 2>/dev/null; then
+    run_case restore_disk_full
+  else
+    echo "SKIP restore_disk_full (no tmpfs mount in a user namespace)"
+  fi
   for name in admin_backup_fallback_ok admin_backup_fallback_corrupt restore_ok restore_corrupt \
     restore_truncated restore_empty restore_no_tables restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
     run_case "$name"
