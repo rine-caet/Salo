@@ -1,88 +1,10 @@
 //! End-to-end API integration tests for `salo-server` using an isolated temp SQLite database.
 
-use axum::body::Body;
-use axum::http::{header, Method, Request, StatusCode};
-use http_body_util::BodyExt;
-use salo_server::config::Config;
-use salo_server::db::init_db;
-use salo_server::{build_app, AppState};
-use serde_json::{json, Value};
-use tempfile::TempDir;
-use tower::ServiceExt;
+mod common;
 
-struct TestServer {
-    _dir: TempDir,
-    app: axum::Router,
-}
-
-impl TestServer {
-    async fn new() -> Self {
-        let dir = TempDir::new().expect("tempdir");
-        let db_path = dir.path().join("test_salo.db");
-        let config = Config {
-            host: "127.0.0.1".to_string(),
-            port: 0,
-            db_path: db_path.clone(),
-            jwt_secret: "test_secret_at_least_32_bytes_long_12345".to_string(),
-            usda_api_key: "DEMO_KEY".to_string(),
-            external_lookups: false,
-        };
-        let pool = init_db(&db_path).await.expect("init_db");
-        let state = AppState::new(pool, config);
-        let app = build_app(state);
-        Self { _dir: dir, app }
-    }
-
-    async fn req(&self, method: Method, uri: &str, token: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
-        let (status, bytes) = self.req_raw(method, uri, token, body).await;
-        let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-            json!({ "_raw": String::from_utf8_lossy(&bytes).to_string() })
-        });
-        (status, json)
-    }
-
-    async fn req_raw(
-        &self,
-        method: Method,
-        uri: &str,
-        token: Option<&str>,
-        body: Option<Value>,
-    ) -> (StatusCode, Vec<u8>) {
-        let mut builder = Request::builder().method(method).uri(uri);
-        if let Some(t) = token {
-            builder = builder.header(header::AUTHORIZATION, format!("Bearer {t}"));
-        }
-        let req = if let Some(b) = body {
-            builder
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(b.to_string()))
-                .unwrap()
-        } else {
-            builder.body(Body::empty()).unwrap()
-        };
-
-        let resp = self.app.clone().oneshot(req).await.unwrap();
-        let status = resp.status();
-        let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
-        (status, bytes)
-    }
-
-    async fn register_admin(&self, username: &str, password: &str) -> (String, String) {
-        let (status, body) = self
-            .req(
-                Method::POST,
-                "/api/v1/auth/register",
-                None,
-                Some(json!({ "username": username, "password": password })),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "admin register failed: {body}");
-        (
-            body["access_token"].as_str().unwrap().to_string(),
-            body["refresh_token"].as_str().unwrap().to_string(),
-        )
-    }
-}
+use axum::http::{Method, StatusCode};
+use common::TestServer;
+use serde_json::json;
 
 #[tokio::test]
 async fn auth_invite_and_refresh_flow() {
@@ -598,4 +520,12 @@ async fn admin_settings_and_import_url_ssrf_guard() {
         )
         .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400, got {err}");
+}
+
+#[tokio::test]
+async fn health_reports_api_level() {
+    let srv = TestServer::new().await;
+    let health = srv.json(Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(health["api_level"], 2);
+    assert_eq!(health["schema_version"], 4);
 }
