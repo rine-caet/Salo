@@ -1,0 +1,169 @@
+// Pure Hero rules: request paths, note and hearth rules, the recap overlay and the tapestry
+// presets. Imports are type-only so `node --test` runs this file directly.
+
+import type { PendingRecap, PixelGrid, RecapDto } from './types/hero.ts';
+import type { RpgDeltaResult } from './types.ts';
+
+export const HEARTH_XP = 20;
+export const HEARTH_HP = 4;
+export const NOTE_MAX_CHARS = 280;
+export const RECAP_GLOW_FROM_MINUTE = 18 * 60;
+export const TAPESTRY_SIZE = 12;
+
+/** The mockup's painter colours (lowercase hex, so they compare equal to saved cells). */
+export const TAPESTRY_PALETTE: readonly string[] = [
+  '#d99643',
+  '#6b8e5b',
+  '#3b7a75',
+  '#c45d4b',
+  '#f4ece1',
+  '#5c4033',
+];
+
+// --- Request shapes -----------------------------------------------------------------------
+// Every Hero request carries the device's local `today`; without it the server falls back to
+// its own UTC date, which is a different day for an owner east or west of UTC.
+
+export function bossPath(today: string): string {
+  return `/api/v1/hero/boss?date=${today}`;
+}
+
+export function recapPath(date: string, today: string): string {
+  return `/api/v1/hero/recap/${date}?today=${today}`;
+}
+
+export function claimHearthOp(date: string, today: string): { date: string; today: string } {
+  return { date, today };
+}
+
+// --- Dates --------------------------------------------------------------------------------
+
+/** UTC arithmetic on a `YYYY-MM-DD` string, so DST never shifts the result. */
+export function addDaysIso(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  const ny = String(dt.getUTCFullYear()).padStart(4, '0');
+  const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+// --- Note ---------------------------------------------------------------------------------
+
+/** Code points of the trimmed note: the server counts `chars()`, not UTF-16 units. */
+export function noteLength(raw: string): number {
+  return Array.from(raw.trim()).length;
+}
+
+/** Trim; blank clears the note (`null`); more than 280 code points is refused. */
+export function normalizeNote(raw: string): { note: string | null; tooLong: boolean } {
+  const note = raw.trim();
+  if (note === '') return { note: null, tooLong: false };
+  return { note, tooLong: noteLength(note) > NOTE_MAX_CHARS };
+}
+
+// --- Hearth -------------------------------------------------------------------------------
+
+/** The hearth is lit for today or yesterday only, and once per date. */
+export function canClaimHearth(date: string, today: string, claimed: boolean): boolean {
+  if (claimed) return false;
+  return date === today || date === addDaysIso(today, -1);
+}
+
+/**
+ * `base` is `applyLocalReward(hero, HEARTH_XP, 0)`. The hearth also restores 4 HP, capped at the
+ * maximum; a level-up already restores full HP, so that result is left as it is.
+ */
+export function withHearth(base: RpgDeltaResult, prevHp: number): RpgDeltaResult {
+  if (base.leveled_up) return { ...base };
+  const hp = Math.min(base.max_hp, prevHp + HEARTH_HP);
+  return { ...base, hp, hp_delta: hp - prevHp };
+}
+
+// --- Recap --------------------------------------------------------------------------------
+
+/**
+ * Lays the local changes still in the sync queue over a server recap, so a read that lands
+ * before the queue drains can neither un-claim the hearth nor revert the note.
+ */
+export function overlayRecap(server: RecapDto, pending: PendingRecap | undefined): RecapDto {
+  if (!pending) return server;
+  const out: RecapDto = { ...server };
+  if (pending.note !== undefined) out.note = pending.note;
+  if (pending.hearth) {
+    if (!server.hearth_claimed) out.xp_earned = server.xp_earned + HEARTH_XP;
+    out.hearth_claimed = true;
+  }
+  return out;
+}
+
+export function workoutLabel(status: string): {
+  label: string;
+  tone: 'sage' | 'teal' | 'terra' | 'muted';
+} {
+  switch (status) {
+    case 'done':
+      return { label: 'Done', tone: 'sage' };
+    case 'in_progress':
+      return { label: 'In progress', tone: 'teal' };
+    case 'scheduled':
+      return { label: 'Scheduled', tone: 'teal' };
+    case 'rest':
+      return { label: 'Rest day', tone: 'muted' };
+    case 'missed':
+      return { label: 'Missed', tone: 'terra' };
+    default:
+      return { label: 'No plan', tone: 'muted' };
+  }
+}
+
+/** Whole percent of `value` in `max`, clamped to 0..100; a non-positive `max` is 0. */
+export function pct(value: number, max: number): number {
+  if (!(max > 0)) return 0;
+  return Math.min(100, Math.max(0, Math.round((value / max) * 100)));
+}
+
+/** The Evening Recap pillow glows from 18:00 local time. */
+export function recapGlows(minute: number): boolean {
+  return minute >= RECAP_GLOW_FROM_MINUTE;
+}
+
+// --- Tapestry -----------------------------------------------------------------------------
+
+export function createEmptyTapestry(): PixelGrid {
+  return Array.from({ length: TAPESTRY_SIZE }, () =>
+    Array.from({ length: TAPESTRY_SIZE }, (): string | null => null),
+  );
+}
+
+/** The mockup's cottage lantern and leaf preset; `grid[y][x]` is the mockup's cell `y * 12 + x`. */
+export function createDefaultTapestry(): PixelGrid {
+  const grid = createEmptyTapestry();
+  const paint = (x: number, y: number, colour: string) => {
+    grid[y][x] = colour;
+  };
+  for (let x = 2; x <= 9; x++) {
+    paint(x, 1, '#5c4033');
+    paint(x, 10, '#5c4033');
+  }
+  for (let y = 2; y <= 9; y++) {
+    paint(2, y, '#5c4033');
+    paint(9, y, '#5c4033');
+  }
+  // Warm glow in the middle
+  for (let y = 4; y <= 7; y++) for (let x = 5; x <= 6; x++) paint(x, y, '#d99643');
+  paint(5, 5, '#f8e3a3');
+  paint(6, 5, '#f8e3a3');
+  // Sage leaves
+  for (const [x, y] of [
+    [3, 8],
+    [4, 7],
+    [4, 8],
+    [8, 8],
+    [7, 7],
+    [7, 8],
+  ]) {
+    paint(x, y, '#6b8e5b');
+  }
+  return grid;
+}

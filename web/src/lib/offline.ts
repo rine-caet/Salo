@@ -20,6 +20,9 @@ export type SyncOpType =
   | 'update_task'
   | 'delete_task'
   | 'toggle_task'
+  | 'save_recap_note'
+  | 'claim_hearth'
+  | 'update_tapestry'
   | 'update_hero_avatar'
   | 'update_hero_settings';
 

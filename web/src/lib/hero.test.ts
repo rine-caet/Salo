@@ -1,0 +1,161 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addDaysIso,
+  bossPath,
+  canClaimHearth,
+  claimHearthOp,
+  createDefaultTapestry,
+  createEmptyTapestry,
+  noteLength,
+  normalizeNote,
+  overlayRecap,
+  pct,
+  recapGlows,
+  recapPath,
+  withHearth,
+  workoutLabel,
+} from './hero.ts';
+import type { RecapDto } from './types/hero.ts';
+import type { RpgDeltaResult } from './types.ts';
+
+function recap(over: Partial<RecapDto> = {}): RecapDto {
+  return {
+    date: '2026-12-14',
+    kcal: 1800,
+    target_kcal: 2100,
+    workout_status: 'done',
+    quests_completed: 3,
+    boss_damage: 12,
+    xp_earned: 30,
+    note: null,
+    hearth_claimed: false,
+    ...over,
+  };
+}
+
+function rpg(over: Partial<RpgDeltaResult> = {}): RpgDeltaResult {
+  return {
+    level: 3,
+    xp: 40,
+    xp_to_next: 200,
+    coins: 100,
+    hp: 48,
+    max_hp: 50,
+    xp_delta: 20,
+    coins_delta: 0,
+    hp_delta: 0,
+    leveled_up: false,
+    levels_gained: 0,
+    ...over,
+  };
+}
+
+test('paths_always_carry_today', () => {
+  assert.equal(bossPath('2026-12-14'), '/api/v1/hero/boss?date=2026-12-14');
+  assert.equal(
+    recapPath('2026-12-13', '2026-12-14'),
+    '/api/v1/hero/recap/2026-12-13?today=2026-12-14',
+  );
+  assert.deepEqual(claimHearthOp('2026-12-14', '2026-12-14'), {
+    date: '2026-12-14',
+    today: '2026-12-14',
+  });
+});
+
+test('note_limit_counts_code_points', () => {
+  assert.deepEqual(normalizeNote('  '), { note: null, tooLong: false });
+  assert.deepEqual(normalizeNote(' hi '), { note: 'hi', tooLong: false });
+  assert.equal(normalizeNote('🌿'.repeat(280)).tooLong, false);
+  assert.equal(normalizeNote('🌿'.repeat(281)).tooLong, true);
+  assert.equal(noteLength('🌿🌿'), 2);
+  assert.equal(noteLength('  ab  '), 2);
+});
+
+test('hearth_claimable_window', () => {
+  assert.equal(canClaimHearth('2026-12-16', '2026-12-16', false), true);
+  assert.equal(canClaimHearth('2026-12-15', '2026-12-16', false), true);
+  assert.equal(canClaimHearth('2026-12-14', '2026-12-16', false), false);
+  assert.equal(canClaimHearth('2026-12-17', '2026-12-16', false), false);
+  assert.equal(canClaimHearth('2026-12-16', '2026-12-16', true), false);
+  assert.equal(addDaysIso('2026-01-01', -1), '2025-12-31');
+  assert.equal(addDaysIso('2024-03-01', -1), '2024-02-29');
+});
+
+test('hearth_delta_caps_hp_and_levels', () => {
+  const capped = withHearth(rpg({ hp: 48, max_hp: 50, leveled_up: false }), 48);
+  assert.equal(capped.hp, 50);
+  assert.equal(capped.hp_delta, 2);
+
+  const low = withHearth(rpg({ hp: 10, max_hp: 50, leveled_up: false }), 10);
+  assert.equal(low.hp, 14);
+  assert.equal(low.hp_delta, 4);
+
+  const levelled = withHearth(rpg({ hp: 50, max_hp: 50, leveled_up: true, hp_delta: 7 }), 43);
+  assert.equal(levelled.hp, 50);
+  assert.equal(levelled.hp_delta, 7);
+  assert.equal(levelled.leveled_up, true);
+});
+
+test('overlay_keeps_pending_note_and_hearth', () => {
+  const server = recap({ note: 'old', hearth_claimed: false, xp_earned: 30 });
+  const both = overlayRecap(server, { note: 'new', hearth: true });
+  assert.equal(both.note, 'new');
+  assert.equal(both.hearth_claimed, true);
+  assert.equal(both.xp_earned, 50);
+
+  const already = overlayRecap(recap({ hearth_claimed: true, xp_earned: 50 }), { hearth: true });
+  assert.equal(already.hearth_claimed, true);
+  assert.equal(already.xp_earned, 50);
+
+  const cleared = overlayRecap(recap({ note: 'old' }), { note: null });
+  assert.equal(cleared.note, null);
+
+  const untouched = overlayRecap(server, undefined);
+  assert.deepEqual(untouched, server);
+
+  const hearthOnly = overlayRecap(recap({ note: 'keep' }), { hearth: true });
+  assert.equal(hearthOnly.note, 'keep');
+});
+
+test('workout_labels', () => {
+  assert.deepEqual(workoutLabel('done'), { label: 'Done', tone: 'sage' });
+  assert.deepEqual(workoutLabel('in_progress'), { label: 'In progress', tone: 'teal' });
+  assert.deepEqual(workoutLabel('scheduled'), { label: 'Scheduled', tone: 'teal' });
+  assert.deepEqual(workoutLabel('rest'), { label: 'Rest day', tone: 'muted' });
+  assert.deepEqual(workoutLabel('missed'), { label: 'Missed', tone: 'terra' });
+  assert.deepEqual(workoutLabel('none'), { label: 'No plan', tone: 'muted' });
+  assert.deepEqual(workoutLabel('something_new'), { label: 'No plan', tone: 'muted' });
+});
+
+test('pct_and_glow', () => {
+  assert.equal(pct(250, 500), 50);
+  assert.equal(pct(600, 500), 100);
+  assert.equal(pct(-1, 500), 0);
+  assert.equal(pct(5, 0), 0);
+  assert.equal(recapGlows(1079), false);
+  assert.equal(recapGlows(1080), true);
+});
+
+test('tapestry_presets', () => {
+  const empty = createEmptyTapestry();
+  assert.equal(empty.length, 12);
+  for (const row of empty) {
+    assert.equal(row.length, 12);
+    assert.ok(row.every((c) => c === null));
+  }
+
+  const def = createDefaultTapestry();
+  assert.equal(def.length, 12);
+  for (const row of def) assert.equal(row.length, 12);
+  assert.equal(def[1][2], '#5c4033');
+  assert.equal(def[5][5], '#f8e3a3');
+  assert.equal(def[4][5], '#d99643');
+  assert.equal(def[8][3], '#6b8e5b');
+  assert.equal(def[0][0], null);
+  for (const row of def) {
+    for (const cell of row) {
+      if (cell !== null) assert.match(cell, /^#[0-9a-f]{6}$/);
+    }
+  }
+});

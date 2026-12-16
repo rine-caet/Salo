@@ -294,6 +294,7 @@ export interface HeroProfileDto {
   accessory: string | null;
   pet: string | null;
   custom_pixel_grid: (string | null)[][] | null;
+  tapestry?: (string | null)[][] | null;
   unlocked_items: string[];
   nutrition_only_mode: boolean;
   enable_hp_penalty: boolean;
