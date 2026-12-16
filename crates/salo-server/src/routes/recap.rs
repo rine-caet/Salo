@@ -11,7 +11,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::ledger;
 use crate::routes::consistency::load_day_facts;
-use crate::routes::diary::{effective_goal, load_targets_for_date, validate_iso_date};
+use crate::routes::diary::{day_food_and_goal, load_targets_for_date, validate_iso_date};
 use crate::routes::profile::load_profile;
 use crate::routes::quests::today_iso;
 use crate::AppState;
@@ -172,33 +172,10 @@ async fn build_recap(
     date: &str,
     today: &str,
 ) -> AppResult<RecapDto> {
-    let kcal: f64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(snapshot_kcal), 0.0) FROM diary_entries WHERE user_id = ? AND logged_date = ? AND deleted_at IS NULL",
-    )
-    .bind(user_id)
-    .bind(date)
-    .fetch_one(pool)
-    .await?;
-
     let profile = load_profile(pool, user_id).await?;
     let targets = load_targets_for_date(pool, user_id, date, profile.as_ref()).await?;
-    let target_kcal = match &profile {
-        Some(p) => {
-            let exercise_kcal: f64 = sqlx::query_scalar(
-                "SELECT COALESCE(SUM(calories_burned), 0.0) FROM exercise_entries WHERE user_id = ? AND logged_date = ? AND deleted_at IS NULL",
-            )
-            .bind(user_id)
-            .bind(date)
-            .fetch_one(pool)
-            .await?;
-            effective_goal(
-                targets.as_ref(),
-                p.include_exercise_in_budget,
-                exercise_kcal,
-            )
-        }
-        None => 0.0,
-    };
+    let (kcal, target_kcal) =
+        day_food_and_goal(pool, user_id, date, profile.as_ref(), targets.as_ref()).await?;
 
     let workout_status = load_day_facts(pool, user_id, date, date, today)
         .await?

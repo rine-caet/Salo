@@ -705,7 +705,7 @@ async fn evaluate_dates(
     Ok(())
 }
 
-/// The day's calorie budget: the target, plus burned calories when the profile counts them.
+/// The day's calorie budget: the target, plus burned calories when the profile counts them (0 without targets).
 pub(crate) fn effective_goal(
     targets: Option<&DiaryTargetDto>,
     include_exercise: bool,
@@ -719,16 +719,15 @@ pub(crate) fn effective_goal(
     }
 }
 
-/// Fuel goal: food kcal within 90-105% of the day's effective goal earns the reward once per
-/// day; leaving the band (an edit, a delete, more exercise) takes it back. Without a profile
-/// or targets there is no goal and nothing happens. Call after the caller's writes committed.
-pub async fn evaluate_fuel_goal(pool: &SqlitePool, user_id: &str, date: &str) -> AppResult<()> {
-    let Some(profile) = load_profile(pool, user_id).await? else {
-        return Ok(());
-    };
-    let Some(targets) = load_targets_for_date(pool, user_id, date, Some(&profile)).await? else {
-        return Ok(());
-    };
+/// `(food_kcal, effective_goal)` of a day: its non-deleted food kcal and the budget, which adds
+/// burned calories when the profile counts them (0 without targets). One definition for the fuel goal and the recap.
+pub(crate) async fn day_food_and_goal(
+    pool: &SqlitePool,
+    user_id: &str,
+    date: &str,
+    profile: Option<&crate::routes::profile::ProfileDto>,
+    targets: Option<&DiaryTargetDto>,
+) -> AppResult<(f64, f64)> {
     let food_kcal: f64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(snapshot_kcal), 0.0) FROM diary_entries WHERE user_id = ? AND logged_date = ? AND deleted_at IS NULL",
     )
@@ -743,8 +742,22 @@ pub async fn evaluate_fuel_goal(pool: &SqlitePool, user_id: &str, date: &str) ->
     .bind(date)
     .fetch_one(pool)
     .await?;
+    let include_exercise = profile.is_some_and(|p| p.include_exercise_in_budget);
+    let goal = effective_goal(targets, include_exercise, exercise_kcal);
+    Ok((food_kcal, goal))
+}
 
-    let goal = effective_goal(Some(&targets), profile.include_exercise_in_budget, exercise_kcal);
+/// Fuel goal: food kcal within 90-105% of the day's effective goal earns the reward once per
+/// day; leaving the band (an edit, a delete, more exercise) takes it back. Without a profile
+/// or targets there is no goal and nothing happens. Call after the caller's writes committed.
+pub async fn evaluate_fuel_goal(pool: &SqlitePool, user_id: &str, date: &str) -> AppResult<()> {
+    let Some(profile) = load_profile(pool, user_id).await? else {
+        return Ok(());
+    };
+    let Some(targets) = load_targets_for_date(pool, user_id, date, Some(&profile)).await? else {
+        return Ok(());
+    };
+    let (food_kcal, goal) = day_food_and_goal(pool, user_id, date, Some(&profile), Some(&targets)).await?;
     if goal > 0.0 && food_kcal >= goal * 0.90 && food_kcal <= goal * 1.05 {
         ledger::award(pool, user_id, RewardKind::FuelGoal, date, date).await?;
     } else {

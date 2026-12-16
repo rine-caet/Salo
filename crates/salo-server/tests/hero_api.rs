@@ -342,3 +342,70 @@ async fn ensure_week_boss_normalises_to_monday() {
         WEEK
     );
 }
+
+#[tokio::test]
+async fn recap_budget_matches_diary_summary_with_exercise() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(
+        Method::PUT,
+        "/api/v1/profile",
+        Some(&token),
+        Some(json!({
+            "sex": "male",
+            "age_years": 26,
+            "height_cm": 172.0,
+            "current_weight_kg": 80.0,
+            "activity_level": "moderately_active",
+            "goal_type": "lose",
+            "weekly_rate_kg": 0.4,
+            "macro_preset": "evidence_based",
+            "custom_macros": null,
+            "include_exercise_in_budget": true,
+            "unit_system": "metric"
+        })),
+    )
+    .await;
+    srv.json(
+        Method::POST,
+        "/api/v1/diary/quick-add",
+        Some(&token),
+        Some(json!({ "logged_date": DATE, "meal_slot": "lunch", "kcal": 700.0 })),
+    )
+    .await;
+    srv.json(
+        Method::POST,
+        "/api/v1/exercise/entries",
+        Some(&token),
+        Some(json!({
+            "logged_date": DATE,
+            "activity_name": "Walk",
+            "duration_min": 30.0,
+            "calories_burned": 250.0
+        })),
+    )
+    .await;
+
+    let day = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/diary/{DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
+    let summary = &day["summary"];
+    assert_eq!(summary["exercise_kcal"], 250.0);
+    let recap = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/hero/recap/{DATE}?today={DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(recap["kcal"], summary["food_kcal"]);
+    assert_eq!(recap["kcal"], 700.0);
+    assert_eq!(recap["target_kcal"], summary["effective_goal_kcal"]);
+    assert!(recap["target_kcal"].as_f64().unwrap() > 250.0);
+}
