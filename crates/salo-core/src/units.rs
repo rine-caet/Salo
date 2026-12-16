@@ -144,7 +144,10 @@ mod tests {
             PortionUnit::Serv
         );
         assert_eq!(serde_json::to_string(&PortionUnit::L).unwrap(), r#""L""#);
-        assert_eq!(serde_json::to_string(&PortionUnit::Serv).unwrap(), r#""serv""#);
+        assert_eq!(
+            serde_json::to_string(&PortionUnit::Serv).unwrap(),
+            r#""serv""#
+        );
     }
 
     fn sinigang_per_100() -> NutrientsPer100 {
@@ -163,15 +166,21 @@ mod tests {
     fn converts_all_supported_units() {
         assert!((to_canonical_amount(250.0, MeasureUnit::Gram).unwrap() - 250.0).abs() < 1e-6);
         assert!((to_canonical_amount(0.5, MeasureUnit::Kilogram).unwrap() - 500.0).abs() < 1e-6);
-        assert!((to_canonical_amount(2.0, MeasureUnit::Ounce).unwrap() - 56.699_046_25).abs() < 1e-6);
+        assert!(
+            (to_canonical_amount(2.0, MeasureUnit::Ounce).unwrap() - 56.699_046_25).abs() < 1e-6
+        );
         assert!((to_canonical_amount(1.0, MeasureUnit::Pound).unwrap() - 453.592_37).abs() < 1e-6);
         assert!((to_canonical_amount(2.0, MeasureUnit::Cup).unwrap() - 480.0).abs() < 1e-6);
         assert!((to_canonical_amount(2.0, MeasureUnit::Tablespoon).unwrap() - 30.0).abs() < 1e-6);
         assert!((to_canonical_amount(3.0, MeasureUnit::Teaspoon).unwrap() - 15.0).abs() < 1e-6);
         assert!((to_canonical_amount(1.0, MeasureUnit::Liter).unwrap() - 1_000.0).abs() < 1e-6);
-        assert!((to_canonical_amount(1.0, MeasureUnit::FluidOunce).unwrap() - 29.573_529_562_5).abs() < 1e-6);
         assert!(
-            (to_canonical_amount(1.5, MeasureUnit::Portion { gram_weight: 350.0 }).unwrap() - 525.0)
+            (to_canonical_amount(1.0, MeasureUnit::FluidOunce).unwrap() - 29.573_529_562_5).abs()
+                < 1e-6
+        );
+        assert!(
+            (to_canonical_amount(1.5, MeasureUnit::Portion { gram_weight: 350.0 }).unwrap()
+                - 525.0)
                 .abs()
                 < 1e-6
         );

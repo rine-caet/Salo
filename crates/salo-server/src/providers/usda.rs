@@ -62,7 +62,11 @@ pub async fn search_foods(
     let Ok(parsed) = resp.json::<UsdaSearchResponse>().await else {
         return Vec::new();
     };
-    parsed.foods.into_iter().filter_map(normalize_food).collect()
+    parsed
+        .foods
+        .into_iter()
+        .filter_map(normalize_food)
+        .collect()
 }
 
 fn normalize_food(f: UsdaFood) -> Option<ExternalFood> {

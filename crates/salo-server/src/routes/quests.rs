@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::ledger;
+use crate::routes::consistency::{load_day_facts, workout_status_for_day};
 use crate::routes::diary::validate_iso_date;
 use crate::routes::hero::{
     deserialize_double_option, load_rpg_profile, validate_hex_color, HeroProfileDto,
@@ -25,7 +26,6 @@ use crate::routes::notifications::{
     compute_upcoming_reminders, load_notification_settings, UpcomingReminderDto,
 };
 use crate::routes::quest_streaks::{daily_streak, habit_progress, DayLog};
-use crate::routes::consistency::{load_day_facts, workout_status_for_day};
 use crate::routes::sessions::{load_workout_day, WorkoutDayResponse};
 use crate::routes::workouts::{resolve_today, TodayQuery};
 use crate::AppState;
@@ -141,8 +141,8 @@ pub struct TaskDto {
     /// A daily's streak over its scheduled days up to the requested date; 0 for to-dos.
     pub streak: i64,
     /// A daily's rules by the date each took effect (empty for to-dos). The never-due rule
-    /// `{"type":"weekdays","days":[]}` marks an archived daily from its archive date onward;
-    /// days before it keep the rule they had.
+    /// `{"type":"weekdays","days":[]}` marks an archived daily from the archive date, or the next
+    /// day when it was completed on the archive date; days before it keep the rule they had.
     pub recurrence_history: Vec<Dated<RecurrenceRule>>,
 }
 
@@ -275,7 +275,10 @@ fn validate_recurrence(rule: &RecurrenceRule) -> AppResult<()> {
             }
             Ok(())
         }
-        RecurrenceRule::IntervalDays { every_n, anchor_date } => {
+        RecurrenceRule::IntervalDays {
+            every_n,
+            anchor_date,
+        } => {
             if !(1..=365).contains(every_n) {
                 return Err(AppError::BadRequest(
                     "interval every_n must be in 1..=365".to_string(),
@@ -464,12 +467,11 @@ pub(crate) async fn create_tag_internal(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-    if let Some(existing) = sqlx::query(
-        "SELECT id, user_id, name, color_hex, created_at FROM user_tags WHERE id = ?",
-    )
-    .bind(&id)
-    .fetch_optional(pool)
-    .await?
+    if let Some(existing) =
+        sqlx::query("SELECT id, user_id, name, color_hex, created_at FROM user_tags WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(pool)
+            .await?
     {
         let owner: String = existing.get("user_id");
         if owner != user_id {
@@ -781,7 +783,10 @@ pub(crate) async fn create_habit_internal(
         None => ResetFrequency::Daily,
     };
     let streak_protection = req.streak_protection.unwrap_or(false);
-    let notes = req.notes.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let notes = req
+        .notes
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let id = req
         .id
         .as_deref()
@@ -879,7 +884,13 @@ pub(crate) async fn update_habit_internal(
         None => existing.get("polarity"),
     };
     let archived = match req.archived {
-        Some(a) => if a { 1_i64 } else { 0_i64 },
+        Some(a) => {
+            if a {
+                1_i64
+            } else {
+                0_i64
+            }
+        }
         None => existing.get("archived"),
     };
     let reset_frequency = match reset_frequency {
@@ -1357,7 +1368,10 @@ pub(crate) async fn create_task_internal(
     let kind = TaskKind::parse(req.kind.trim())
         .ok_or_else(|| AppError::BadRequest(format!("invalid task kind '{}'", req.kind)))?;
     let title = validate_title(&req.title, "task title")?;
-    let notes = req.notes.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let notes = req
+        .notes
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let priority = match req.priority.as_deref() {
         Some(raw) => parse_priority(raw)?,
         None => "normal",
@@ -1531,14 +1545,34 @@ pub(crate) async fn update_task_internal(
         None => current_json,
     };
     let archived = match req.archived {
-        Some(a) => if a { 1_i64 } else { 0_i64 },
+        Some(a) => {
+            if a {
+                1_i64
+            } else {
+                0_i64
+            }
+        }
         None => existing.get("archived"),
     };
-    // Archiving freezes the past: a never-due row from `today` on, so earlier days keep the rule
-    // they had. Unarchiving makes the daily's current rule apply again from `today`.
+    // Archiving freezes the past: a never-due row from the archive date, or from the next day when
+    // the daily was completed on the archive date (so today's square stays), so earlier days keep
+    // the rule they had. Unarchiving makes the daily's current rule apply again from `today`.
     if is_daily && archived != existing.get::<i64, _>("archived") {
         if archived == 1 {
-            record_recurrence(&mut tx, id, &today, NEVER_DUE_RULE).await?;
+            let ticked_today: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM task_completions WHERE task_id = ? AND completed_date = ?",
+            )
+            .bind(id)
+            .bind(&today)
+            .fetch_one(&mut *tx)
+            .await?;
+            let effective_from = if ticked_today > 0 {
+                salo_core::add_days(&today, 1)
+                    .ok_or_else(|| AppError::BadRequest("invalid today".to_string()))?
+            } else {
+                today.clone()
+            };
+            record_recurrence(&mut tx, id, &effective_from, NEVER_DUE_RULE).await?;
         } else if let Some(json) = &recurrence_json {
             record_recurrence(&mut tx, id, &today, json).await?;
         }
@@ -1864,13 +1898,12 @@ pub async fn get_calendar_day(
         }
     }
 
-    let habit_logs_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM habit_logs WHERE user_id = ? AND logged_date = ?",
-    )
-    .bind(&user.user_id)
-    .bind(&date)
-    .fetch_one(&state.pool)
-    .await?;
+    let habit_logs_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM habit_logs WHERE user_id = ? AND logged_date = ?")
+            .bind(&user.user_id)
+            .bind(&date)
+            .fetch_one(&state.pool)
+            .await?;
 
     let workout = load_workout_day(&state.pool, &user.user_id, &date).await?;
     let workout_status = workout_status_for_day(

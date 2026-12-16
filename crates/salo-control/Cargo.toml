@@ -1,6 +1,6 @@
 [package]
 name = "salo-control"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Native desktop control center for the self-hosted Salo server"

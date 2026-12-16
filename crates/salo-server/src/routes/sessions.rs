@@ -328,6 +328,32 @@ async fn fetch_exercise_ctx(
     .ok_or_else(|| AppError::NotFound("session exercise not found".to_string()))
 }
 
+/// The session exercise `id` names for a set or an edit: this user's exercise with that id, else
+/// the row an offline start merged that client id into (`workout_session_exercise_aliases`).
+/// Same columns as `fetch_exercise_ctx`. Never used to delete or add: a delete sent with the
+/// client's id must not remove the row another device started.
+async fn fetch_exercise_ctx_or_alias(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    id: &str,
+) -> AppResult<SqliteRow> {
+    match fetch_exercise_ctx(conn, user_id, id).await {
+        Err(AppError::NotFound(_)) => sqlx::query(
+            "SELECT e.*, s.date AS session_date FROM workout_session_exercise_aliases a
+             JOIN workout_session_exercises e ON e.id = a.session_exercise_id
+             JOIN workout_sessions s ON s.id = e.session_id
+             WHERE a.user_id = ? AND a.client_exercise_id = ? AND s.user_id = ?",
+        )
+        .bind(user_id)
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("session exercise not found".to_string())),
+        other => other,
+    }
+}
+
 /// The set (owned by `user_id`) with its session date.
 async fn fetch_set_ctx(
     conn: &mut SqliteConnection,
@@ -552,9 +578,10 @@ pub(crate) async fn start_session_internal(
             .await?;
     if let Some(existing) = existing {
         // Started on another device: sets logged offline point at the client's exercise ids,
-        // so those exercises join the session, and the client's session id names it from now on.
+        // so those exercises join the session (merging into rows from the same routine
+        // exercise), and the client's session id names it from now on.
         if let Some(list) = &req.exercises {
-            append_client_exercises(&mut tx, &existing, list, &supplied_names).await?;
+            append_client_exercises(&mut tx, user_id, &existing, list, &supplied_names).await?;
         }
         if let Some(client_id) = clean_id(req.id.as_deref()).filter(|cid| *cid != existing) {
             sqlx::query(
@@ -632,10 +659,15 @@ pub(crate) async fn start_session_internal(
     load_session(&mut *pool.acquire().await?, user_id, &id).await
 }
 
-/// Appends each client exercise whose id is not stored yet, after the session's last position.
-/// A replay appends nothing.
+/// Joins a client's exercises to the session another device started, in order:
+/// - one whose id is already stored, as an exercise or as this user's alias, is skipped, so a
+///   replay changes nothing;
+/// - one from the same routine exercise as a row of the session aliases to that row (the lowest
+///   position), whose targets and weight win over the client's;
+/// - any other is appended after the session's last position.
 async fn append_client_exercises(
     conn: &mut SqliteConnection,
+    user_id: &str,
     session_id: &str,
     list: &[SessionExerciseInput],
     names: &[String],
@@ -648,13 +680,45 @@ async fn append_client_exercises(
     .await?;
     for (e, name) in list.iter().zip(names) {
         let ex_id = e.id.trim();
-        let stored: Option<String> =
-            sqlx::query_scalar("SELECT id FROM workout_session_exercises WHERE id = ?")
-                .bind(ex_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM workout_session_exercises WHERE id = ?
+             UNION ALL
+             SELECT client_exercise_id FROM workout_session_exercise_aliases
+             WHERE user_id = ? AND client_exercise_id = ?
+             LIMIT 1",
+        )
+        .bind(ex_id)
+        .bind(user_id)
+        .bind(ex_id)
+        .fetch_optional(&mut *conn)
+        .await?;
         if stored.is_some() {
             continue;
+        }
+        let source = clean_id(e.source_routine_exercise_id.as_deref());
+        if let Some(source) = &source {
+            let same_source: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM workout_session_exercises
+                 WHERE session_id = ? AND source_routine_exercise_id = ?
+                 ORDER BY position LIMIT 1",
+            )
+            .bind(session_id)
+            .bind(source)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if let Some(row_id) = same_source {
+                sqlx::query(
+                    "INSERT INTO workout_session_exercise_aliases
+                     (user_id, client_exercise_id, session_exercise_id) VALUES (?, ?, ?)
+                     ON CONFLICT(user_id, client_exercise_id) DO NOTHING",
+                )
+                .bind(user_id)
+                .bind(ex_id)
+                .bind(&row_id)
+                .execute(&mut *conn)
+                .await?;
+                continue;
+            }
         }
         insert_exercise(
             conn,
@@ -663,7 +727,7 @@ async fn append_client_exercises(
             position,
             name,
             (e.target_sets, e.target_reps, e.weight_kg, e.rest_sec),
-            clean_id(e.source_routine_exercise_id.as_deref()).as_deref(),
+            source.as_deref(),
         )
         .await?;
         position += 1;
@@ -963,6 +1027,8 @@ pub async fn add_exercise(
     ))
 }
 
+/// Adds the exercise under exactly the id given (a replay finds it by that id); an exercise
+/// alias never resolves here (see `fetch_exercise_ctx_or_alias`). The session id may be an alias.
 pub(crate) async fn add_exercise_internal(
     pool: &SqlitePool,
     user_id: &str,
@@ -1056,7 +1122,9 @@ pub(crate) async fn update_exercise_internal(
     req: UpdateSessionExerciseRequest,
 ) -> AppResult<SessionExerciseDto> {
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    let row = fetch_exercise_ctx(&mut tx, user_id, id).await?;
+    let row = fetch_exercise_ctx_or_alias(&mut tx, user_id, id).await?;
+    let id: String = row.get("id");
+    let id = id.as_str();
     let name = validate_exercise_fields(
         req.name.as_deref().unwrap_or(&row.get::<String, _>("name")),
         req.target_sets.unwrap_or_else(|| row.get("target_sets")),
@@ -1095,6 +1163,9 @@ pub async fn delete_exercise(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+/// Deletes the session exercise with exactly this id; an alias never resolves here (see
+/// `fetch_exercise_ctx_or_alias`), so a delete sent with a client id that merged into another
+/// device's row leaves that row alone.
 pub(crate) async fn delete_exercise_internal(
     pool: &SqlitePool,
     user_id: &str,
@@ -1136,7 +1207,9 @@ pub(crate) async fn log_set_internal(
     validate_set_fields(req.weight_kg, req.reps)?;
     let id = new_id(req.id.as_deref());
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    let ctx = fetch_exercise_ctx(&mut tx, user_id, exercise_id).await?;
+    let ctx = fetch_exercise_ctx_or_alias(&mut tx, user_id, exercise_id).await?;
+    let exercise_id: String = ctx.get("id");
+    let exercise_id = exercise_id.as_str();
     let date: String = ctx.get("session_date");
     if sqlx::query_scalar::<_, String>("SELECT id FROM workout_sets WHERE id = ?")
         .bind(&id)

@@ -30,8 +30,8 @@ pub fn validate_public_url(raw: &str) -> AppResult<Url> {
         return Err(AppError::BadRequest("URL is required".to_string()));
     }
 
-    let url = Url::parse(trimmed)
-        .map_err(|_| AppError::BadRequest("invalid URL format".to_string()))?;
+    let url =
+        Url::parse(trimmed).map_err(|_| AppError::BadRequest("invalid URL format".to_string()))?;
 
     match url.scheme() {
         "http" | "https" => {}
@@ -304,7 +304,9 @@ fn build_preview_from_nutrition(
 
 fn is_type(ty: Option<&Value>, target: &str) -> bool {
     match ty {
-        Some(Value::String(s)) => s.eq_ignore_ascii_case(target) || s.ends_with(&format!("/{target}")),
+        Some(Value::String(s)) => {
+            s.eq_ignore_ascii_case(target) || s.ends_with(&format!("/{target}"))
+        }
         Some(Value::Array(arr)) => arr.iter().any(|v| is_type(Some(v), target)),
         _ => false,
     }

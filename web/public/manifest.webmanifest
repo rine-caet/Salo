@@ -4,8 +4,8 @@
   "description": "Privacy-first self-hosted calorie and nutrition tracker",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#e8e0d8",
-  "theme_color": "#e8e0d8",
+  "background_color": "#161210",
+  "theme_color": "#161210",
   "icons": [
     {
       "src": "/icon.svg",

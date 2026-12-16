@@ -1,3 +1,5 @@
+import type { LightMode } from './light';
+
 export type Sex = 'male' | 'female';
 export type ActivityLevel =
   | 'sedentary'
@@ -28,6 +30,18 @@ export interface HealthResponse {
   status: string;
   version: string;
   has_users: boolean;
+  /** Absent on 0.1.x servers. */
+  api_level?: number;
+  schema_version?: number;
+}
+
+/** Per-user preferences (Settings › Appearance and Body), synced across devices. */
+export interface PreferencesDto {
+  light_mode: LightMode;
+  window_light: boolean;
+  default_rest_sec: number;
+  goal_weight_kg: number | null;
+  updated_at: string;
 }
 
 export interface AuthUserDto {
@@ -53,6 +67,8 @@ export interface CustomMacroTargets {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  /** Optional daily calorie target; the server raises it to the safety floor. */
+  kcal?: number | null;
 }
 
 export interface ProfileDto {
@@ -253,7 +269,8 @@ export type RecurrenceRule =
   | { type: 'daily' }
   | { type: 'weekdays'; days: number[] }
   | { type: 'weekly'; weekday: number }
-  | { type: 'monthly'; day_of_month: number };
+  | { type: 'monthly'; day_of_month: number }
+  | { type: 'interval_days'; every_n: number; anchor_date: string };
 
 export interface RpgDeltaResult {
   level: number;
@@ -294,6 +311,7 @@ export interface HeroProfileDto {
   accessory: string | null;
   pet: string | null;
   custom_pixel_grid: (string | null)[][] | null;
+  tapestry?: (string | null)[][] | null;
   unlocked_items: string[];
   nutrition_only_mode: boolean;
   enable_hp_penalty: boolean;
@@ -323,6 +341,11 @@ export interface HabitDto {
   archived: boolean;
   created_at: string;
   updated_at: string;
+  reset_frequency: 'daily' | 'weekly' | 'monthly';
+  streak_protection: boolean;
+  tags: TagDto[];
+  period_up: number;
+  period_down: number;
 }
 
 export interface ScoreHabitResponse {
@@ -345,6 +368,10 @@ export interface TaskDto {
   tags: TagDto[];
   created_at: string;
   updated_at: string;
+  priority: 'normal' | 'urgent';
+  streak_protection: boolean;
+  streak: number;
+  recurrence_history: { effective_from: string; value: RecurrenceRule }[];
 }
 
 export interface ToggleTaskResponse {

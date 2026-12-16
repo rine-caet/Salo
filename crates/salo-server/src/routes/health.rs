@@ -25,10 +25,11 @@ pub async fn get_health(State(state): State<AppState>) -> AppResult<Json<HealthR
         .fetch_one(&state.pool)
         .await?;
 
-    let schema_version: i64 =
-        sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1")
-            .fetch_one(&state.pool)
-            .await?;
+    let schema_version: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
+    )
+    .fetch_one(&state.pool)
+    .await?;
 
     Ok(Json(HealthResponse {
         status: "ok",

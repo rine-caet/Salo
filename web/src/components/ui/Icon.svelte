@@ -1,0 +1,117 @@
+<script lang="ts" module>
+  export type IconName =
+    | 'workout'
+    | 'diet'
+    | 'weight'
+    | 'plan'
+    | 'hero'
+    | 'settings'
+    | 'plus'
+    | 'chevron-left'
+    | 'chevron-right'
+    | 'chevron-down'
+    | 'edit'
+    | 'check'
+    | 'close'
+    | 'scan'
+    | 'timer'
+    | 'expand'
+    | 'trash'
+    | 'search'
+    | 'sync';
+</script>
+
+<script lang="ts">
+  let {
+    name,
+    size = 22,
+    active = false,
+  }: {
+    name: IconName;
+    size?: number;
+    active?: boolean;
+  } = $props();
+</script>
+
+<!-- Duotone set: 2.25px stroke, round caps and joins. Parts with class "df" take a
+     translucent currentColor fill when `active`. -->
+<svg
+  class="icon"
+  class:active
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2.25"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  {#if name === 'workout'}
+    <rect class="df" x="5" y="7" width="3.5" height="10" rx="1.75" />
+    <rect class="df" x="15.5" y="7" width="3.5" height="10" rx="1.75" />
+    <path d="M2.5 10v4M21.5 10v4M8.5 12h7" />
+  {:else if name === 'diet'}
+    <path class="df" d="M4 12h16a8 8 0 0 1-16 0Z" />
+    <path d="M12 12c0-4 2.5-7 6-7-1 3.5-2.5 6-6 7Z" />
+  {:else if name === 'weight'}
+    <rect class="df" x="3.5" y="4.5" width="17" height="15" rx="4" />
+    <path d="M8 12.5a4 4 0 0 1 8 0" />
+  {:else if name === 'plan'}
+    <rect class="df" x="3.5" y="5" width="17" height="15.5" rx="4" />
+    <path d="m9 13.5 2 2 4-4" />
+  {:else if name === 'hero'}
+    <path class="df" d="M12 21s7.5-3.5 7.5-9.5V6L12 3 4.5 6v5.5C4.5 17.5 12 21 12 21Z" />
+  {:else if name === 'settings'}
+    <path d="M4 7h16M4 12h16M4 17h16" />
+    <circle class="df" cx="9" cy="7" r="2.5" />
+    <circle class="df" cx="15" cy="12" r="2.5" />
+  {:else if name === 'plus'}
+    <path d="M12 5v14M5 12h14" stroke-width="3" />
+  {:else if name === 'chevron-left'}
+    <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />
+  {:else if name === 'chevron-right'}
+    <path d="m9.5 5.5 6.5 6.5-6.5 6.5" />
+  {:else if name === 'chevron-down'}
+    <path d="m5.5 9.5 6.5 6.5 6.5-6.5" />
+  {:else if name === 'edit'}
+    <path class="df" d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5 4 20Z" />
+    <path d="m14.5 6 3 3" />
+  {:else if name === 'check'}
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  {:else if name === 'close'}
+    <path d="M6 6l12 12M18 6 6 18" />
+  {:else if name === 'scan'}
+    <path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 16v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 20H6.5A2.5 2.5 0 0 1 4 17.5V16" />
+    <path d="M7.5 12h9" />
+  {:else if name === 'timer'}
+    <circle class="df" cx="12" cy="13.5" r="7.5" />
+    <path d="M12 13.5V9.5M9.5 3h5" />
+  {:else if name === 'expand'}
+    <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />
+  {:else if name === 'trash'}
+    <path class="df" d="M6.5 8h11l-.8 10.2a2 2 0 0 1-2 1.8H9.3a2 2 0 0 1-2-1.8L6.5 8Z" />
+    <path d="M4.5 8h15M9.5 8V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V8" />
+  {:else if name === 'search'}
+    <circle class="df" cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.5 15.5 4.5 4.5" />
+  {:else if name === 'sync'}
+    <path d="M20 11a8 8 0 0 0-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4.5L20 15M20 20v-5h-5" />
+  {/if}
+</svg>
+
+<style>
+  .icon {
+    display: block;
+    flex-shrink: 0;
+  }
+  .df {
+    fill: currentColor;
+    fill-opacity: 0;
+    transition: fill-opacity var(--ease-snappy);
+  }
+  .active .df {
+    fill-opacity: 0.18;
+  }
+</style>

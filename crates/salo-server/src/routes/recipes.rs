@@ -8,12 +8,13 @@ use salo_core::{
     NutrientsPer100,
 };
 use serde::{Deserialize, Serialize};
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::routes::foods::{find_food_by_id, FoodDto};
+use crate::routes::foods::{client_id_or_new, find_food_by_id, FoodDto};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -56,57 +57,78 @@ pub struct RecipeDto {
     pub ingredients: Vec<RecipeIngredientDto>,
 }
 
+/// A recipe row joined to its backing food; callers add the `WHERE` clause.
+const RECIPE_SELECT: &str = r#"
+    SELECT r.id, r.food_id, r.servings_count, r.total_cooked_weight_g, r.notes,
+           f.name, f.kcal_per_100, f.protein_per_100, f.carbs_per_100, f.fat_per_100,
+           f.fiber_per_100, f.sugar_per_100, f.sodium_mg_per_100
+    FROM recipes r
+    JOIN foods f ON f.id = r.food_id
+"#;
+
 /// Lists all saved recipes owned by the signed-in user.
 pub async fn list_recipes(
     auth: AuthUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<RecipeDto>>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT r.id, r.food_id, r.servings_count, r.total_cooked_weight_g, r.notes,
-               f.name, f.kcal_per_100, f.protein_per_100, f.carbs_per_100, f.fat_per_100,
-               f.fiber_per_100, f.sugar_per_100, f.sodium_mg_per_100
-        FROM recipes r
-        JOIN foods f ON f.id = r.food_id
-        WHERE r.user_id = ?
-        ORDER BY r.updated_at DESC
-        "#,
-    )
+    let rows = sqlx::query(&format!(
+        "{RECIPE_SELECT} WHERE r.user_id = ? ORDER BY r.updated_at DESC"
+    ))
     .bind(&auth.user_id)
     .fetch_all(&state.pool)
     .await?;
 
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        let recipe_id: String = r.get("id");
-        let ingredients = load_recipe_ingredients(&state.pool, &recipe_id).await?;
-        let per_100 = NutrientsPer100 {
-            kcal: r.get("kcal_per_100"),
-            protein_g: r.get("protein_per_100"),
-            carbs_g: r.get("carbs_per_100"),
-            fat_g: r.get("fat_per_100"),
-            fiber_g: r.get("fiber_per_100"),
-            sugar_g: r.get("sugar_per_100"),
-            sodium_mg: r.get("sodium_mg_per_100"),
-        };
-        let servings: f64 = r.get("servings_count");
-        let cooked_g: f64 = r.get("total_cooked_weight_g");
-        let per_serving = scale_per_serving(&per_100, cooked_g / servings);
-
-        out.push(RecipeDto {
-            id: recipe_id,
-            food_id: r.get("food_id"),
-            name: r.get("name"),
-            servings_count: servings,
-            total_cooked_weight_g: cooked_g,
-            notes: r.get("notes"),
-            nutrients_per_100: per_100,
-            nutrients_per_serving: per_serving,
-            ingredients,
-        });
+        out.push(recipe_from_row(&state.pool, r).await?);
     }
-
     Ok(Json(out))
+}
+
+/// One of the user's recipes with its ingredients and nutrition, if they have it.
+pub(crate) async fn load_recipe(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+) -> AppResult<Option<RecipeDto>> {
+    let row = sqlx::query(&format!("{RECIPE_SELECT} WHERE r.id = ? AND r.user_id = ?"))
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    match row {
+        Some(r) => Ok(Some(recipe_from_row(pool, r).await?)),
+        None => Ok(None),
+    }
+}
+
+async fn recipe_from_row(pool: &SqlitePool, r: SqliteRow) -> AppResult<RecipeDto> {
+    let recipe_id: String = r.get("id");
+    let ingredients = load_recipe_ingredients(pool, &recipe_id).await?;
+    let per_100 = NutrientsPer100 {
+        kcal: r.get("kcal_per_100"),
+        protein_g: r.get("protein_per_100"),
+        carbs_g: r.get("carbs_per_100"),
+        fat_g: r.get("fat_per_100"),
+        fiber_g: r.get("fiber_per_100"),
+        sugar_g: r.get("sugar_per_100"),
+        sodium_mg: r.get("sodium_mg_per_100"),
+    };
+    let servings: f64 = r.get("servings_count");
+    let cooked_g: f64 = r.get("total_cooked_weight_g");
+    let per_serving = scale_per_serving(&per_100, cooked_g / servings);
+
+    Ok(RecipeDto {
+        id: recipe_id,
+        food_id: r.get("food_id"),
+        name: r.get("name"),
+        servings_count: servings,
+        total_cooked_weight_g: cooked_g,
+        notes: r.get("notes"),
+        nutrients_per_100: per_100,
+        nutrients_per_serving: per_serving,
+        ingredients,
+    })
 }
 
 /// A validated recipe request with its ingredients looked up and the nutrition computed.
@@ -222,7 +244,22 @@ pub async fn create_recipe(
     State(state): State<AppState>,
     Json(req): Json<CreateRecipeRequest>,
 ) -> AppResult<Json<RecipeDto>> {
-    let resolved = resolve_recipe(&state.pool, &auth.user_id, &req).await?;
+    let (recipe, _) = create_recipe_internal(&state.pool, &auth.user_id, None, req).await?;
+    Ok(Json(recipe))
+}
+
+/// Creates a recipe and its food under the client's `(recipe id, food id)`, or new server ids.
+/// A replay of the same recipe id returns the stored recipe with `true`. A recipe id of another
+/// user's, or a food id already taken without its recipe, is a 409.
+pub(crate) async fn create_recipe_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    ids: Option<(&str, &str)>,
+    req: CreateRecipeRequest,
+) -> AppResult<(RecipeDto, bool)> {
+    let recipe_id = client_id_or_new(ids.map(|(recipe_id, _)| recipe_id), "rec_")?;
+    let food_id = client_id_or_new(ids.map(|(_, food_id)| food_id), "rfood_")?;
+    let resolved = resolve_recipe(pool, user_id, &req).await?;
     let (name, servings, cooked_weight_g, per_100) = (
         resolved.name.clone(),
         resolved.servings,
@@ -232,11 +269,33 @@ pub async fn create_recipe(
     let serving_g = resolved.serving_g();
     let portion_label = resolved.portion_label();
 
-    let recipe_id = format!("rec_{}", Uuid::new_v4().simple());
-    let food_id = format!("rfood_{}", Uuid::new_v4().simple());
     let now = Utc::now().to_rfc3339();
 
-    let mut tx = state.pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM recipes WHERE id = ?")
+        .bind(&recipe_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    match owner {
+        Some(owner) if owner == user_id => {
+            drop(tx);
+            let stored = load_recipe(pool, user_id, &recipe_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("failed to reload recipe".to_string()))?;
+            return Ok((stored, true));
+        }
+        Some(_) => return Err(AppError::Conflict("recipe id already exists".to_string())),
+        None => {}
+    }
+    let food_taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM foods WHERE id = ?)")
+        .bind(&food_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if food_taken {
+        return Err(AppError::Conflict(
+            "recipe food id already exists".to_string(),
+        ));
+    }
 
     sqlx::query(
         r#"
@@ -251,7 +310,7 @@ pub async fn create_recipe(
     .bind(&food_id)
     .bind(&recipe_id)
     .bind(&name)
-    .bind(&auth.user_id)
+    .bind(user_id)
     .bind(per_100.kcal)
     .bind(per_100.protein_g)
     .bind(per_100.carbs_g)
@@ -263,15 +322,13 @@ pub async fn create_recipe(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        "INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)",
-    )
-    .bind(format!("{food_id}_p0"))
-    .bind(&food_id)
-    .bind(&portion_label)
-    .bind(serving_g)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)")
+        .bind(format!("{food_id}_p0"))
+        .bind(&food_id)
+        .bind(&portion_label)
+        .bind(serving_g)
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query(
         r#"
@@ -282,7 +339,7 @@ pub async fn create_recipe(
         "#,
     )
     .bind(&recipe_id)
-    .bind(&auth.user_id)
+    .bind(user_id)
     .bind(&food_id)
     .bind(servings)
     .bind(cooked_weight_g)
@@ -295,17 +352,20 @@ pub async fn create_recipe(
     let ingredient_dtos = insert_ingredients(&mut tx, &recipe_id, resolved).await?;
     tx.commit().await?;
 
-    Ok(Json(RecipeDto {
-        id: recipe_id,
-        food_id,
-        name,
-        servings_count: servings,
-        total_cooked_weight_g: cooked_weight_g,
-        notes: req.notes,
-        nutrients_per_100: per_100,
-        nutrients_per_serving: scale_per_serving(&per_100, serving_g),
-        ingredients: ingredient_dtos,
-    }))
+    Ok((
+        RecipeDto {
+            id: recipe_id,
+            food_id,
+            name,
+            servings_count: servings,
+            total_cooked_weight_g: cooked_weight_g,
+            notes: req.notes,
+            nutrients_per_100: per_100,
+            nutrients_per_serving: scale_per_serving(&per_100, serving_g),
+            ingredients: ingredient_dtos,
+        },
+        false,
+    ))
 }
 
 /// Replaces a recipe's body and recomputes its backing food and serving portion in one
@@ -316,7 +376,18 @@ pub async fn update_recipe(
     Path(id): Path<String>,
     Json(req): Json<CreateRecipeRequest>,
 ) -> AppResult<Json<RecipeDto>> {
-    let resolved = resolve_recipe(&state.pool, &auth.user_id, &req).await?;
+    Ok(Json(
+        update_recipe_internal(&state.pool, &auth.user_id, &id, req).await?,
+    ))
+}
+
+pub(crate) async fn update_recipe_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+    req: CreateRecipeRequest,
+) -> AppResult<RecipeDto> {
+    let resolved = resolve_recipe(pool, user_id, &req).await?;
     let (name, servings, cooked_weight_g, per_100) = (
         resolved.name.clone(),
         resolved.servings,
@@ -327,13 +398,14 @@ pub async fn update_recipe(
     let portion_label = resolved.portion_label();
     let now = Utc::now().to_rfc3339();
 
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    let food_id: String = sqlx::query_scalar("SELECT food_id FROM recipes WHERE id = ? AND user_id = ?")
-        .bind(&id)
-        .bind(&auth.user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("recipe not found".to_string()))?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let food_id: String =
+        sqlx::query_scalar("SELECT food_id FROM recipes WHERE id = ? AND user_id = ?")
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("recipe not found".to_string()))?;
 
     sqlx::query(
         r#"
@@ -370,19 +442,19 @@ pub async fn update_recipe(
     .bind(cooked_weight_g)
     .bind(&req.notes)
     .bind(&now)
-    .bind(&id)
+    .bind(id)
     .execute(&mut *tx)
     .await?;
 
     sqlx::query("DELETE FROM recipe_ingredients WHERE recipe_id = ?")
-        .bind(&id)
+        .bind(id)
         .execute(&mut *tx)
         .await?;
-    let ingredient_dtos = insert_ingredients(&mut tx, &id, resolved).await?;
+    let ingredient_dtos = insert_ingredients(&mut tx, id, resolved).await?;
     tx.commit().await?;
 
-    Ok(Json(RecipeDto {
-        id,
+    Ok(RecipeDto {
+        id: id.to_string(),
         food_id,
         name,
         servings_count: servings,
@@ -391,7 +463,7 @@ pub async fn update_recipe(
         nutrients_per_100: per_100,
         nutrients_per_serving: scale_per_serving(&per_100, serving_g),
         ingredients: ingredient_dtos,
-    }))
+    })
 }
 
 /// Deletes a user recipe and its linked `foods` row (diary snapshots remain intact via `ON DELETE SET NULL`).
@@ -400,23 +472,31 @@ pub async fn delete_recipe(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let row = sqlx::query("SELECT food_id FROM recipes WHERE id = ? AND user_id = ?")
-        .bind(&id)
-        .bind(&auth.user_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("recipe not found".to_string()))?;
+    delete_recipe_internal(&state.pool, &auth.user_id, &id).await?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
 
-    let food_id: String = row.get("food_id");
+/// Deletes one of the user's recipes; not found when there is none under `id`.
+pub(crate) async fn delete_recipe_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+) -> AppResult<()> {
     // Deleting the linked food cascades to `recipes` and `recipe_ingredients`,
     // while `diary_entries.food_id` becomes NULL and keeps its nutrient snapshots.
-    sqlx::query("DELETE FROM foods WHERE id = ? AND owner_user_id = ?")
-        .bind(&food_id)
-        .bind(&auth.user_id)
-        .execute(&state.pool)
-        .await?;
-
-    Ok(Json(serde_json::json!({ "deleted": true })))
+    let res = sqlx::query(
+        "DELETE FROM foods WHERE owner_user_id = ?
+           AND id = (SELECT food_id FROM recipes WHERE id = ? AND user_id = ?)",
+    )
+    .bind(user_id)
+    .bind(id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("recipe not found".to_string()));
+    }
+    Ok(())
 }
 
 async fn load_recipe_ingredients(

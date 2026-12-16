@@ -118,8 +118,13 @@ async fn upgrade_from_v01_keeps_rows() {
         scalar_i64(&pool, "SELECT macros_overridden FROM diary_entries LIMIT 1").await,
         0
     );
+    let latest = salo_server::db::MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .max()
+        .unwrap();
     assert_eq!(
         scalar_i64(&pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        4
+        latest
     );
 }

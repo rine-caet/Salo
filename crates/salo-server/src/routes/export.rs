@@ -361,7 +361,8 @@ async fn export_sessions(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Valu
         let mut exercises = Vec::with_capacity(ex_rows.len());
         for er in &ex_rows {
             let mut ex = row_to_json(er, ROUTINE_EXERCISE_COLS);
-            ex["source_routine_exercise_id"] = json!(er.get::<Option<String>, _>("source_routine_exercise_id"));
+            ex["source_routine_exercise_id"] =
+                json!(er.get::<Option<String>, _>("source_routine_exercise_id"));
             let eid: String = er.get("id");
             let sets = export_rows(
                 pool,

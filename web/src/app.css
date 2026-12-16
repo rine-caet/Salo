@@ -1,56 +1,172 @@
 @import "tailwindcss";
 
-:root,
-[data-theme="light"] {
-  --bg-outer: #ddd4ca;
-  --bg-app: #e8e0d8;
-  --bg-card: #f5f1ec;
-  --bg-card-2: #e5dbd0;
-  --bg-input: #efe9e2;
-  --border: #c2b6a9;
-  --text: #2f221c;
-  --text-muted: #6b5b51;
-  --text-dim: #8c7b70;
-  --accent: #7d2b2b;
-  --on-accent: #f5f1ec;
-  --accent-soft: rgba(125, 43, 43, 0.12);
-  --green: #306c4c;
-  --green-soft: rgba(48, 108, 76, 0.13);
-  --amber: #ab5807;
-  --amber-soft: rgba(171, 88, 7, 0.13);
-  --rose: #b34040;
-  --rose-soft: rgba(179, 64, 64, 0.13);
-  --purple: #6b4c6e;
-  --purple-soft: rgba(107, 76, 110, 0.13);
-  --teal: #2e6a63;
-  --shadow: 0 24px 60px rgba(47, 34, 28, 0.14);
-  --nav-h: 64px;
-  --radius: 18px;
+/* ------------------------------------------------------------------ fonts
+   Bundled (fontsource 5.3.1, OFL-1.1; licences sit next to the files).
+   Nothing is loaded from a third-party server. */
+@font-face {
+  font-family: "Quicksand Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("./assets/fonts/quicksand-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Quicksand Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("./assets/fonts/quicksand-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Nunito Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url("./assets/fonts/nunito-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Nunito Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url("./assets/fonts/nunito-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Silkscreen";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("./assets/fonts/silkscreen-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Silkscreen";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("./assets/fonts/silkscreen-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-[data-theme="dark"] {
-  --bg-outer: #141110;
-  --bg-app: #1c1816;
-  --bg-card: #26201d;
-  --bg-card-2: #312925;
-  --bg-input: #201b18;
-  --border: #4d423b;
-  --text: #efe7de;
-  --text-muted: #b6a699;
-  --text-dim: #8b7b6f;
-  --accent: #c9655a;
-  --on-accent: #1c1816;
-  --accent-soft: rgba(201, 101, 90, 0.16);
-  --green: #5ba882;
-  --green-soft: rgba(91, 168, 130, 0.16);
-  --amber: #df9245;
-  --amber-soft: rgba(223, 146, 69, 0.16);
-  --rose: #e07a72;
-  --rose-soft: rgba(224, 122, 114, 0.16);
-  --purple: #b88eb8;
-  --purple-soft: rgba(184, 142, 184, 0.16);
-  --teal: #5fa8a0;
-  --shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+/* Nunito for body text and numbers, Quicksand for headings, Silkscreen only in Hero badges. */
+@theme static {
+  --font-sans: "Nunito Variable", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Quicksand Variable", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-pixel: "Silkscreen", ui-monospace, monospace;
+}
+
+/* ----------------------------------------------------------------- tokens
+   Colours: spec 6.2. The light variables (--canvas ... --tint) start at the night
+   phase; WindowLight overwrites them on :root once a minute (lib/light.ts). */
+:root {
+  --sage: #6b8e5b;
+  --sage-ink: #93b582;
+  --sage-btn: #557548;
+  --sage-soft: rgba(107, 142, 91, 0.16);
+  --amber: #d99643;
+  --amber-ink: var(--amber);
+  --espresso: #1b1612;
+  --amber-soft: rgba(217, 150, 67, 0.16);
+  --teal: #3b7a75;
+  --teal-ink: #74b3ac;
+  --teal-btn: #336b66;
+  --teal-soft: rgba(59, 122, 117, 0.18);
+  --terra: #c45d4b;
+  --terra-ink: #e58c78;
+  --terra-btn: #b0503f;
+  --terra-soft: rgba(196, 93, 75, 0.16);
+
+  --cream: #f7efe2;
+  --muted: #a89988;
+  --on-sage: #f7efe2;
+  --hair: rgba(247, 239, 226, 0.05);
+  --hair-strong: rgba(247, 239, 226, 0.12);
+  --well: rgba(0, 0, 0, 0.22);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.22);
+
+  --r-card: 21px;
+  --r-well: 14px;
+  --ease-snappy: 100ms ease-out;
+  --ease-cozy: 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  --nav-h: 64px;
+
+  /* light variables: night defaults */
+  --canvas: rgb(22, 18, 16);
+  --card: rgb(32, 26, 22);
+  --raised: rgb(42, 35, 29);
+  --sun: rgba(90, 150, 160, 0.14);
+  --sx: 60%;
+  --sy: -15%;
+  --shx: 50px;
+  --skew: -6deg;
+  --shaft-o: 0.25;
+  --lamp: rgba(217, 150, 67, 0.2);
+  --tint: rgba(59, 122, 117, 0.1);
+}
+
+/* Sandstone: the light theme. Dark ink on cream, darker ink shades for accent text, each at
+   least 4.5:1 on the canvas, card, raised surface and well (contrast.test.ts). */
+[data-theme="sandstone"] {
+  --cream: #3a2e25;
+  --muted: #6c5d4e;
+  --hair: rgba(58, 46, 37, 0.08);
+  --hair-strong: rgba(58, 46, 37, 0.14);
+  --well: rgba(58, 46, 37, 0.07);
+  --shadow-card: 0 6px 18px rgba(74, 55, 40, 0.08);
+  --sage-ink: #4d6b41;
+  --teal-ink: #336b66;
+  --terra-ink: #9e4838;
+  --canvas: rgb(245, 239, 230);
+  --card: rgb(251, 247, 241);
+  --raised: rgb(239, 231, 218);
+  --sun: rgba(255, 226, 170, 0.28);
+  --sx: 50%;
+  --sy: -12%;
+  --shx: 40px;
+  --skew: 4deg;
+  --shaft-o: 0.3;
+  --lamp: rgba(217, 150, 67, 0);
+  --tint: rgba(255, 230, 190, 0.08);
+}
+
+/* ------------------------------------------------------- aliases of old names
+   REMOVE AFTER PLAN 7. Views that are not rebuilt yet still use these names.
+   Declared on .salo-shell as well as :root so they re-resolve against the
+   light variables the shell overwrites every minute. */
+:root,
+.salo-shell {
+  --bg-outer: color-mix(in srgb, var(--canvas) 70%, black);
+  --bg-app: var(--canvas);
+  --bg-card: var(--card);
+  --bg-card-2: var(--raised);
+  --bg-input: var(--well);
+  --border: var(--hair-strong);
+  --text: var(--cream);
+  --text-muted: var(--muted);
+  --text-dim: color-mix(in srgb, var(--muted) 75%, var(--canvas));
+  --accent: var(--sage-ink);
+  --on-accent: var(--espresso);
+  --accent-soft: var(--sage-soft);
+  --green: var(--sage-ink);
+  --green-soft: var(--sage-soft);
+  --rose: var(--terra-ink);
+  --rose-soft: var(--terra-soft);
+  --purple: var(--teal-ink);
+  --purple-soft: var(--teal-soft);
+  --shadow: var(--shadow-card);
+  --radius: var(--r-card);
+}
+
+/* Sandstone readability: amber text and icons take a dark amber (5.1:1 on raised, 5.9:1 on
+   the card); old accent buttons (--accent is the sage button shade here) keep light text. */
+[data-theme="sandstone"],
+[data-theme="sandstone"] .salo-shell {
+  --amber-ink: #8a5410;
+  --on-accent: var(--on-sage);
 }
 
 * {
@@ -65,9 +181,19 @@ body,
   padding: 0;
   height: 100%;
   overscroll-behavior-y: contain;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, system-ui, sans-serif;
+  font-family: var(--font-sans);
   background: var(--bg-outer);
   color: var(--text);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 @layer components {
@@ -83,6 +209,8 @@ body,
     flex-direction: column;
     position: relative;
     overflow: hidden;
+    /* Own stacking context: the window light sits at z-index -1 behind every child. */
+    isolation: isolate;
   }
 
   @media (min-width: 600px) {
@@ -96,46 +224,88 @@ body,
       max-width: 430px;
       height: min(880px, calc(100dvh - 32px));
       border-radius: 30px;
-      border: 1px solid var(--border);
-      box-shadow: var(--shadow);
+      border: 1px solid var(--hair-strong);
+      box-shadow: var(--shadow-card);
+    }
+  }
+
+  @media (min-width: 900px) {
+    .salo-shell {
+      max-width: 1040px;
     }
   }
 
   .salo-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    background: var(--card);
+    border: 1px solid var(--hair);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
     padding: 16px;
     margin-bottom: 12px;
+  }
+
+  .salo-label {
+    display: block;
+    font-family: var(--font-sans);
+    font-weight: 700;
+    font-size: 12.5px;
+    color: var(--muted);
   }
 
   .salo-input,
   .salo-select {
     width: 100%;
     min-width: 0;
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 12px;
+    min-height: 44px;
+    background: var(--well);
+    border: 1px solid var(--hair);
+    color: var(--cream);
+    border-radius: var(--r-well);
     padding: 10px 12px;
+    font: inherit;
     font-size: 14px;
     outline: none;
+    transition: border-color var(--ease-snappy);
   }
 
   .salo-input:focus,
   .salo-select:focus {
-    border-color: var(--accent);
+    border-color: var(--sage-ink);
+  }
+
+  /* A number field: right-aligned tabular digits, no spinner arrows (they would sit on the
+     number, and Firefox draws them as light boxes on the dark well). Width stays with the page. */
+  .salo-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  .salo-num::-webkit-outer-spin-button,
+  .salo-num::-webkit-inner-spin-button {
+    margin: 0;
+    -webkit-appearance: none;
   }
 
   .salo-btn-primary {
+    min-height: 44px;
     border: none;
-    border-radius: 12px;
+    border-radius: var(--r-well);
     padding: 12px 14px;
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--sage-btn);
+    color: var(--on-sage);
+    font: inherit;
     font-size: 14px;
-    font-weight: 700;
+    font-weight: 800;
     cursor: pointer;
+    transition:
+      transform var(--ease-snappy),
+      background-color var(--ease-cozy);
+  }
+
+  .salo-btn-primary:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   .salo-btn-primary:disabled {
@@ -144,38 +314,62 @@ body,
   }
 
   .salo-btn-secondary {
-    border: 1px solid var(--border);
-    border-radius: 11px;
-    padding: 9px 12px;
-    background: var(--bg-card-2);
-    color: var(--text);
+    min-height: 44px;
+    border: 1px solid var(--hair-strong);
+    border-radius: 999px;
+    padding: 9px 14px;
+    background: transparent;
+    color: var(--cream);
+    font: inherit;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
+    transition:
+      transform var(--ease-snappy),
+      background-color var(--ease-cozy);
+  }
+
+  .salo-btn-secondary:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .salo-btn-secondary:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .salo-btn-danger {
     width: 100%;
-    border: 1px solid color-mix(in srgb, var(--rose) 35%, transparent);
-    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--terra) 35%, transparent);
+    border-radius: var(--r-well);
     padding: 11px 14px;
-    background: var(--rose-soft);
-    color: var(--rose);
+    background: var(--terra-soft);
+    color: var(--terra-ink);
+    font: inherit;
     font-size: 13.5px;
-    font-weight: 700;
+    font-weight: 800;
     cursor: pointer;
+    transition: transform var(--ease-snappy);
   }
 
+  .salo-btn-danger:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* Off: a muted knob and edge on the raised track; on: a cream knob on sage. Both states reach
+     3:1 against what they sit on in every theme (contrast.test.ts). */
   .salo-switch {
     position: relative;
     width: 44px;
     height: 24px;
     border-radius: 999px;
-    background: var(--bg-card-2);
-    border: 1px solid var(--border);
+    background: var(--raised);
+    border: 1px solid var(--muted);
     cursor: pointer;
     flex-shrink: 0;
-    transition: background 0.15s ease;
+    transition:
+      background-color var(--ease-cozy),
+      border-color var(--ease-cozy);
   }
 
   .salo-switch::after {
@@ -186,17 +380,41 @@ body,
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: #fff;
-    transition: transform 0.15s ease;
+    background: var(--muted);
+    transition:
+      transform var(--ease-cozy),
+      background-color var(--ease-cozy);
   }
 
   .salo-switch.on {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--sage-btn);
+    border-color: var(--sage-btn);
   }
 
   .salo-switch.on::after {
+    background: var(--on-sage);
     transform: translateX(20px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* A spinner that stops looks frozen: slow it instead. */
+  .animate-spin {
+    animation: salo-spin-slow 2.4s linear infinite !important;
+  }
+
+  @keyframes salo-spin-slow {
+    to {
+      transform: rotate(360deg);
+    }
   }
 }
 

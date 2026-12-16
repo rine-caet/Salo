@@ -22,6 +22,7 @@ import type {
   MetActivity,
   NotificationSettingsDto,
   NutrientsPer100,
+  PreferencesDto,
   ProfileDto,
   ProfileResponse,
   QuestsSnapshotResponse,
@@ -37,6 +38,7 @@ import type {
   WeightHistoryResponse,
   WeightLogDto,
 } from './types';
+import { questsSnapshotPath } from './quests';
 
 const LS_SERVER_URL = 'salo_server_url';
 const LS_ACCESS_TOKEN = 'salo_access_token';
@@ -145,7 +147,7 @@ async function tryRefreshToken(): Promise<boolean> {
   return refreshInFlight;
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   init: RequestInit = {},
   retryOn401 = true,
@@ -249,6 +251,13 @@ export const api = {
     request<ProfileResponse>('/api/v1/profile', {
       method: 'PUT',
       body: JSON.stringify(profile),
+    }),
+
+  getPreferences: () => request<PreferencesDto>('/api/v1/preferences'),
+  putPreferences: (p: Partial<Omit<PreferencesDto, 'updated_at'>>) =>
+    request<PreferencesDto>('/api/v1/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(p),
     }),
 
   searchFoods: (q: string, includeExternal = true) =>
@@ -551,7 +560,7 @@ export const api = {
     request<CalendarMonthResponse>(`/api/v1/calendar/${year}/${month}`),
   getCalendarDay: (date: string) =>
     request<CalendarDayResponse>(`/api/v1/calendar/day/${encodeURIComponent(date)}`),
-  getQuestsSnapshot: () => request<QuestsSnapshotResponse>('/api/v1/quests/snapshot'),
+  getQuestsSnapshot: (today: string) => request<QuestsSnapshotResponse>(questsSnapshotPath(today)),
 
   getNotificationSettings: () =>
     request<NotificationSettingsDto>('/api/v1/notifications/settings'),

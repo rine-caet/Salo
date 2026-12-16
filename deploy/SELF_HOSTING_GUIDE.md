@@ -98,6 +98,7 @@ Make `deploy/backup.sh` executable and add a daily cron entry (`crontab -e`):
 15 3 * * * SALO_DB_PATH=/var/lib/salo/salo.db /usr/local/bin/salo-backup.sh
 ```
 This uses SQLite's online `.backup` command so it never corrupts WAL transactions while Salo is running, compresses each snapshot with `gzip`, and prunes backups older than 30 days.
+On a dedicated install, `sudo salo-admin db-check` prints a read-only JSON report on the live database (integrity check, migrations, row counts); backups and `salo-admin restore` refuse any copy that fails SQLite's integrity check.
 
 ---
 

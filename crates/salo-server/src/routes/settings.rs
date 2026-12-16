@@ -101,7 +101,14 @@ pub async fn get_effective_usda_key(pool: &SqlitePool, config: &Config) -> Strin
 fn build_dto(key: Option<&str>) -> AdminSettingsDto {
     match key.map(str::trim).filter(|s| !s.is_empty()) {
         Some(k) => {
-            let suffix: String = k.chars().rev().take(4).collect::<String>().chars().rev().collect();
+            let suffix: String = k
+                .chars()
+                .rev()
+                .take(4)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
             AdminSettingsDto {
                 has_custom_usda_key: true,
                 usda_key_preview: Some(format!("••••{suffix}")),

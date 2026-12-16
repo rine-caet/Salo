@@ -8,6 +8,9 @@ use serde::Deserialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
 
+/// Migrations bundled into this binary; shared by `init_db` and `db-check`.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 const COMMON_DISHES_JSON: &str = include_str!("../seed/common_dishes.json");
 
 #[derive(Debug, Deserialize)]
@@ -50,7 +53,7 @@ pub async fn init_db(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .connect_with(options)
         .await?;
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
+    MIGRATOR.run(&pool).await?;
     seed_common_dishes(&pool).await?;
 
     Ok(pool)
