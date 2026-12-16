@@ -15,8 +15,11 @@ export function ownedBy(op: Owned, userId: string | null): boolean {
 }
 
 export interface BatchOutcome<T> {
-  /** Ops the server refused, each with its error. */
-  rejected: { op: T; error: string }[];
+  /**
+   * Ops the server refused, each with its error. `ambiguous` marks an op that only may have
+   * been refused: an old-format error named an id that more than one op of the batch carries.
+   */
+  rejected: { op: T; error: string; ambiguous?: boolean }[];
   /** Errors that name no op of the batch. */
   unmatched: string[];
 }
@@ -24,41 +27,58 @@ export interface BatchOutcome<T> {
 const INVALID = ': invalid operation: ';
 
 /**
- * Matches the server's per-op `errors` to the ops sent, in order. The server names an op by
- * its index (`op[3]: …`) or, for an op it could not read that has a string `id`, by that id
- * (`<id>: invalid operation: …`). Errors come in batch order, so an id names the first op with
- * that id after the previous error's op. Every op is named at most once.
+ * Matches the server's per-op `errors` to the ops sent. A current server names every op by
+ * its position (`op[3]: …`), which is exact. Older servers named an op they could not read by
+ * its string `id` (`<id>: invalid operation: …`); ops often share an id (a create and an
+ * update of one habit), so that form only narrows it down. Errors come in batch order, so the
+ * op lies between the ops named by the nearest position errors around it. One op with the id
+ * there is the refused one; several are all recorded as possibly refused rather than guessed.
+ * Every op is recorded at most once.
  */
 export function sortBatchOutcome<T extends { payload: Record<string, unknown> }>(
   sent: readonly T[],
   errors: readonly string[],
 ): BatchOutcome<T> {
   const out: BatchOutcome<T> = { rejected: [], unmatched: [] };
-  const taken = new Set<number>();
-  let last = -1;
-  for (const error of errors) {
-    let idx = -1;
-    const byIndex = /^op\[(\d+)\]: /.exec(error);
-    if (byIndex) {
-      const i = Number(byIndex[1]);
-      if (i < sent.length && !taken.has(i)) idx = i;
-    } else if (error.indexOf(INVALID) > 0) {
-      const label = error.slice(0, error.indexOf(INVALID));
-      for (let i = last + 1; i < sent.length; i++) {
-        if (!taken.has(i) && sent[i].payload.id === label) {
-          idx = i;
-          break;
-        }
+  // The op each position error names, or -1 for an error of another form.
+  const named = errors.map((error) => {
+    const m = /^op\[(\d+)\]: /.exec(error);
+    const i = m ? Number(m[1]) : -1;
+    return i < sent.length ? i : -1;
+  });
+  const recorded = new Set<number>();
+  errors.forEach((error, k) => {
+    if (named[k] >= 0) {
+      if (recorded.has(named[k])) out.unmatched.push(error);
+      else {
+        recorded.add(named[k]);
+        out.rejected.push({ op: sent[named[k]], error });
       }
+      return;
     }
-    if (idx < 0) {
+    const at = error.indexOf(INVALID);
+    if (/^op\[\d+\]: /.test(error) || at <= 0) {
       out.unmatched.push(error);
-      continue;
+      return;
     }
-    taken.add(idx);
-    last = idx;
-    out.rejected.push({ op: sent[idx], error });
-  }
+    const label = error.slice(0, at);
+    let lo = -1;
+    for (let j = k - 1; j >= 0 && lo < 0; j--) lo = named[j];
+    let hi = sent.length;
+    for (let j = k + 1; j < errors.length && hi === sent.length; j++) if (named[j] >= 0) hi = named[j];
+    const candidates: number[] = [];
+    for (let i = lo + 1; i < hi; i++) if (sent[i].payload.id === label) candidates.push(i);
+    const fresh = candidates.filter((i) => !recorded.has(i));
+    if (candidates.length === 0 || fresh.length === 0) {
+      out.unmatched.push(error);
+      return;
+    }
+    const ambiguous = candidates.length > 1;
+    for (const i of fresh) {
+      recorded.add(i);
+      out.rejected.push(ambiguous ? { op: sent[i], error, ambiguous } : { op: sent[i], error });
+    }
+  });
   return out;
 }
 
@@ -69,6 +89,8 @@ export interface RejectedOp {
   payload: Record<string, unknown> | null;
   /** The server's error text. */
   error: string;
+  /** The error may name another op of its batch with the same id (an older server's form). */
+  ambiguous?: boolean;
   user_id: string;
   /** When the op was queued (null for an unmatched error). */
   queued_at: string | null;

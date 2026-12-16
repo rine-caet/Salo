@@ -43,6 +43,8 @@
   });
 
   function onKeydown(e: KeyboardEvent) {
+    // Esc while an IME composes cancels the composition, not the sheet.
+    if (e.isComposing) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       onClose();
