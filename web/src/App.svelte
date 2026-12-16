@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import AddSheet, { type AddKind } from './components/AddSheet.svelte';
+  import AddSheet from './components/AddSheet.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import DiaryView from './components/DiaryView.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
@@ -20,6 +20,7 @@
   import Toast from './components/ui/Toast.svelte';
   import TopNav from './components/ui/TopNav.svelte';
   import WindowLight from './components/ui/WindowLight.svelte';
+  import type { AddKind } from './lib/addKinds';
   import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
   import { openQuestSheet, planUi } from './lib/stores/planUi.svelte';
@@ -115,18 +116,13 @@
     exerciseModalOpen = true;
   }
 
-  function onAddPick(kind: AddKind) {
+  /** The (+) sheet's one router: close it, then open the kind's own form. One line per kind. */
+  function openAdd(kind: AddKind) {
     addSheetOpen = false;
-    if (kind === 'food') {
-      focusToday();
-      openFoodPicker('lunch');
-    } else if (kind === 'exercise') {
-      logCardio();
-    } else if (kind === 'quest') {
-      openQuestSheet({ mode: 'new', kind: 'todo', date: null });
-    } else {
-      salo.setTab('weight');
-    }
+    if (kind === 'quest') openQuestSheet({ mode: 'new', kind: 'todo', date: null });
+    else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
+    else if (kind === 'weight') /* PLAN-4: weight quick log */ salo.setTab('weight');
+    else /* PLAN-5: workout actions */ logCardio();
   }
 </script>
 
@@ -223,12 +219,7 @@
       {/if}
     </main>
 
-    <AddSheet
-      open={addSheetOpen}
-      nutritionOnly={salo.nutritionOnly}
-      onClose={() => (addSheetOpen = false)}
-      onPick={onAddPick}
-    />
+    <AddSheet open={addSheetOpen} nutritionOnly={salo.nutritionOnly} onClose={() => (addSheetOpen = false)} onOpen={openAdd} />
     <FoodPickerModal
       open={foodModalOpen}
       initialMeal={foodModalMeal}

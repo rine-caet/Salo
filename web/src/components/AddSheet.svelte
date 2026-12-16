@@ -1,122 +1,99 @@
-<script lang="ts" module>
-  export type AddKind = 'food' | 'exercise' | 'quest' | 'weight';
-</script>
-
 <script lang="ts">
-  // Interim (+) sheet. Plan 6 replaces it with the full add flow.
+  // The (+) sheet: a launcher. Each tile hands its kind to App's `openAdd`, which closes this
+  // sheet and opens that tab's own form (spec §11), so no sheet stacks on another.
   import ModalSheet from './ModalSheet.svelte';
-  import Icon, { type IconName } from './ui/Icon.svelte';
+  import Icon from './ui/Icon.svelte';
+  import { ADD_KIND_META, addKinds, type AddKind } from '../lib/addKinds';
 
   let {
     open,
     nutritionOnly,
     onClose,
-    onPick,
+    onOpen,
   }: {
     open: boolean;
     nutritionOnly: boolean;
     onClose: () => void;
-    onPick: (kind: AddKind) => void;
+    onOpen: (kind: AddKind) => void;
   } = $props();
 
-  const ROWS: { kind: AddKind; icon: IconName; label: string; hint: string }[] = [
-    { kind: 'food', icon: 'diet', label: 'Food', hint: 'Search, scan or quick add' },
-    { kind: 'exercise', icon: 'workout', label: 'Exercise', hint: 'Cardio or another activity' },
-    { kind: 'quest', icon: 'plan', label: 'Quest', hint: 'A habit, daily or to-do' },
-    { kind: 'weight', icon: 'weight', label: 'Weight', hint: "Log today's weigh-in" },
-  ];
-
-  const rows = $derived(nutritionOnly ? ROWS.filter((r) => r.kind !== 'quest') : ROWS);
+  const kinds = $derived(addKinds(nutritionOnly));
 </script>
 
 <ModalSheet {open} title="Add" {onClose}>
-  <div class="rows">
-    {#each rows as row (row.kind)}
-      <button type="button" class="row" onclick={() => onPick(row.kind)}>
-        <span class="glyph"><Icon name={row.icon} size={22} /></span>
-        <span class="text">
-          <span class="label">{row.label}</span>
-          <span class="hint">{row.hint}</span>
-        </span>
-        <span class="go"><Icon name="chevron-right" size={18} /></span>
+  <div class="tiles">
+    {#each kinds as kind (kind)}
+      {@const meta = ADD_KIND_META[kind]}
+      <button type="button" class="tile" onclick={() => onOpen(kind)}>
+        <span class="glyph"><Icon name={meta.icon} size={24} /></span>
+        <span class="label">{meta.label}</span>
+        <span class="hint">{meta.hint}</span>
       </button>
     {/each}
   </div>
 </ModalSheet>
 
 <style>
-  .rows {
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  /* An odd last tile (nutrition-only: three tiles) spans both columns. */
+  .tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .tile {
     display: flex;
     flex-direction: column;
-  }
-
-  .row {
-    display: flex;
     align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 60px;
-    padding: 8px 4px;
-    border: none;
-    border-bottom: 1px solid var(--hair);
-    background: transparent;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    min-height: 96px;
+    padding: 14px 10px;
+    border: 1px solid var(--hair);
+    border-radius: var(--r-well);
+    background: var(--raised);
     color: var(--cream);
     font: inherit;
-    text-align: left;
+    text-align: center;
     cursor: pointer;
-    transition:
-      transform var(--ease-snappy),
-      background-color var(--ease-cozy);
+    transition: transform var(--ease-snappy);
   }
 
-  .row:last-child {
-    border-bottom: none;
-  }
-
-  .row:active {
+  .tile:active {
     transform: scale(0.97);
   }
 
-  .row:focus-visible {
+  .tile:focus-visible {
     outline: 2px solid var(--sage-ink);
-    outline-offset: -2px;
-    border-radius: var(--r-well);
+    outline-offset: 2px;
   }
 
   .glyph {
     display: grid;
     place-items: center;
-    flex-shrink: 0;
-    width: 40px;
-    height: 40px;
-    border-radius: 999px;
-    background: var(--raised);
+    margin-bottom: 2px;
     color: var(--cream);
   }
 
-  .text {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-width: 0;
-  }
-
   .label {
-    font-size: 15px;
+    font-family: var(--font-display);
+    font-size: 16px;
     font-weight: 700;
+    white-space: nowrap;
   }
 
   .hint {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--muted);
-  }
-
-  .go {
-    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 600;
     color: var(--muted);
   }
 </style>
