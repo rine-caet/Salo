@@ -17,9 +17,11 @@ import {
   localDay,
   localMonth,
   mergeMonth,
+  monthBase,
   monthGrid,
   monthLabel,
   needsRefetch,
+  pendingDays,
   preferLocal,
   readIsCurrent,
   tileLabel,
@@ -28,6 +30,7 @@ import {
 } from './calendar.ts';
 import { addDays, isDueWithHistory, recordRule } from './recurrence.ts';
 import type { TaskDto } from './types.ts';
+import type { MonthBase } from './calendar.ts';
 import type { PlanDayResponse, PlanMonthDay, WorkoutStatus } from './types/quests.ts';
 
 const TODAY = '2026-12-16';
@@ -193,6 +196,82 @@ test('merge_month', () => {
 
   assert.deepEqual(mergeMonth(server, local, false), server);
   assert.deepEqual(mergeMonth(null, local, false), local);
+});
+
+test('month_keeps_archived_counts', () => {
+  // The server's month also counts archived dailies, which the local copy never holds: x9 on the
+  // 10th, and y9 today (ticked today, then archived, so its never-due row starts tomorrow).
+  const water = task({
+    id: 'd2',
+    kind: 'daily',
+    recurrence: { type: 'daily' },
+    recurrence_history: [{ effective_from: '2026-12-01', value: { type: 'daily' } }],
+  });
+  const tasks = [stretch, water, urgentTodo];
+  // Snapshot completions leave archived dailies out; a copy from before a reload may hold them.
+  const before = { '2026-12-10': ['d1', 'x9'], '2026-12-14': ['d1'] };
+  const server = [
+    day('2026-12-10', { daily_due_count: 3, daily_completed_count: 2, level: 3 }),
+    day('2026-12-15', { todo_due_count: 1, urgent_count: 1 }),
+    day(TODAY, { daily_due_count: 3, daily_completed_count: 1, level: 1 }),
+  ];
+  const dailies = (days: PlanMonthDay[], date: string) => {
+    const d = find(days, date);
+    return [d.daily_due_count, d.daily_completed_count];
+  };
+  // Recorded while the server's month was current.
+  const base = monthBase(2026, 12, tasks, before, TODAY, server);
+
+  // An unrelated tick today is pending: the 10th keeps the server's counts; today, the ticked
+  // date, shows the local count plus the server's archived share (y9, due and done).
+  const after = { ...before, [TODAY]: ['d2'] };
+  const local = localMonth(2026, 12, tasks, after, TODAY);
+  const pending = pendingDays(base, 2026, 12, tasks, after);
+  assert.deepEqual([pending?.dates, pending?.from], [[TODAY], null]);
+  const merged = mergeMonth(server, local, true, pending);
+  assert.deepEqual(dailies(merged, '2026-12-10'), [3, 2]);
+  assert.deepEqual(dailies(local, TODAY), [2, 1]);
+  assert.deepEqual(dailies(merged, TODAY), [3, 2]);
+  // To-dos have no archived share, so their counts are local on every date.
+  assert.equal(find(merged, '2026-12-15').todo_due_count, 1);
+  assert.equal(find(merged, '2026-12-15').urgent_count, 1);
+
+  // Offline: the base comes back from the cache (a JSON copy) and both still hold.
+  const saved = JSON.parse(JSON.stringify(base)) as MonthBase;
+  const offline = mergeMonth(server, local, true, pendingDays(saved, 2026, 12, tasks, after));
+  assert.deepEqual(dailies(offline, '2026-12-10'), [3, 2]);
+  assert.deepEqual(dailies(offline, TODAY), [3, 2]);
+
+  // A tick on the 10th itself: local there, with x9 added back (the agenda keeps its locked row).
+  // A reload that drops x9's completion does not make the 10th changed.
+  const past = { ...after, '2026-12-10': ['d1', 'd2'] };
+  const pastPending = pendingDays(base, 2026, 12, tasks, past);
+  assert.deepEqual(pastPending?.dates, ['2026-12-10', TODAY]);
+  const pastLocal = localMonth(2026, 12, tasks, past, TODAY);
+  assert.deepEqual(dailies(mergeMonth(server, pastLocal, true, pastPending), '2026-12-10'), [3, 3]);
+  const reloadedDone = { ...before, '2026-12-10': ['d1'] };
+  assert.deepEqual(pendingDays(base, 2026, 12, tasks, reloadedDone)?.dates, []);
+
+  // Deleting (archiving) d2 changes dates from the base's day on; the 10th keeps the server's
+  // counts. Today d2 drops (it was not ticked today) and y9 stays.
+  const deleted = [stretch, urgentTodo];
+  const del = pendingDays(base, 2026, 12, deleted, before);
+  assert.deepEqual([del?.dates, del?.from], [[], TODAY]);
+  const delMerged = mergeMonth(server, localMonth(2026, 12, deleted, before, TODAY), true, del);
+  assert.deepEqual(dailies(delMerged, '2026-12-10'), [3, 2]);
+  assert.deepEqual(dailies(delMerged, TODAY), [2, 1]);
+
+  // A rule change counts from the base's day on; a reloaded copy of the same rules does not.
+  const weekly = recordRule(water.recurrence_history, TODAY, { type: 'weekly', weekday: 1 });
+  const edited = [stretch, { ...water, recurrence_history: weekly }, urgentTodo];
+  assert.equal(pendingDays(base, 2026, 12, edited, before)?.from, TODAY);
+  const reloaded = tasks.map((t) => JSON.parse(JSON.stringify(t)) as TaskDto);
+  const same = pendingDays(base, 2026, 12, reloaded, before);
+  assert.deepEqual([same?.dates, same?.from], [[], null]);
+
+  // No base (the month was never current here): every date's counts are local, as before.
+  assert.equal(pendingDays(undefined, 2026, 12, tasks, after), null);
+  assert.deepEqual(dailies(mergeMonth(server, local, true, null), '2026-12-10'), [2, 1]);
 });
 
 test('prefer_local', () => {

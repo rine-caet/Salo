@@ -110,24 +110,131 @@ export function localDay(
   };
 }
 
-/** The server's month, with the quest counts taken from `local` while local changes are newer. */
+/**
+ * The local copy a current server month agrees with, recorded on `date`: the month's daily
+ * completions and the active dailies' rules, to find later local writes against, and `share`,
+ * the daily counts (due, done) the server has beyond the local copy on each date. That share is
+ * the archived dailies, which the local copy never holds.
+ */
+export interface MonthBase {
+  date: string;
+  completions: Record<string, string[]>;
+  dailies: string;
+  share: Record<string, [number, number]>;
+}
+
+/** Dates whose daily counts local writes changed, every date from `from` on, and the share. */
+export interface PendingDays {
+  dates: string[];
+  from: string | null;
+  share: Record<string, [number, number]>;
+}
+
+const activeDailies = (tasks: TaskDto[]) => tasks.filter((t) => t.kind === 'daily' && !t.archived);
+
+/** The active dailies and their rule history, in a form that survives a reload of the same data. */
+function dailySignature(tasks: TaskDto[]): string {
+  return activeDailies(tasks)
+    .map((t) => {
+      const rows = (t.recurrence_history ?? []).map((r) => {
+        const rule = r.value as unknown as Record<string, unknown>;
+        return `${r.effective_from}=${JSON.stringify(rule, Object.keys(rule).sort())}`;
+      });
+      return `${t.id}:${rows.join(',')}`;
+    })
+    .sort()
+    .join(';');
+}
+
+export function monthBase(
+  year: number,
+  month: number,
+  tasks: TaskDto[],
+  completions: Record<string, string[]>,
+  today: string,
+  server: PlanMonthDay[],
+): MonthBase {
+  const kept: Record<string, string[]> = {};
+  for (const date of monthDates(year, month)) {
+    if (completions[date]?.length) kept[date] = [...completions[date]];
+  }
+  const local = new Map(localMonth(year, month, tasks, completions, today).map((d) => [d.date, d]));
+  const share: Record<string, [number, number]> = {};
+  for (const d of server) {
+    const l = local.get(d.date);
+    if (!l) continue;
+    const due = d.daily_due_count - l.daily_due_count;
+    const done = d.daily_completed_count - l.daily_completed_count;
+    if (due !== 0 || done !== 0) share[d.date] = [due, done];
+  }
+  return { date: today, completions: kept, dailies: dailySignature(tasks), share };
+}
+
+/**
+ * What local writes since `base` can have changed in the month's daily counts, as the server
+ * applies them: a tick or untick changes its own date; adding, deleting (archiving), restoring
+ * or re-ruling a daily changes dates from the base's day on, never earlier ones. Only active
+ * dailies are compared, so a reload that drops an archived daily's completions changes nothing.
+ * `null` when there is no base: then nothing is known and every date's counts are local.
+ */
+export function pendingDays(
+  base: MonthBase | null | undefined,
+  year: number,
+  month: number,
+  tasks: TaskDto[],
+  completions: Record<string, string[]>,
+): PendingDays | null {
+  if (!base) return null;
+  const active = new Set(activeDailies(tasks).map((t) => t.id));
+  const ids = (list: string[] | undefined) =>
+    (list ?? [])
+      .filter((id) => active.has(id))
+      .sort()
+      .join(',');
+  const dates = monthDates(year, month).filter(
+    (date) => ids(base.completions[date]) !== ids(completions[date]),
+  );
+  return {
+    dates,
+    from: dailySignature(tasks) === base.dailies ? null : base.date,
+    share: base.share ?? {},
+  };
+}
+
+/**
+ * The server's month, with local quest counts while local changes are newer. To-do counts are
+ * local on every date: both sides leave archived to-dos out, so they differ only by local writes.
+ * Daily counts stay the server's, which also count archived dailies on the days before they were
+ * archived, except on the dates `pending` names: there they are local plus the base's archived
+ * share. With no `pending` (no base), every date's daily counts are local.
+ */
 export function mergeMonth(
   server: PlanMonthDay[] | null,
   local: PlanMonthDay[],
   preferLocal: boolean,
+  pending: PendingDays | null = null,
 ): PlanMonthDay[] {
   if (!server) return local;
   if (!preferLocal) return server;
   const byDate = new Map(local.map((d) => [d.date, d]));
+  const changed = (date: string) =>
+    !pending || pending.dates.includes(date) || (pending.from !== null && date >= pending.from);
   return server.map((d) => {
     const l = byDate.get(d.date);
     if (!l) return d;
+    let due = d.daily_due_count;
+    let done = d.daily_completed_count;
+    if (changed(d.date)) {
+      const [extraDue, extraDone] = pending?.share[d.date] ?? [0, 0];
+      due = Math.max(0, l.daily_due_count + extraDue);
+      done = Math.min(due, Math.max(0, l.daily_completed_count + extraDone));
+    }
     return {
       ...d,
       todo_due_count: l.todo_due_count,
       todo_completed_count: l.todo_completed_count,
-      daily_due_count: l.daily_due_count,
-      daily_completed_count: l.daily_completed_count,
+      daily_due_count: due,
+      daily_completed_count: done,
       urgent_count: l.urgent_count,
     };
   });

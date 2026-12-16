@@ -1,9 +1,20 @@
 <script lang="ts">
   // Plan › Calendar: Year ↔ Month ↔ Day. The month card and the year come from the server's
-  // calendar reads (cached per key); a month's quest counts come from local quests while local
-  // changes are newer. Each zoom re-keys the view, which enters with the cozy zoom.
+  // calendar reads (cached per key); while local changes are newer, a month's to-do counts and
+  // the daily counts of the dates those changes touch come from local quests. Each zoom re-keys
+  // the view, which enters with the cozy zoom.
+  import { untrack } from 'svelte';
   import { questsApi } from '../../lib/api/quests';
-  import { localMonth, mergeMonth, monthLabel, preferLocal } from '../../lib/calendar';
+  import {
+    localMonth,
+    mergeMonth,
+    monthBase,
+    monthLabel,
+    pendingDays,
+    preferLocal,
+    type MonthBase,
+  } from '../../lib/calendar';
+  import { getKvCache, saveKvCache } from '../../lib/offline';
   import { salo } from '../../lib/state.svelte';
   import { planUi, type CalZoom } from '../../lib/stores/planUi.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
@@ -70,22 +81,50 @@
     const [y, m] = [planUi.viewYear, planUi.viewMonth];
     return { key: `cal_month_${y}-${pad(m)}`, fetch: () => questsApi.calendarMonth(y, m, today) };
   });
-  const monthDays = $derived.by(() => {
-    const fetched = monthRead.key === monthKey;
-    const server = fetched ? monthRead.data : null;
-    const local = preferLocal(
+  const monthLocal = $derived(
+    preferLocal(
       salo.queuedCount,
-      fetched ? monthRead.version : null,
+      monthRead.key === monthKey ? monthRead.version : null,
       salo.questsVersion,
-    );
-    const mine = localMonth(
+    ),
+  );
+
+  // Per month key, the local copy the server's counts last agreed with (see `pendingDays`).
+  // Saved beside the month's cache, so an offline start still knows which dates changed.
+  let bases = $state.raw<Record<string, MonthBase | null>>({});
+  const baseKey = (key: string) => key.replace('cal_month_', 'cal_base_');
+
+  $effect(() => {
+    const key = monthKey;
+    if (planUi.zoom !== 'month' || monthLocal || monthRead.key !== key || !monthRead.data) return;
+    const base = monthBase(
       planUi.viewYear,
       planUi.viewMonth,
       salo.tasks,
       salo.dailyCompletions,
       today,
+      monthRead.data.days,
     );
-    return mergeMonth(server?.days ?? null, mine, local);
+    bases = { ...untrack(() => bases), [key]: base };
+    void saveKvCache(baseKey(key), base).catch(() => undefined);
+  });
+
+  $effect(() => {
+    const key = monthKey;
+    if (planUi.zoom !== 'month' || key in untrack(() => bases)) return;
+    void getKvCache<MonthBase>(baseKey(key))
+      .then((saved) => {
+        if (!(key in bases)) bases = { ...bases, [key]: saved ?? null };
+      })
+      .catch(() => undefined);
+  });
+
+  const monthDays = $derived.by(() => {
+    const server = monthRead.key === monthKey ? monthRead.data : null;
+    const [y, m] = [planUi.viewYear, planUi.viewMonth];
+    const mine = localMonth(y, m, salo.tasks, salo.dailyCompletions, today);
+    const pending = pendingDays(bases[monthKey], y, m, salo.tasks, salo.dailyCompletions);
+    return mergeMonth(server?.days ?? null, mine, monthLocal, pending);
   });
 
   const yearKey = $derived(`cal_year_${planUi.viewYear}`);
