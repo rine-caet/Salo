@@ -62,21 +62,50 @@ test('index_errors_name_their_op', () => {
   assert.deepEqual(out.unmatched, []);
 });
 
-test('id_errors_match_the_next_op_with_that_id', () => {
-  // create_habit h1 applied, update_habit h1 malformed, score_habit h2 malformed.
+const refused = (out: ReturnType<typeof sortBatchOutcome<ReturnType<typeof op>>>) =>
+  out.rejected.map((r) => `${r.op.op}${r.ambiguous ? '?' : ''}`);
+
+test('index_names_the_malformed_op_that_shares_an_id', () => {
+  // The reviewer's case, as a current server reports it: create_habit h1 applied, the
+  // update_habit h1 after it malformed.
+  const sent = [op('create_habit', { id: 'h1' }), op('update_habit', { id: 'h1' })];
+  const out = sortBatchOutcome(sent, ['op[1]: invalid operation: invalid type: integer `42`, expected a string']);
+  assert.deepEqual(refused(out), ['update_habit']);
+  assert.deepEqual(out.unmatched, []);
+});
+
+test('an_old_id_error_marks_every_op_it_could_name', () => {
+  // The same case from an older server, which named the op by its id: either op could be
+  // the refused one, so both are recorded as possibly refused, the applied create included.
+  const sent = [op('create_habit', { id: 'h1' }), op('update_habit', { id: 'h1' })];
+  const out = sortBatchOutcome(sent, ['h1: invalid operation: invalid type: integer `42`, expected a string']);
+  assert.deepEqual(refused(out), ['create_habit?', 'update_habit?']);
+  assert.ok(out.rejected.every((r) => r.error.startsWith('h1: invalid operation: ')));
+  assert.deepEqual(out.unmatched, []);
+});
+
+test('an_old_id_error_with_one_candidate_is_certain', () => {
+  const sent = [op('create_habit', { id: 'h1' }), op('score_habit', { id: 'h2' }), op('log_weight')];
+  const out = sortBatchOutcome(sent, ['h2: invalid operation: missing field `direction`']);
+  assert.deepEqual(refused(out), ['score_habit']);
+});
+
+test('index_errors_bound_an_old_id_error', () => {
+  // Errors come in batch order: the id error's op sits between op[1] and op[3], so the h1
+  // ops outside that range were applied and must not be marked.
   const sent = [
     op('create_habit', { id: 'h1' }),
-    op('score_habit', { id: 'h2' }),
+    op('log_weight'),
     op('update_habit', { id: 'h1' }),
+    op('log_weight'),
+    op('score_habit', { id: 'h1' }),
   ];
   const out = sortBatchOutcome(sent, [
-    'h2: invalid operation: missing field `direction`',
+    'op[1]: validation error: weight out of range',
     'h1: invalid operation: missing field `title`',
+    'op[3]: validation error: weight out of range',
   ]);
-  assert.deepEqual(
-    out.rejected.map((r) => r.op.op),
-    ['score_habit', 'update_habit'],
-  );
+  assert.deepEqual(refused(out), ['log_weight', 'update_habit', 'log_weight']);
 });
 
 test('errors_that_match_nothing_are_kept', () => {
