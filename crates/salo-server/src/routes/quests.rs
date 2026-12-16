@@ -1733,18 +1733,19 @@ pub async fn get_calendar_month(
     )
     .await?;
 
-    let rows = sqlx::query(
-        "SELECT * FROM tasks WHERE user_id = ? AND archived = 0 ORDER BY created_at DESC",
-    )
-    .bind(&user.user_id)
-    .fetch_all(&state.pool)
-    .await?;
+    // Archived dailies included: their history (never due from the archive date on) keeps the
+    // days before it as they were. Archived to-dos are left out.
+    let rows = sqlx::query("SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC")
+        .bind(&user.user_id)
+        .fetch_all(&state.pool)
+        .await?;
 
     let lookups = load_task_lookups(&state.pool, &user.user_id, None).await?;
     // Built once per task: date-independent fields plus the history to test each day against.
     let tasks: Vec<TaskDto> = rows
         .iter()
         .map(|r| build_task_dto(r, &lookups, ""))
+        .filter(|t| t.kind == "daily" || !t.archived)
         .collect();
     let undated_todos: Vec<TaskDto> = tasks
         .iter()
@@ -1834,12 +1835,11 @@ pub async fn get_calendar_day(
     validate_iso_date(&date)?;
     let today = resolve_today(q.today.as_deref())?;
 
-    let rows = sqlx::query(
-        "SELECT * FROM tasks WHERE user_id = ? AND archived = 0 ORDER BY created_at DESC",
-    )
-    .bind(&user.user_id)
-    .fetch_all(&state.pool)
-    .await?;
+    // Archived dailies included, as in the month view; archived to-dos are left out.
+    let rows = sqlx::query("SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC")
+        .bind(&user.user_id)
+        .fetch_all(&state.pool)
+        .await?;
 
     let lookups = load_task_lookups(&state.pool, &user.user_id, None).await?;
 
@@ -1853,6 +1853,8 @@ pub async fn get_calendar_day(
             if dto.due_on_date {
                 dailies_due.push(dto);
             }
+        } else if dto.archived {
+            continue;
         } else if dto.due_date.as_deref() == Some(date.as_str()) {
             todos_due.push(dto);
         } else if dto.due_date.is_none() && !dto.completed {

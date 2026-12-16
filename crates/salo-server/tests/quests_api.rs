@@ -958,6 +958,35 @@ async fn archiving_a_daily_keeps_past_squares() {
         ]
     );
 
+    // The calendar's past squares count the daily, before and after archiving.
+    let past_counts = || async {
+        let month = srv
+            .json(
+                Method::GET,
+                "/api/v1/calendar/2026/12?today=2026-12-20",
+                Some(&tok),
+                None,
+            )
+            .await;
+        let day = srv
+            .json(
+                Method::GET,
+                "/api/v1/calendar/day/2026-12-15?today=2026-12-20",
+                Some(&tok),
+                None,
+            )
+            .await;
+        let past = calendar_day(&month, "2026-12-15");
+        let later = calendar_day(&month, "2026-12-18");
+        (
+            past["daily_due_count"].as_i64().unwrap(),
+            past["daily_completed_count"].as_i64().unwrap(),
+            later["daily_due_count"].as_i64().unwrap(),
+            day["dailies_due"].as_array().unwrap().len(),
+        )
+    };
+    assert_eq!(past_counts().await, (1, 1, 1, 1));
+
     let archived = update_task(
         &srv,
         &tok,
@@ -966,6 +995,11 @@ async fn archiving_a_daily_keeps_past_squares() {
     )
     .await;
     assert_eq!(archived["recurrence"], json!({ "type": "daily" }));
+    assert_eq!(
+        past_counts().await,
+        (1, 1, 0, 1),
+        "past days keep the daily; from the archive date on it is not due"
+    );
     let after = consistency(&srv, &tok, "2026-12-20").await;
     assert_eq!(
         levels(&after),
