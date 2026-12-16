@@ -61,12 +61,23 @@
     return () => query.removeEventListener('change', sync);
   });
 
-  // Idle bob. Under reduced motion there is no timer and the hero stays put.
+  // Idle bob. Under reduced motion there is no timer and the hero stays put; while the page is
+  // hidden the timer stops too, so a backgrounded app does not redraw every 950ms.
+  let hidden = $state(typeof document !== 'undefined' && document.hidden);
+  $effect(() => {
+    const sync = () => {
+      hidden = document.hidden;
+    };
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  });
+
   $effect(() => {
     if (reduceMotion) {
       bob = 0;
       return;
     }
+    if (hidden) return;
     const timer = setInterval(() => {
       bob = bob === 0 ? -2 : 0;
     }, BOB_MS);
