@@ -296,7 +296,6 @@
   }
 
   .act {
-    min-height: 44px;
     white-space: nowrap;
   }
 

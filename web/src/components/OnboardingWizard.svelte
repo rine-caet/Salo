@@ -318,10 +318,6 @@
     min-width: 0;
   }
 
-  .field .salo-input {
-    min-height: 44px;
-  }
-
   /* No spinner arrows, as in Settings: Firefox draws them as light boxes on the dark well. */
   .field input[type='number'] {
     -moz-appearance: textfield;
@@ -478,6 +474,5 @@
 
   .submit {
     width: 100%;
-    min-height: 44px;
   }
 </style>

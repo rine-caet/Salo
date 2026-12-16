@@ -120,10 +120,6 @@
     gap: 6px;
   }
 
-  .field .salo-input {
-    min-height: 44px;
-  }
-
   .hints {
     margin: 2px 0 0;
     padding: 0;
@@ -159,6 +155,5 @@
 
   .submit {
     width: 100%;
-    min-height: 44px;
   }
 </style>

@@ -199,10 +199,6 @@
     gap: 6px;
   }
 
-  .field .salo-input {
-    min-height: 44px;
-  }
-
   .code {
     text-transform: uppercase;
   }
@@ -221,7 +217,6 @@
 
   .submit {
     width: 100%;
-    min-height: 44px;
   }
 
   /* Quiet text actions: ink shade, 44px tall hit area. */

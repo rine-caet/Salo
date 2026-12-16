@@ -108,7 +108,6 @@
   .act {
     flex-shrink: 0;
     min-width: 44px;
-    min-height: 44px;
     white-space: nowrap;
   }
 

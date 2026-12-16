@@ -2,11 +2,11 @@
   import { ApiError } from '../../lib/api';
   import { salo } from '../../lib/state.svelte';
   import type { UnitSystem } from '../../lib/types';
+  import { kgToLb, lbToKg } from '../../lib/units';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import SettingRow from './SettingRow.svelte';
 
-  const LB_PER_KG = 2.20462;
   const GOAL_MIN_KG = 25;
   const GOAL_MAX_KG = 350;
   const REST_MIN = 15;
@@ -22,11 +22,11 @@
   const unit = $derived(imperial ? 'lb' : 'kg');
   const goalKg = $derived(salo.preferences.goal_weight_kg);
   const goalShown = $derived(
-    goalKg === null ? '' : String(Number((imperial ? goalKg * LB_PER_KG : goalKg).toFixed(1))),
+    goalKg === null ? '' : String(Number((imperial ? kgToLb(goalKg) : goalKg).toFixed(1))),
   );
   // The input's bounds in the user's unit, inside 25–350 kg after conversion.
-  const goalMin = $derived(imperial ? Math.ceil(GOAL_MIN_KG * LB_PER_KG * 10) / 10 : GOAL_MIN_KG);
-  const goalMax = $derived(imperial ? Math.floor(GOAL_MAX_KG * LB_PER_KG * 10) / 10 : GOAL_MAX_KG);
+  const goalMin = $derived(imperial ? Math.ceil(kgToLb(GOAL_MIN_KG) * 10) / 10 : GOAL_MIN_KG);
+  const goalMax = $derived(imperial ? Math.floor(kgToLb(GOAL_MAX_KG) * 10) / 10 : GOAL_MAX_KG);
   const rest = $derived(salo.preferences.default_rest_sec);
 
   async function setUnits(v: string) {
@@ -47,7 +47,7 @@
       return;
     }
     const v = Number(raw);
-    const kg = imperial ? v / LB_PER_KG : v;
+    const kg = imperial ? lbToKg(v) : v;
     if (!Number.isFinite(v) || kg < GOAL_MIN_KG || kg > GOAL_MAX_KG) {
       salo.toast(`Goal weight must be between ${goalMin} and ${goalMax} ${unit}`);
       el.value = goalShown;
@@ -79,7 +79,7 @@
   <SettingRow label="Goal weight" hint="Leave blank for no goal" forId="set-goal-weight">
     <input
       id="set-goal-weight"
-      class="salo-input num tabular"
+      class="salo-input salo-num num"
       type="number"
       inputmode="decimal"
       min={goalMin}
@@ -125,16 +125,6 @@
 
   .num {
     width: 96px;
-    text-align: right;
-    /* No spinner arrows: they would sit on top of the right-aligned number. */
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .num::-webkit-outer-spin-button,
-  .num::-webkit-inner-spin-button {
-    margin: 0;
-    -webkit-appearance: none;
   }
 
   .unit {
@@ -151,7 +141,6 @@
 
   .step {
     min-width: 44px;
-    min-height: 44px;
     padding: 0 10px;
     white-space: nowrap;
   }

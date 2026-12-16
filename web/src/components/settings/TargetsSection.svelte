@@ -10,12 +10,10 @@
     ProfileDto,
     Sex,
   } from '../../lib/types';
-  import { formatWeight } from '../../lib/units';
+  import { formatWeight, kgToLb, lbToKg } from '../../lib/units';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
-
-  const LB_PER_KG = 2.20462;
 
   const PRESETS: { value: MacroPreset; label: string }[] = [
     { value: 'evidence_based', label: 'Evidence-based' },
@@ -158,7 +156,7 @@
   }
 
   const rateShown = $derived(
-    profile ? Number((imperial ? profile.weekly_rate_kg * LB_PER_KG : profile.weekly_rate_kg).toFixed(imperial ? 1 : 2)) : 0,
+    profile ? Number((imperial ? kgToLb(profile.weekly_rate_kg) : profile.weekly_rate_kg).toFixed(imperial ? 1 : 2)) : 0,
   );
 </script>
 
@@ -195,7 +193,7 @@
         <SettingRow label={m.label} hint={m.hint} forId="set-custom-{m.field}">
           <input
             id="set-custom-{m.field}"
-            class="salo-input num tabular"
+            class="salo-input salo-num num"
             type="number"
             inputmode="decimal"
             min="0"
@@ -232,7 +230,7 @@
     <SettingRow label="Age" forId="set-age">
       <input
         id="set-age"
-        class="salo-input num tabular"
+        class="salo-input salo-num num"
         type="number"
         inputmode="numeric"
         min="13"
@@ -247,7 +245,7 @@
     <SettingRow label="Height" forId="set-height">
       <input
         id="set-height"
-        class="salo-input num tabular"
+        class="salo-input salo-num num"
         type="number"
         inputmode="decimal"
         min="90"
@@ -286,7 +284,7 @@
       <SettingRow label="Weekly rate" forId="set-rate">
         <input
           id="set-rate"
-          class="salo-input num tabular"
+          class="salo-input salo-num num"
           type="number"
           inputmode="decimal"
           min="0"
@@ -299,7 +297,7 @@
               () => rateShown,
               0,
               imperial ? 4.4 : 2,
-              (v) => ({ weekly_rate_kg: Math.min(2, Number((imperial ? v / LB_PER_KG : v).toFixed(3))) }),
+              (v) => ({ weekly_rate_kg: Math.min(2, Number((imperial ? lbToKg(v) : v).toFixed(3))) }),
               imperial ? 'Weekly rate must be between 0 and 4.4 lb' : 'Weekly rate must be between 0 and 2 kg',
             )}
         />
@@ -332,16 +330,6 @@
 
   .num {
     width: 96px;
-    text-align: right;
-    /* No spinner arrows: they would sit on top of the right-aligned number. */
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .num::-webkit-outer-spin-button,
-  .num::-webkit-inner-spin-button {
-    margin: 0;
-    -webkit-appearance: none;
   }
 
   .pick {
