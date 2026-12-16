@@ -78,6 +78,7 @@
   let dueDate = $state('');
   let priority = $state<TaskPriority>('normal');
   let submitting = $state(false);
+  let titleInput = $state<HTMLInputElement | null>(null);
 
   const target = $derived(planUi.sheet);
   const editing = $derived(target?.mode === 'edit');
@@ -117,6 +118,11 @@
     if (t.mode === 'new') {
       kind = t.kind;
       dueDate = t.date ?? '';
+      // A new quest starts at its title. Queued after the sheet's own focus-in, which then finds
+      // focus already inside and leaves it there.
+      queueMicrotask(() => {
+        if (planUi.sheet === t) titleInput?.focus({ preventScroll: true });
+      });
       return;
     }
     if (t.item.kind === 'habit') {
@@ -285,6 +291,7 @@
     <div>
       <label class="salo-label" for="quest-title">Title</label>
       <input
+        bind:this={titleInput}
         id="quest-title"
         class="salo-input"
         type="text"
@@ -384,7 +391,7 @@
             <label class="salo-label" for="quest-day-of-month">Day of month</label>
             <input
               id="quest-day-of-month"
-              class="salo-input"
+              class="salo-input salo-num"
               type="number"
               inputmode="numeric"
               min="1"

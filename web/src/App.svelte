@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import AddSheet from './components/AddSheet.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import DiaryView from './components/DiaryView.svelte';
@@ -117,9 +117,14 @@
     exerciseModalOpen = true;
   }
 
-  /** The (+) sheet's one router: close it, then open the kind's own form. One line per kind. */
-  function openAdd(kind: AddKind) {
+  /**
+   * The (+) sheet's one router: close it, then open the kind's own form. One line per kind. The
+   * form opens once the (+) sheet has closed and handed focus back to (+), so closing the form
+   * returns focus there too, not to the vanished tile.
+   */
+  async function openAdd(kind: AddKind) {
     addSheetOpen = false;
+    await tick();
     if (kind === 'quest') openQuestSheet({ mode: 'new', kind: 'todo', date: null });
     else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
     else if (kind === 'weight') /* PLAN-4: weight quick log */ salo.setTab('weight');
