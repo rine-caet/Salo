@@ -4,15 +4,25 @@
     value,
     onChange,
     ariaLabel,
+    perRow,
   }: {
     options: { value: string; label: string }[];
     value: string;
     onChange: (v: string) => void;
     ariaLabel: string;
+    /** Wraps the options into pill rows of this many, still one radio group (e.g. 3 + 3). */
+    perRow?: number;
   } = $props();
 
   // Roving tabindex: the selected radio, or the first one when nothing matches.
   const tabbable = $derived(options.some((o) => o.value === value) ? value : options[0]?.value);
+
+  const rows = $derived.by(() => {
+    const n = perRow && perRow > 0 ? perRow : options.length;
+    const out: { value: string; label: string }[][] = [];
+    for (let i = 0; i < options.length; i += n) out.push(options.slice(i, i + n));
+    return out;
+  });
 
   function onKeydown(e: KeyboardEvent, index: number) {
     let next: number;
@@ -21,29 +31,52 @@
     else return;
     e.preventDefault();
     onChange(options[next].value);
-    const group = (e.currentTarget as HTMLElement).parentElement;
-    (group?.children[next] as HTMLElement | undefined)?.focus();
+    const group = (e.currentTarget as HTMLElement).closest('[role="radiogroup"]');
+    group?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
   }
 </script>
 
-<div class="track" role="radiogroup" aria-label={ariaLabel}>
-  {#each options as o, i (o.value)}
-    <button
-      type="button"
-      role="radio"
-      aria-checked={o.value === value}
-      tabindex={o.value === tabbable ? 0 : -1}
-      class="seg"
-      class:selected={o.value === value}
-      onclick={() => onChange(o.value)}
-      onkeydown={(e) => onKeydown(e, i)}
-    >
-      <span class="text">{o.label}</span>
-    </button>
-  {/each}
-</div>
+{#snippet seg(o: { value: string; label: string }, i: number)}
+  <button
+    type="button"
+    role="radio"
+    aria-checked={o.value === value}
+    tabindex={o.value === tabbable ? 0 : -1}
+    class="seg"
+    class:selected={o.value === value}
+    onclick={() => onChange(o.value)}
+    onkeydown={(e) => onKeydown(e, i)}
+  >
+    <span class="text">{o.label}</span>
+  </button>
+{/snippet}
+
+{#if rows.length <= 1}
+  <div class="track" role="radiogroup" aria-label={ariaLabel}>
+    {#each options as o, i (o.value)}
+      {@render seg(o, i)}
+    {/each}
+  </div>
+{:else}
+  <div class="rows" role="radiogroup" aria-label={ariaLabel}>
+    {#each rows as row, r (r)}
+      <div class="track">
+        {#each row as o, j (o.value)}
+          {@render seg(o, r * (perRow ?? 0) + j)}
+        {/each}
+      </div>
+    {/each}
+  </div>
+{/if}
 
 <style>
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+
   .track {
     display: grid;
     grid-auto-flow: column;

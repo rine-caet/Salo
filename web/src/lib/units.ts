@@ -41,7 +41,7 @@ export function scaleNutrients(per100: NutrientsPer100, quantity: number, unit: 
 }
 
 export function formatWeight(kg: number, imperial: boolean): string {
-  return imperial ? `${(kg * 2.20462).toFixed(1)} lb` : `${kg.toFixed(1)} kg`;
+  return imperial ? `${kgToLb(kg).toFixed(1)} lb` : `${kg.toFixed(1)} kg`;
 }
 
 export function todayIsoDate(): string {
@@ -69,4 +69,15 @@ export function formatFriendlyDate(iso: string, today: string = todayIsoDate()):
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   return dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+/** Pounds in one kilogram: the one factor every weight shown in lb goes through. */
+export const LB_PER_KG = 2.20462;
+
+export function kgToLb(kg: number): number {
+  return kg * LB_PER_KG;
+}
+
+export function lbToKg(lb: number): number {
+  return lb / LB_PER_KG;
 }

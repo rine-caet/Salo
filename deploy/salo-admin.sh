@@ -37,16 +37,47 @@ ensure_salo_owner() {
   fi
 }
 
+# cd into a directory that mktemp -d has just made, and check that it is still that one:
+# owned by root, mode 0700 and empty. Where the salo account owns the parent, it could swap
+# the new directory for a symlink or a directory of its own before the cd. After the cd,
+# names relative to the working directory cannot be redirected by renaming any path.
+enter_new_dir() { # <dir>
+  cd -- "$1" && [[ "$(stat -c '%u %a' .)" == "${EUID} 700" && -z "$(ls -A)" ]]
+}
+
+# Prints where restore makes its staging directory. That is the parent of DATA_DIR when only
+# root can change it (root owns it, and nobody else can write to it, or it is sticky like
+# /tmp) and it is on the same filesystem, so the final mv stays an atomic rename. On a
+# standard install that is /var/lib. Otherwise it is DATA_DIR, which the salo account owns:
+# enter_new_dir then checks the one step a rename could redirect.
+restore_staging_parent() {
+  local parent owner mode dev
+  parent="$(dirname -- "$DATA_DIR")"
+  if read -r owner mode dev < <(stat -L -c '%u %a %d' -- "$parent" 2>/dev/null) &&
+    [[ "$owner" == 0 && "$dev" == "$(stat -L -c '%d' -- "$DATA_DIR")" ]] &&
+    (((8#$mode & 8#1000) != 0 || (8#$mode & 8#022) == 0)); then
+    printf '%s' "$parent"
+  else
+    printf '%s' "$DATA_DIR"
+  fi
+}
+
 # Copies the database files and .jwt_secret into a new backup directory and prints its path.
-# Returns 1, after removing the partial directory, if any copy fails or differs from its
-# source (for example on a full disk). Callers must check the status: it runs in $(...).
+# mktemp -d gives every call a directory of its own, even two calls in the same second.
+# Returns 1, after removing only that directory, if any copy fails or differs from its
+# source (for example on a full disk). Callers must check the status: it runs in $(...),
+# which also keeps its cd local.
 create_safety_backup() {
   local prefix="$1"
   local stamp bak_dir src
   local sources=()
   stamp="$(date +%Y%m%d-%H%M%S)"
-  bak_dir="${BACKUP_DIR}/${prefix}-${stamp}"
-  mkdir -p "$bak_dir" || return 1
+  mkdir -p -- "$BACKUP_DIR" || return 1
+  bak_dir="$(mktemp -d "${BACKUP_DIR}/${prefix}-${stamp}-XXXXXX")" || return 1
+  if ! enter_new_dir "$bak_dir"; then
+    rm -rf -- "$bak_dir"
+    return 1
+  fi
   if [[ -f "$DB_PATH" ]]; then
     sources+=("${DB_PATH}"*)
   fi
@@ -55,13 +86,14 @@ create_safety_backup() {
   fi
   for src in "${sources[@]}"; do
     [[ -f "$src" ]] || continue
-    if ! cp -a "$src" "$bak_dir/" || ! cmp -s "$src" "${bak_dir}/$(basename "$src")"; then
-      rm -rf "$bak_dir"
+    if ! cp -a -- "$src" ./ || ! cmp -s -- "$src" "./$(basename -- "$src")"; then
+      cd / && rm -rf -- "$bak_dir"
       return 1
     fi
   done
-  if ! ensure_salo_owner "$bak_dir"; then
-    rm -rf "$bak_dir"
+  # 0755 is the mode these directories had before mktemp.
+  if ! chmod 0755 . || ! ensure_salo_owner .; then
+    cd / && rm -rf -- "$bak_dir"
     return 1
   fi
   echo "$bak_dir"
@@ -165,6 +197,9 @@ case "$cmd" in
       stamp="$(date +%Y%m%d-%H%M%S)"
       tmp_db="${BACKUP_DIR}/salo-${stamp}.db"
       out_gz="${tmp_db}.gz"
+      # A failed .backup or gzip must not leave the uncompressed copy behind. After a
+      # successful gzip, which removes it, this does nothing.
+      trap 'rm -f -- "$tmp_db" "${tmp_db}-journal" "${tmp_db}-wal" "${tmp_db}-shm"' EXIT
       sqlite3 "$DB_PATH" ".backup '$tmp_db'"
       if ! db_integrity_ok "$tmp_db"; then
         rm -f "$tmp_db" "${tmp_db}-wal" "${tmp_db}-shm"
@@ -205,6 +240,11 @@ case "$cmd" in
       exit 1
     fi
     target="${BACKUP_DIR}/${name}"
+    # The salo account owns backups/, so a link there could point root at any file.
+    if [[ -L "$target" ]]; then
+      echo "Backup ${name} is a symbolic link; nothing was changed." >&2
+      exit 1
+    fi
     if [[ ! -e "$target" ]]; then
       echo "Backup not found: ${target}" >&2
       exit 1
@@ -223,60 +263,63 @@ case "$cmd" in
       exit 1
     fi
 
-    # Stage and verify the copy before the service or the live database is touched.
-    # The trap also clears the staging directory if a command fails unexpectedly.
-    staging="${DATA_DIR}/.restore-staging"
-    rm -rf "$staging"
-    mkdir -m 0700 "$staging"
-    trap 'rm -rf "$staging"' EXIT
+    # Stage and verify the copy before the service or the live database is touched, in a
+    # new root-only directory that is the working directory from here on. Every write uses
+    # a name relative to it, so the salo account, which owns DATA_DIR and backups/, cannot
+    # steer a write by renaming or replacing a path. Backup files are read only with cp -P,
+    # which never follows a symlink, and a staged symlink is refused.
+    if ! staging="$(mktemp -d "$(restore_staging_parent)/.salo-restore-staging.XXXXXX")"; then
+      echo "Could not create a staging directory for ${name}; nothing was changed." >&2
+      exit 1
+    fi
+    trap 'cd / && rm -rf -- "$staging"' EXIT
+    restore_refused() { # <reason>; the EXIT trap removes the staging directory
+      echo "Backup ${name} $1; nothing was changed." >&2
+      exit 1
+    }
+    enter_new_dir "$staging" || restore_refused "could not be staged in a private directory"
     staged=1
     if [[ -d "$target" ]]; then
-      cp "${target}/salo.db" "${staging}/salo.db"
-      if [[ -f "${target}/salo.db-wal" ]]; then
-        cp "${target}/salo.db-wal" "${staging}/salo.db-wal"
-      fi
+      for f in salo.db salo.db-wal .jwt_secret; do
+        [[ -e "${target}/${f}" || -L "${target}/${f}" ]] || continue
+        cp -P -- "${target}/${f}" "./${f}" || restore_refused "could not be copied"
+        [[ ! -L "./${f}" ]] || restore_refused "contains a symbolic link (${f})"
+      done
     else
-      gzip -dc "$target" >"${staging}/salo.db" || staged=0
+      cp -P -- "$target" ./backup.db.gz || restore_refused "could not be copied"
+      [[ ! -L ./backup.db.gz ]] || restore_refused "is a symbolic link"
+      gzip -dc ./backup.db.gz >./salo.db || staged=0
+      rm -f ./backup.db.gz
     fi
     # The integrity check reads the staged WAL; the checkpoint then folds the WAL's
-    # committed rows into salo.db, which is the only file moved into place.
+    # committed rows into salo.db, which is the only database file moved into place.
     checkpoint=""
     tables=""
-    if [[ $staged -eq 1 ]] && db_integrity_ok "${staging}/salo.db"; then
-      checkpoint="$(sqlite3 -init /dev/null "${staging}/salo.db" 'PRAGMA wal_checkpoint(TRUNCATE);' 2>/dev/null)" ||
+    if [[ $staged -eq 1 ]] && db_integrity_ok ./salo.db; then
+      checkpoint="$(sqlite3 -init /dev/null ./salo.db 'PRAGMA wal_checkpoint(TRUNCATE);' 2>/dev/null)" ||
         checkpoint=""
-      tables="$(sqlite3 -init /dev/null "${staging}/salo.db" "SELECT count(*) FROM sqlite_master WHERE type = 'table';" 2>/dev/null)" ||
+      tables="$(sqlite3 -init /dev/null ./salo.db "SELECT count(*) FROM sqlite_master WHERE type = 'table';" 2>/dev/null)" ||
         tables=""
     fi
     if [[ "${checkpoint%%|*}" != "0" || ! "$tables" =~ ^[0-9]+$ ]]; then
-      rm -rf "$staging"
-      echo "Backup ${name} failed its integrity check; nothing was changed." >&2
-      exit 1
+      restore_refused "failed its integrity check"
     fi
     # A valid but table-less database would replace the live data with nothing.
     if [[ "$tables" -eq 0 ]]; then
-      rm -rf "$staging"
-      echo "Backup ${name} contains no tables; nothing was changed." >&2
-      exit 1
+      restore_refused "contains no tables"
     fi
 
     # Every step from here is checked. Until the live database is replaced, a failure
     # restarts the service if it was running and leaves the live files as they were.
+    # The restart comes first, so nothing can skip it; the EXIT trap removes staging.
     was_active=0
     restore_aborted() { # <reason>
-      rm -rf "$staging"
       if [[ $was_active -eq 1 ]]; then
         systemctl start salo.service || echo "Could not restart salo.service." >&2
       fi
       echo "Restore of ${name} failed: $1; nothing was changed." >&2
       exit 1
     }
-    if [[ -d "$target" && -f "${target}/.jwt_secret" ]]; then
-      if ! cp -a "${target}/.jwt_secret" "${staging}/.jwt_secret" ||
-        ! cmp -s "${target}/.jwt_secret" "${staging}/.jwt_secret"; then
-        restore_aborted "could not copy the backup's .jwt_secret"
-      fi
-    fi
     if systemctl is-active --quiet salo.service 2>/dev/null; then
       was_active=1
     fi
@@ -285,22 +328,30 @@ case "$cmd" in
       restore_aborted "could not make a complete safety backup (is the disk full?)"
     fi
 
-    # Same-directory renames; a failure here is not expected, but is never ignored.
+    # Renames within one filesystem; a failure here is not expected, but is never ignored.
+    # -T makes mv replace the name itself, never move into a directory planted there.
     replace_failed() {
       echo "Restore of ${name} failed while replacing the database; salo.service was left stopped." \
         "The previous files are in ${safety_dir}." >&2
       exit 1
     }
-    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm" || replace_failed
-    mv -f "${staging}/salo.db" "$DB_PATH" || replace_failed
-    if [[ -f "${staging}/.jwt_secret" ]]; then
-      mv -f "${staging}/.jwt_secret" "${DATA_DIR}/.jwt_secret" || replace_failed
+    rm -f -- "${DB_PATH}-wal" "${DB_PATH}-shm" || replace_failed
+    mv -fT ./salo.db "$DB_PATH" || replace_failed
+    if [[ -f ./.jwt_secret ]]; then
+      mv -fT ./.jwt_secret "${DATA_DIR}/.jwt_secret" || replace_failed
     fi
-    rm -rf "$staging"
+    cd /
+    rm -rf -- "$staging" || true
 
-    ensure_salo_owner "$DATA_DIR"
-    chmod 0750 "$DATA_DIR"
-    systemctl start salo.service
+    # The live database is the restored one from here on, so a failure names the safety backup.
+    restored_but() { # <what went wrong>
+      echo "Restored ${name}, but $1. The previous files are in ${safety_dir}." >&2
+      exit 1
+    }
+    ensure_salo_owner "$DATA_DIR" ||
+      restored_but "could not give ${DATA_DIR} back to salo, so salo.service was not started"
+    chmod 0750 "$DATA_DIR" || restored_but "could not set the mode of ${DATA_DIR}, so salo.service was not started"
+    systemctl start salo.service || restored_but "salo.service did not start"
     echo "Restored ${name} (safety backup at ${safety_dir}) and started salo.service."
     ;;
 

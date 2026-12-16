@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { coerceTab, migrateLegacyAppearance, navTabs, restorePreferences } from './appearance.ts';
+import { coerceTab, migrateLegacyAppearance, navTabs, phaseLabel, restorePreferences } from './appearance.ts';
 
 test('nav_tabs', () => {
   assert.deepEqual(navTabs(false), ['workout', 'diet', 'weight', 'plan', 'hero', 'settings']);
@@ -54,4 +54,11 @@ test('stored_preferences', () => {
     restorePreferences(JSON.stringify({ light_mode: 'sun', window_light: 'yes', default_rest_sec: 120 }), null),
     { ...defaults, default_rest_sec: 120 },
   );
+});
+
+test('phase_labels', () => {
+  assert.equal(phaseLabel('dawn'), 'Dawn 05:00–08:59');
+  assert.equal(phaseLabel('day'), 'Day 09:00–16:59');
+  assert.equal(phaseLabel('dusk'), 'Dusk 17:00–20:59');
+  assert.equal(phaseLabel('night'), 'Night 21:00–04:59');
 });

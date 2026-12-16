@@ -1,0 +1,227 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  appendRejected,
+  loadServerCopy,
+  outboxStatus,
+  ownedBy,
+  sortBatchOutcome,
+  type RejectedOp,
+} from './outbox.ts';
+
+const op = (name: string, payload: Record<string, unknown> = {}, user_id?: string | null) => ({
+  op: name,
+  payload,
+  user_id,
+});
+
+test('ops_belong_to_their_stamped_user', () => {
+  assert.equal(ownedBy(op('log_weight', {}, 'a'), 'a'), true);
+  assert.equal(ownedBy(op('log_weight', {}, 'a'), 'b'), false);
+  // Signed out: nobody owns a stamped op.
+  assert.equal(ownedBy(op('log_weight', {}, 'a'), null), false);
+});
+
+test('unstamped_ops_go_to_whoever_syncs_next', () => {
+  // Queued by 0.1.x (no field) or before anyone signed in (null).
+  assert.equal(ownedBy(op('upsert_diary'), 'b'), true);
+  assert.equal(ownedBy(op('put_preferences', {}, null), 'b'), true);
+  assert.equal(ownedBy(op('put_preferences', {}, null), null), true);
+});
+
+test('filters_a_mixed_outbox_to_one_user', () => {
+  const queue = [op('a1', {}, 'a'), op('b1', {}, 'b'), op('legacy'), op('a2', {}, 'a')];
+  assert.deepEqual(
+    queue.filter((o) => ownedBy(o, 'a')).map((o) => o.op),
+    ['a1', 'legacy', 'a2'],
+  );
+  assert.deepEqual(
+    queue.filter((o) => ownedBy(o, 'b')).map((o) => o.op),
+    ['b1', 'legacy'],
+  );
+});
+
+test('no_errors_rejects_nothing', () => {
+  const sent = [op('upsert_diary', { id: 'x' }), op('log_weight')];
+  assert.deepEqual(sortBatchOutcome(sent, []), { rejected: [], unmatched: [] });
+});
+
+test('index_errors_name_their_op', () => {
+  const sent = [op('upsert_diary', { id: 'x' }), op('log_weight'), op('put_preferences')];
+  const out = sortBatchOutcome(sent, [
+    'op[1]: validation error: weight out of range',
+    'op[2]: invalid operation: unknown variant `put_prefs`',
+  ]);
+  assert.deepEqual(
+    out.rejected.map((r) => [r.op.op, r.error]),
+    [
+      ['log_weight', 'op[1]: validation error: weight out of range'],
+      ['put_preferences', 'op[2]: invalid operation: unknown variant `put_prefs`'],
+    ],
+  );
+  assert.deepEqual(out.unmatched, []);
+});
+
+test('id_errors_match_the_next_op_with_that_id', () => {
+  // create_habit h1 applied, update_habit h1 malformed, score_habit h2 malformed.
+  const sent = [
+    op('create_habit', { id: 'h1' }),
+    op('score_habit', { id: 'h2' }),
+    op('update_habit', { id: 'h1' }),
+  ];
+  const out = sortBatchOutcome(sent, [
+    'h2: invalid operation: missing field `direction`',
+    'h1: invalid operation: missing field `title`',
+  ]);
+  assert.deepEqual(
+    out.rejected.map((r) => r.op.op),
+    ['score_habit', 'update_habit'],
+  );
+});
+
+test('errors_that_match_nothing_are_kept', () => {
+  const sent = [op('log_weight')];
+  const out = sortBatchOutcome(sent, ['op[7]: database error', 'zzz: invalid operation: bad', 'something odd']);
+  assert.deepEqual(out.rejected, []);
+  assert.deepEqual(out.unmatched, ['op[7]: database error', 'zzz: invalid operation: bad', 'something odd']);
+});
+
+test('an_op_is_rejected_once', () => {
+  const sent = [op('log_weight', { id: 'w' })];
+  const out = sortBatchOutcome(sent, ['op[0]: database error', 'w: invalid operation: bad']);
+  assert.equal(out.rejected.length, 1);
+  assert.deepEqual(out.unmatched, ['w: invalid operation: bad']);
+});
+
+test('rejected_record_keeps_the_newest', () => {
+  const entry = (n: number): RejectedOp => ({
+    op: 'log_weight',
+    payload: { n },
+    error: `e${n}`,
+    user_id: 'a',
+    queued_at: null,
+    rejected_at: '2026-12-17T00:00:00Z',
+  });
+  const kept = appendRejected([entry(1), entry(2)], [entry(3), entry(4)], 3);
+  assert.deepEqual(kept.map((e) => e.error), ['e2', 'e3', 'e4']);
+  assert.equal(appendRejected([], [entry(1)]).length, 1);
+});
+
+const base = { online: true, queued: 0, syncing: false, failed: false, slow: false };
+
+test('banner_hides_brief_queue_moments', () => {
+  assert.equal(outboxStatus(base), null);
+  // An online write sits in the queue for a moment: nothing shows.
+  assert.equal(outboxStatus({ ...base, queued: 1 }), null);
+  assert.equal(outboxStatus({ ...base, queued: 2, syncing: true }), null);
+});
+
+test('banner_says_syncing_once_the_queue_is_slow', () => {
+  assert.deepEqual(outboxStatus({ ...base, queued: 1, slow: true }), {
+    text: 'Syncing… · 1 change waiting',
+    action: false,
+  });
+});
+
+test('banner_says_not_synced_only_after_a_failed_flush', () => {
+  assert.deepEqual(outboxStatus({ ...base, queued: 3, failed: true }), {
+    text: 'Not synced · 3 changes waiting',
+    action: true,
+  });
+  assert.deepEqual(outboxStatus({ ...base, queued: 3, failed: true, syncing: true }), {
+    text: 'Syncing… · 3 changes waiting',
+    action: false,
+  });
+  // A failed flush with nothing left waiting shows nothing.
+  assert.equal(outboxStatus({ ...base, failed: true }), null);
+});
+
+test('banner_says_offline', () => {
+  assert.deepEqual(outboxStatus({ ...base, online: false }), { text: 'Offline', action: true });
+  assert.deepEqual(outboxStatus({ ...base, online: false, queued: 2 }), {
+    text: 'Offline · 2 changes waiting',
+    action: true,
+  });
+  assert.deepEqual(outboxStatus({ ...base, online: false, queued: 2, syncing: true }), {
+    text: 'Syncing… · 2 changes waiting',
+    action: false,
+  });
+});
+
+/** A store with a quests snapshot in flight: `tick()` is a local change made meanwhile. */
+function snapshotRace() {
+  let edits = 0;
+  let queued = 0;
+  let live = true;
+  let answer!: (v: string) => void;
+  const applied: string[] = [];
+  const load = loadServerCopy({
+    fetch: () => new Promise<string>((r) => (answer = r)),
+    live: () => live,
+    edits: () => edits,
+    queued: async () => queued,
+    apply: (copy) => void applied.push(copy),
+  });
+  return {
+    load,
+    applied,
+    answer: (v: string) => answer(v),
+    tick: () => {
+      edits += 1;
+      queued += 1;
+    },
+    synced: () => (queued = 0),
+    signOut: () => (live = false),
+    started: () => new Promise((r) => setTimeout(r, 0)),
+  };
+}
+
+test('server_copy_applies_when_nothing_changed', async () => {
+  const s = snapshotRace();
+  await s.started();
+  s.answer('server');
+  assert.equal(await s.load, true);
+  assert.deepEqual(s.applied, ['server']);
+});
+
+test('tick_during_the_request_keeps_the_local_state', async () => {
+  // The quest ticked while the snapshot was on its way must not show as un-ticked.
+  const s = snapshotRace();
+  await s.started();
+  s.tick();
+  s.answer('server, before the tick');
+  assert.equal(await s.load, false);
+  assert.deepEqual(s.applied, []);
+});
+
+test('an_edit_already_synced_still_counts', async () => {
+  // The tick reached the server before the snapshot answered: the copy may predate it.
+  const s = snapshotRace();
+  await s.started();
+  s.tick();
+  s.synced();
+  s.answer('server');
+  assert.equal(await s.load, false);
+});
+
+test('a_waiting_outbox_skips_the_request', async () => {
+  let fetched = 0;
+  const applied = await loadServerCopy({
+    fetch: async () => void fetched++,
+    live: () => true,
+    edits: () => 0,
+    queued: async () => 1,
+    apply: () => {},
+  });
+  assert.equal(applied, false);
+  assert.equal(fetched, 0);
+});
+
+test('a_copy_for_a_signed_out_user_is_dropped', async () => {
+  const s = snapshotRace();
+  await s.started();
+  s.signOut();
+  s.answer('account A');
+  assert.equal(await s.load, false);
+  assert.deepEqual(s.applied, []);
+});

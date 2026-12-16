@@ -8,15 +8,16 @@
   import FoodPickerModal from './components/FoodPickerModal.svelte';
   import HeroTab from './components/hero/HeroTab.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
-  import ProfileView from './components/ProfileView.svelte';
   import ProgressView from './components/ProgressView.svelte';
   import QuestEditorModal from './components/QuestEditorModal.svelte';
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
+  import ServerTooOld from './components/ServerTooOld.svelte';
+  import SettingsView from './components/SettingsView.svelte';
   import TasksView from './components/TasksView.svelte';
   import WorkoutInterim from './components/WorkoutInterim.svelte';
   import DateSwitcher from './components/ui/DateSwitcher.svelte';
-  import Icon from './components/ui/Icon.svelte';
+  import SyncBanner from './components/ui/SyncBanner.svelte';
   import Segmented from './components/ui/Segmented.svelte';
   import Toast from './components/ui/Toast.svelte';
   import TopNav from './components/ui/TopNav.svelte';
@@ -180,6 +181,8 @@
     </div>
   {:else if salo.needsServerSetup}
     <ServerConnectScreen />
+  {:else if salo.serverTooOld}
+    <ServerTooOld />
   {:else if !salo.user}
     <AuthScreen />
   {:else if !salo.profile}
@@ -192,16 +195,7 @@
       onAdd={() => (addSheetOpen = true)}
     />
 
-    {#if !salo.online || salo.queuedCount > 0}
-      <button type="button" class="sync-banner" onclick={() => salo.syncNow()}>
-        <span class="sync-icon"><Icon name="sync" size={16} /></span>
-        <span class="sync-status">
-          {salo.syncing ? 'Syncing…' : salo.online ? 'Not synced' : 'Offline'}{#if salo.queuedCount > 0}
-            · {salo.queuedCount} change{salo.queuedCount === 1 ? '' : 's'} waiting{/if}
-        </span>
-        {#if !salo.syncing}<span class="sync-action">Sync now</span>{/if}
-      </button>
-    {/if}
+    <SyncBanner />
 
     <!-- The only scroller, with pull-to-refresh. -->
     <main
@@ -278,7 +272,7 @@
       {:else if salo.activeTab === 'hero'}
         <HeroTab />
       {:else}
-        <ProfileView />
+        <SettingsView />
       {/if}
     </main>
 
@@ -324,54 +318,6 @@
     contain: paint;
     border-radius: inherit;
     pointer-events: none;
-  }
-
-  .sync-banner {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 8px;
-    min-height: 40px;
-    margin: 8px 16px 0;
-    padding: 0 14px;
-    border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    background: var(--raised);
-    color: var(--cream);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: transform var(--ease-snappy);
-  }
-
-  .sync-banner:active {
-    transform: scale(0.97);
-  }
-
-  .sync-banner:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
-  }
-
-  .sync-icon {
-    flex-shrink: 0;
-    color: var(--muted);
-  }
-
-  .sync-status {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: left;
-  }
-
-  .sync-action {
-    flex-shrink: 0;
-    font-weight: 800;
-    color: var(--sage-ink);
   }
 
   .tab-head {
