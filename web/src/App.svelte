@@ -9,11 +9,11 @@
   import HeroStudioView from './components/HeroStudioView.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
   import ProfileView from './components/ProfileView.svelte';
-  import ProgressView from './components/ProgressView.svelte';
   import QuestEditorModal from './components/QuestEditorModal.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
   import TasksView from './components/TasksView.svelte';
   import WorkoutInterim from './components/WorkoutInterim.svelte';
+  import WeightTab from './components/weight/WeightTab.svelte';
   import Icon from './components/ui/Icon.svelte';
   import Segmented from './components/ui/Segmented.svelte';
   import Toast from './components/ui/Toast.svelte';
@@ -225,7 +225,7 @@
       {:else if salo.activeTab === 'diet'}
         <DietTab onLogFood={openFoodPicker} />
       {:else if salo.activeTab === 'weight'}
-        <ProgressView />
+        <WeightTab />
       {:else if salo.activeTab === 'plan'}
         <div class="tab-head">
           <Segmented

@@ -10,6 +10,7 @@
   } from '../lib/types';
   import { formatWeight } from '../lib/units';
   import ModalSheet from './ModalSheet.svelte';
+  import MilestoneRows from './weight/MilestoneRows.svelte';
 
   let goalModalOpen = $state(false);
   let serverModalOpen = $state(false);
@@ -246,6 +247,8 @@
     ></button>
   </div>
 </div>
+
+<MilestoneRows />
 
 <div class="salo-card py-1">
   <button
