@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
 
-use salo_server::db::init_db;
+use salo_server::db::{init_db, MIGRATOR};
 use salo_server::dbcheck::{run_db_check, DbCheckError};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -13,6 +13,14 @@ use tempfile::TempDir;
 async fn fresh_db(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("salo.db");
     let pool = init_db(&path).await.unwrap();
+    pool.close().await;
+    // That pool can close two connections at once, and then neither removes the WAL. One that
+    // reads and then closes alone checkpoints it and removes it.
+    let pool = open_rw(&path).await;
+    sqlx::query("SELECT COUNT(*) FROM sqlite_master")
+        .execute(&pool)
+        .await
+        .unwrap();
     pool.close().await;
     path
 }
@@ -59,8 +67,10 @@ async fn fresh_database_reports_ok() {
     let report = run_db_check(&path).await.unwrap();
     assert!(report.integrity_ok);
     assert_eq!(report.integrity, vec!["ok".to_string()]);
-    assert_eq!(report.schema_version, 4);
-    assert_eq!(report.bundled_version, 4);
+    let bundled = MIGRATOR.iter().map(|m| m.version).collect::<Vec<_>>();
+    let latest = MIGRATOR.iter().map(|m| m.version).max().unwrap();
+    assert_eq!(report.schema_version, latest);
+    assert_eq!(report.bundled_version, latest);
     assert!(report.migrations.pending.is_empty());
     assert!(report.migrations.failed.is_empty());
     assert!(report.migrations.unknown.is_empty());
@@ -70,7 +80,7 @@ async fn fresh_database_reports_ok() {
         .iter()
         .map(|m| m.version)
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4]);
+    assert_eq!(versions, bundled);
     let users = report.tables.iter().find(|t| t.name == "users").unwrap();
     assert_eq!(users.rows, 0);
     assert!(report.tables.iter().all(|t| t.name != "_sqlx_migrations"));
@@ -130,7 +140,12 @@ async fn old_database_lists_pending_migration() {
     let dir = TempDir::new().unwrap();
     let path = old_db(&dir).await;
     let report = run_db_check(&path).await.unwrap();
-    assert_eq!(report.migrations.pending, vec![4]);
+    let pending = MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .filter(|v| *v > 3)
+        .collect::<Vec<_>>();
+    assert_eq!(report.migrations.pending, pending);
     assert_eq!(report.schema_version, 3);
 }
 

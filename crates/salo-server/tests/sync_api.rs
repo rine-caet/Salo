@@ -357,6 +357,84 @@ async fn merged_offline_session_follows_its_client_id() {
 }
 
 #[tokio::test]
+async fn offline_start_aliases_exercises_from_the_same_routine_exercise() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let routine = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/routines",
+            Some(&tok),
+            Some(
+                json!({ "name": "Pull Day", "weekdays": [2], "today": "2026-12-01",
+                         "exercises": [exercise("rx-dl", "Deadlift")] }),
+            ),
+        )
+        .await;
+    let routine_id = routine["id"].as_str().unwrap();
+    // Another device starts the day's session from the routine.
+    let online = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(&tok),
+            Some(json!({ "date": DATE })),
+        )
+        .await;
+    let online_dl = online["exercises"][0]["id"].as_str().unwrap().to_string();
+
+    // This device started the same routine offline, so its Deadlift has the same source.
+    let mut deadlift = exercise("se-b-dl", "Deadlift");
+    deadlift["source_routine_exercise_id"] = json!("rx-dl");
+    let batch = json!({ "operations": [
+        { "op": "start_session", "id": "s-b", "date": DATE, "routine_id": routine_id,
+          "exercises": [deadlift, exercise("se-b-curl", "Curl")] },
+        { "op": "log_set", "session_exercise_id": "se-b-dl", "id": "set-b1",
+          "weight_kg": 102.5, "reps": 5 },
+        { "op": "update_session_exercise", "id": "se-b-dl", "target_sets": 4 }
+    ]});
+    let res = sync(&srv, &tok, &batch).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 3, "{res}");
+
+    let trained = day(&srv, &tok, DATE).await;
+    let exercises = trained["session"]["exercises"].as_array().unwrap();
+    let names: Vec<&str> = exercises
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Deadlift", "Curl"], "{trained}");
+    assert_eq!(exercises[0]["id"], online_dl.as_str());
+    assert_eq!(exercises[0]["target_sets"], 4);
+    let sets = exercises[0]["sets"].as_array().unwrap();
+    assert_eq!(sets[0]["id"], "set-b1");
+    assert_eq!(sets[0]["weight_kg"], 102.5);
+
+    assert_clean(&sync(&srv, &tok, &batch).await, 3);
+    let trained = day(&srv, &tok, DATE).await;
+    let exercises = trained["session"]["exercises"].as_array().unwrap();
+    assert_eq!(exercises.len(), 2, "{trained}");
+    assert_eq!(exercises[0]["sets"].as_array().unwrap().len(), 1);
+
+    // A delete sent with the client id never reaches the other device's row.
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [{ "op": "delete_session_exercise", "id": "se-b-dl" }] }),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["skipped_duplicates"], 1, "{res}");
+    let trained = day(&srv, &tok, DATE).await;
+    assert_eq!(
+        trained["session"]["exercises"][0]["id"],
+        online_dl.as_str(),
+        "{trained}"
+    );
+    assert_eq!(trained["session"]["exercises"][0]["name"], "Deadlift");
+}
+
+#[tokio::test]
 async fn one_bad_op_does_not_reject_the_batch() {
     let srv = TestServer::new().await;
     let (tok, _) = srv.register_admin("alice", "password123").await;

@@ -624,5 +624,10 @@ async fn health_reports_api_level() {
     let srv = TestServer::new().await;
     let health = srv.json(Method::GET, "/api/v1/health", None, None).await;
     assert_eq!(health["api_level"], 2);
-    assert_eq!(health["schema_version"], 4);
+    let latest = salo_server::db::MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .max()
+        .unwrap();
+    assert_eq!(health["schema_version"], latest);
 }
