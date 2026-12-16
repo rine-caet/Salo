@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ApiError } from '../../lib/api';
+  import { customMacrosOf, type ProfilePatch } from '../../lib/profileSaver';
   import { salo } from '../../lib/state.svelte';
   import type {
     ActivityLevel,
@@ -53,8 +54,12 @@
     return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r).toLocaleString()}`;
   };
 
-  /** Profile changes go to the server as before; the diary picks up the new targets. */
-  async function save(patch: Partial<ProfileDto>, offlineMsg = 'Updating your targets requires server connection') {
+  /**
+   * Profile changes go to the server as before; the diary picks up the new targets. A change
+   * that depends on the profile passes a function, so it reads the profile when its save runs:
+   * a save still queued behind another then builds on that one's result.
+   */
+  async function save(patch: ProfilePatch, offlineMsg = 'Updating your targets requires server connection') {
     try {
       await salo.saveProfile(patch);
       void salo.loadDiary(salo.activeDate);
@@ -65,31 +70,32 @@
     }
   }
 
+  /** The custom macros as stored now (or seeded from the targets). */
   function customBase(): CustomMacroTargets {
-    return (
-      profile?.custom_macros ?? {
-        protein_g: targets?.protein_g ?? 0,
-        carbs_g: targets?.carbs_g ?? 0,
-        fat_g: targets?.fat_g ?? 0,
-        kcal: null,
-      }
-    );
+    return salo.profile
+      ? customMacrosOf(salo.profile, salo.targets)
+      : { protein_g: 0, carbs_g: 0, fat_g: 0, kcal: null };
   }
 
   function setPreset(el: HTMLSelectElement) {
-    if (!profile) return;
     const preset = el.value as MacroPreset;
-    const patch: Partial<ProfileDto> = { macro_preset: preset };
     // Custom starts from today's grams, so switching to it changes nothing until edited.
-    if (preset === 'custom' && !profile.custom_macros) patch.custom_macros = customBase();
-    void save(patch).then((ok) => {
-      if (!ok) el.value = profile.macro_preset;
+    void save((p) =>
+      preset === 'custom' && !p.custom_macros
+        ? { macro_preset: preset, custom_macros: customMacrosOf(p, salo.targets) }
+        : { macro_preset: preset },
+    ).then((ok) => {
+      if (!ok && salo.profile) el.value = salo.profile.macro_preset;
     });
   }
 
   async function setMacro(field: MacroField, el: HTMLInputElement) {
     const base = customBase();
-    const restore = () => (el.value = base[field] == null ? '' : String(base[field]));
+    // Snaps back to what is stored when it runs, which an earlier queued save may have changed.
+    const restore = () => {
+      const now = customBase()[field];
+      el.value = now == null ? '' : String(now);
+    };
     const raw = el.value.trim();
     let value: number | null = null;
     if (raw === '') {
@@ -103,13 +109,14 @@
       }
     }
     if (value === (base[field] ?? null)) return;
-    if (!(await save({ custom_macros: { ...base, [field]: value } }))) restore();
+    // Only this field changes; the others come from the profile when the save runs.
+    if (!(await save((p) => ({ custom_macros: { ...customMacrosOf(p, salo.targets), [field]: value } })))) restore();
   }
 
   function toggleExerciseBudget() {
-    if (!profile) return;
+    // Flips the value as saved by then, so a double tap ends where it started.
     void save(
-      { include_exercise_in_budget: !profile.include_exercise_in_budget },
+      (p) => ({ include_exercise_in_budget: !p.include_exercise_in_budget }),
       'Updating goal rules requires server connection',
     );
   }
@@ -117,13 +124,13 @@
   /** A biometric number: checked against its range, then saved; a bad entry snaps back. */
   async function setNumber(
     el: HTMLInputElement,
-    shown: number,
+    shown: () => number,
     min: number,
     max: number,
     toPatch: (v: number) => Partial<ProfileDto>,
     rangeMsg: string,
   ) {
-    const restore = () => (el.value = String(shown));
+    const restore = () => (el.value = String(shown()));
     const raw = el.value.trim();
     if (raw === '') return restore();
     const v = Number(raw);
@@ -131,23 +138,23 @@
       salo.toast(rangeMsg);
       return restore();
     }
-    if (v === shown) return;
+    if (v === shown()) return;
     if (!(await save(toPatch(v)))) restore();
   }
 
-  function setSelect(el: HTMLSelectElement, current: string, patch: Partial<ProfileDto>) {
+  /** A select: saved, or put back to the stored value when the save fails. */
+  function setSelect(el: HTMLSelectElement, stored: (p: ProfileDto) => string, patch: ProfilePatch) {
     void save(patch).then((ok) => {
-      if (!ok) el.value = current;
+      if (!ok && salo.profile) el.value = stored(salo.profile);
     });
   }
 
   function setGoal(el: HTMLSelectElement) {
-    if (!profile) return;
     const goal = el.value as GoalType;
-    const patch: Partial<ProfileDto> = { goal_type: goal };
     // Onboarding's pace, so Lose or Gain is not silently the same as Maintain.
-    if (goal !== 'maintain' && profile.weekly_rate_kg === 0) patch.weekly_rate_kg = 0.4;
-    setSelect(el, profile.goal_type, patch);
+    setSelect(el, (p) => p.goal_type, (p) =>
+      goal !== 'maintain' && p.weekly_rate_kg === 0 ? { goal_type: goal, weekly_rate_kg: 0.4 } : { goal_type: goal },
+    );
   }
 
   const rateShown = $derived(
@@ -216,7 +223,7 @@
         id="set-sex"
         class="salo-select pick"
         value={profile.sex}
-        onchange={(e) => setSelect(e.currentTarget, profile.sex, { sex: e.currentTarget.value as Sex })}
+        onchange={(e) => setSelect(e.currentTarget, (p) => p.sex, { sex: e.currentTarget.value as Sex })}
       >
         <option value="male">Male</option>
         <option value="female">Female</option>
@@ -233,7 +240,7 @@
         step="1"
         value={profile.age_years}
         onchange={(e) =>
-          void setNumber(e.currentTarget, profile.age_years, 13, 120, (v) => ({ age_years: Math.round(v) }), 'Age must be between 13 and 120')}
+          void setNumber(e.currentTarget, () => profile.age_years, 13, 120, (v) => ({ age_years: Math.round(v) }), 'Age must be between 13 and 120')}
       />
       <span class="unit">yrs</span>
     </SettingRow>
@@ -248,7 +255,7 @@
         step="0.5"
         value={profile.height_cm}
         onchange={(e) =>
-          void setNumber(e.currentTarget, profile.height_cm, 90, 260, (v) => ({ height_cm: v }), 'Height must be between 90 and 260 cm')}
+          void setNumber(e.currentTarget, () => profile.height_cm, 90, 260, (v) => ({ height_cm: v }), 'Height must be between 90 and 260 cm')}
       />
       <span class="unit">cm</span>
     </SettingRow>
@@ -261,7 +268,7 @@
         class="salo-select pick"
         value={profile.activity_level}
         onchange={(e) =>
-          setSelect(e.currentTarget, profile.activity_level, { activity_level: e.currentTarget.value as ActivityLevel })}
+          setSelect(e.currentTarget, (p) => p.activity_level, { activity_level: e.currentTarget.value as ActivityLevel })}
       >
         {#each ACTIVITY as a (a.value)}
           <option value={a.value}>{a.label}</option>
@@ -289,7 +296,7 @@
           onchange={(e) =>
             void setNumber(
               e.currentTarget,
-              rateShown,
+              () => rateShown,
               0,
               imperial ? 4.4 : 2,
               (v) => ({ weekly_rate_kg: Math.min(2, Number((imperial ? v / LB_PER_KG : v).toFixed(3))) }),

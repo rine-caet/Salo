@@ -22,6 +22,7 @@ import {
   TODO_XP,
 } from './localRpg';
 import { syncLocalQuestNotifications } from './notifications';
+import { createProfileSaver } from './profileSaver';
 import {
   cacheDiaryDay,
   cacheFoods,
@@ -118,7 +119,6 @@ class SaloStore {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 5000;
   private preferenceEdits = 0;
-  private profileSaves: Promise<unknown> = Promise.resolve();
 
   setTab(t: TabId) {
     this.activeTab = coerceTab(t, this.nutritionOnly);
@@ -271,21 +271,20 @@ class SaloStore {
 
   /**
    * Sends the profile with `patch` applied and takes the server's profile and targets.
-   * Saves run one at a time, each on top of the last result, so quick edits do not undo
-   * each other. Needs the server; a failure throws and leaves the profile as it was.
+   * Saves run one at a time, each on the profile as the earlier ones left it. A patch that
+   * depends on the profile (a toggle, one custom macro) is a function of it, read when its save
+   * runs, so quick edits do not undo each other. Needs the server; a failure rejects and leaves
+   * the profile as it was.
    */
-  saveProfile(patch: Partial<ProfileDto>): Promise<void> {
-    const run = async () => {
-      if (!this.profile) return;
-      const res = await api.putProfile({ ...this.profile, ...patch });
+  saveProfile = createProfileSaver({
+    current: () => this.profile,
+    put: (next) => api.putProfile(next),
+    accept: (res) => {
       this.profile = res.profile;
       this.targets = res.targets;
       localStorage.setItem('salo_cached_profile', JSON.stringify(res));
-    };
-    const next = this.profileSaves.then(run);
-    this.profileSaves = next.catch(() => {});
-    return next;
-  }
+    },
+  });
 
   private hydrateFromCacheOnly() {
     const cachedProf = localStorage.getItem('salo_cached_profile');
