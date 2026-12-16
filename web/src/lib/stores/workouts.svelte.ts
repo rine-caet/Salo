@@ -5,6 +5,7 @@
 import { workoutsApi } from '../api/workouts';
 import { applyLocalReward } from '../localRpg';
 import { enqueueSyncOp, getKvCache, getQueueCount, saveKvCache } from '../offline';
+import { cancelRestNotification, scheduleRestNotification } from '../restNotify';
 import { salo } from '../state.svelte';
 import type {
   DayPlanDto,
@@ -27,6 +28,8 @@ import {
   planStatus,
   previewFromRoutine,
   resolvePlanLocal,
+  restoreRest,
+  type RestTimer,
   SESSION_COINS,
   SESSION_XP,
   SET_COINS,
@@ -43,6 +46,9 @@ type RoutinePatch = { name?: string; weekdays?: number[]; exercises?: RoutineExe
 
 /** Deletes wait this long behind their Undo toast (the toast shows for 5 s). */
 const UNDO_MS = 5100;
+
+/** The rest timer outlives reloads here (it belongs to the device, like the sync queue). */
+const REST_KEY = 'salo_rest_timer';
 
 const newId = () => crypto.randomUUID();
 const nowIso = () => new Date().toISOString();
@@ -71,6 +77,8 @@ class WorkoutStore {
     changes: WeightChangeDto[];
   } | null>(null);
   loading = $state(false);
+  /** The running or just-finished rest timer; null when idle. */
+  rest = $state<RestTimer | null>(null);
 
   /** Every day loaded or changed this session, by date: what the reducers read. */
   private days = new Map<string, WorkoutDayResponse>();
@@ -110,6 +118,7 @@ class WorkoutStore {
     if (this.initPromise && this.initUser === user) return this.initPromise;
     this.initUser = user;
     this.listenForHide();
+    this.restoreRestTimer();
     const generation = this.generation;
     const edits = this.edits;
     this.initPromise = (async () => {
@@ -141,6 +150,7 @@ class WorkoutStore {
     this.focus = 0;
     this.weightPrompt = null;
     this.loading = false;
+    this.skipRest();
   }
 
   setDate(iso: string): Promise<void> {
@@ -285,6 +295,7 @@ class WorkoutStore {
     if (!day || day.session?.status === 'done') return;
     const change = reduce.markDone(day, newId, nowIso());
     if (!this.commitDay(change) || !change.day.session) return;
+    this.skipRest();
     if (salo.heroProfile) {
       salo.applyRpgDelta(applyLocalReward(salo.heroProfile, SESSION_XP, SESSION_COINS));
     }
@@ -368,6 +379,67 @@ class WorkoutStore {
     const { routines, op } = reduce.saveWeights(prompt.sessionId, prompt.changes, this.plainRoutines());
     this.setRoutines(routines);
     this.queue([op]);
+  }
+
+  // --- Rest timer -------------------------------------------------------------------
+
+  /** Starts (or restarts) the timer and schedules its "Rest over" notification. */
+  startRest(sec: number, nextName: string | null): void {
+    if (!Number.isFinite(sec) || sec <= 0) return;
+    const durationSec = Math.round(sec);
+    this.setRest({ endAt: Date.now() + durationSec * 1000, durationSec, nextName });
+  }
+
+  /** Adds time to a running timer; a finished one starts again from now. */
+  addRest(sec: number): void {
+    const rest = this.rest;
+    if (!rest || !Number.isFinite(sec) || sec <= 0) return;
+    const now = Date.now();
+    this.setRest(
+      rest.endAt > now
+        ? { ...rest, endAt: rest.endAt + sec * 1000, durationSec: rest.durationSec + sec }
+        : { ...rest, endAt: now + sec * 1000, durationSec: sec },
+    );
+  }
+
+  skipRest(): void {
+    this.rest = null;
+    try {
+      localStorage.removeItem(REST_KEY);
+    } catch {
+      // Storage unavailable: the timer just does not outlive a reload.
+    }
+    void cancelRestNotification();
+  }
+
+  private setRest(rest: RestTimer) {
+    this.rest = rest;
+    try {
+      localStorage.setItem(REST_KEY, JSON.stringify(rest));
+    } catch {
+      // Storage unavailable: the timer just does not outlive a reload.
+    }
+    void scheduleRestNotification(rest.endAt, rest.nextName);
+  }
+
+  /** A timer saved before a reload: still running, "Ready", or cleared 10 minutes after the end. */
+  private restoreRestTimer() {
+    let raw: string | null = null;
+    let saved: unknown = null;
+    try {
+      raw = localStorage.getItem(REST_KEY);
+      saved = JSON.parse(raw ?? 'null');
+    } catch {
+      saved = null;
+    }
+    const rest = restoreRest(saved, Date.now());
+    if (!rest) {
+      if (raw !== null) this.skipRest();
+      return;
+    }
+    this.rest = rest;
+    // A web timeout does not outlive the page; the native schedule is simply replaced.
+    if (rest.endAt > Date.now()) void scheduleRestNotification(rest.endAt, rest.nextName);
   }
 
   // --- Day overrides ----------------------------------------------------------------

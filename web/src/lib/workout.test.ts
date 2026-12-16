@@ -5,16 +5,27 @@ import {
   clampSet,
   cleanName,
   completionAction,
+  formatClock,
+  formatLoad,
   inEffect,
+  LB_PER_KG,
+  loadValue,
   localWeightChanges,
   MONDAY_FIRST,
+  nextFocusIndex,
+  nextSetDefaults,
   overrideLabel,
+  parseLoadInput,
   planStatus,
   previewFromRoutine,
   primaryAction,
   resolvePlanLocal,
+  restDuration,
+  restoreRest,
+  restRemainingSec,
   shortDate,
   statusLabel,
+  stepWeightKg,
   toggleWeekday,
   WEEKDAY_LETTER,
   WEEKDAY_NAME,
@@ -328,4 +339,110 @@ test('short_date', () => {
   const now = new Date();
   const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   assert.equal(shortDate(iso), local(now.getFullYear(), now.getMonth() + 1, now.getDate()));
+});
+
+// --- Session -------------------------------------------------------------------------
+
+function progress(id: string, done: number, target: number): SessionExerciseDto {
+  return {
+    ...sessionExercise(null, Array.from({ length: done }, () => [100, 5] as [number, number])),
+    id,
+    target_sets: target,
+  };
+}
+
+test('weight_steps_metric', () => {
+  assert.equal(stepWeightKg(120, 1, false), 122.5);
+  assert.equal(stepWeightKg(1, -1, false), 0);
+  assert.equal(stepWeightKg(999, 1, false), 1000);
+  // Decimal steps stay on the 2.5 kg grid, without float residue.
+  assert.equal(stepWeightKg(stepWeightKg(60.3, 1, false), 1, false), 65.3);
+  assert.equal(LB_PER_KG, 2.20462);
+});
+
+test('weight_steps_imperial_no_drift', () => {
+  const kg = parseLoadInput('100', true)!;
+  assert.equal(formatLoad(stepWeightKg(kg, 1, true), true), '105 lb');
+  let k = kg;
+  for (let i = 0; i < 20; i++) k = stepWeightKg(k, i % 2 === 0 ? 1 : -1, true);
+  assert.equal(formatLoad(k, true), '100 lb');
+  assert.ok(Math.abs(k - kg) < 0.01);
+  // Clamped to 0..1000 kg.
+  assert.equal(stepWeightKg(parseLoadInput('3', true)!, -1, true), 0);
+  assert.equal(stepWeightKg(1000, 1, true), 1000);
+});
+
+test('format_and_parse_load', () => {
+  assert.equal(formatLoad(122.5, false), '122.5 kg');
+  assert.equal(formatLoad(100, false), '100 kg');
+  assert.equal(formatLoad(0, false), '0 kg');
+  assert.equal(formatLoad(45.359237, true), '100 lb');
+  assert.equal(loadValue(122.5, false), '122.5');
+  assert.equal(loadValue(45.359237, true), '100');
+  assert.equal(parseLoadInput('abc', false), null);
+  assert.equal(parseLoadInput('-1', false), null);
+  assert.equal(parseLoadInput('1001', false), null);
+  assert.equal(parseLoadInput('', false), null);
+  assert.equal(parseLoadInput('82.5', false), 82.5);
+  assert.equal(parseLoadInput(' 82,5 ', false), 82.5);
+  assert.equal(parseLoadInput('2205', true), null);
+  assert.ok(Math.abs(parseLoadInput('220.462', true)! - 100) < 1e-9);
+});
+
+test('next_set_defaults', () => {
+  assert.deepEqual(nextSetDefaults(sessionExercise(null, [])), { weight_kg: 100, reps: 5 });
+  assert.deepEqual(
+    nextSetDefaults(sessionExercise(null, [
+      [100, 5],
+      [102.5, 4],
+    ])),
+    { weight_kg: 102.5, reps: 4 },
+  );
+});
+
+test('next_focus', () => {
+  const exs = [progress('a', 3, 3), progress('b', 1, 3), progress('c', 0, 2)];
+  assert.equal(nextFocusIndex(exs, 0), 1);
+  assert.equal(nextFocusIndex(exs, 1), 1);
+  // Wraps past the end to the first one still short of its target.
+  assert.equal(nextFocusIndex([progress('a', 1, 3), progress('b', 3, 3)], 1), 0);
+  const allDone = [progress('a', 3, 3), progress('b', 4, 3), progress('c', 2, 2)];
+  assert.equal(nextFocusIndex(allDone, 0), 0);
+  assert.equal(nextFocusIndex(allDone, 2), 2);
+});
+
+test('rest_clock', () => {
+  assert.equal(restRemainingSec(10000, 0), 10);
+  assert.equal(restRemainingSec(10000, 9001), 1);
+  assert.equal(restRemainingSec(10000, 12000), 0);
+  assert.equal(formatClock(90), '1:30');
+  assert.equal(formatClock(5), '0:05');
+  assert.equal(formatClock(600), '10:00');
+  assert.equal(formatClock(0), '0:00');
+});
+
+test('rest_restore', () => {
+  assert.deepEqual(restoreRest({ endAt: 1000, durationSec: 90, nextName: 'Row' }, 500), {
+    endAt: 1000,
+    durationSec: 90,
+    nextName: 'Row',
+  });
+  assert.equal(restoreRest({ endAt: 1000, durationSec: 90, nextName: null }, 1000 + 600_001), null);
+  assert.equal(restoreRest('junk', 0), null);
+  // Ended, but within 10 minutes: kept, so it reads "Ready".
+  assert.deepEqual(restoreRest({ endAt: 1000, durationSec: 90, nextName: null }, 1000 + 600_000), {
+    endAt: 1000,
+    durationSec: 90,
+    nextName: null,
+  });
+  assert.equal(restoreRest(null, 0), null);
+  assert.equal(restoreRest({ endAt: 'soon', durationSec: 90, nextName: null }, 0), null);
+  assert.equal(restoreRest({ endAt: 1000, durationSec: Number.NaN, nextName: null }, 0), null);
+  assert.equal(restoreRest({ endAt: 1000, durationSec: 90, nextName: 7 }, 0), null);
+});
+
+test('rest_duration', () => {
+  assert.equal(restDuration({ ...sessionExercise(null, []), rest_sec: 120 }, 90), 120);
+  assert.equal(restDuration({ ...sessionExercise(null, []), rest_sec: 0 }, 90), 90);
+  assert.equal(restDuration(undefined, 90), 90);
 });

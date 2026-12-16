@@ -14,6 +14,7 @@
   import Segmented from '../ui/Segmented.svelte';
   import LogPanel from './LogPanel.svelte';
   import RoutinesPanel from './RoutinesPanel.svelte';
+  import SaveWeightsSheet from './SaveWeightsSheet.svelte';
   import SessionPanel from './SessionPanel.svelte';
   import WorkoutHeader from './WorkoutHeader.svelte';
 
@@ -95,6 +96,8 @@
 {:else}
   <LogPanel />
 {/if}
+
+<SaveWeightsSheet />
 
 <style>
   .head {

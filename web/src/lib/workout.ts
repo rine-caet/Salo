@@ -275,3 +275,101 @@ export function shortDate(iso: string): string {
     day: 'numeric',
   });
 }
+
+// --- Session -----------------------------------------------------------------------
+
+/** Pounds per kilogram, as `units.ts` converts. */
+export const LB_PER_KG = 2.20462;
+
+/** Rounds away float residue (`60.3 + 2.5`), keeping far more precision than any input has. */
+const tidy = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/**
+ * One stepper tap on a weight held in kg: ±2.5 kg, or ±5 lb in imperial. The imperial step
+ * starts from the shown pound value (kg → lb rounded to 0.1), so +5 then −5 lands back on the
+ * same kg instead of creeping. Clamped to 0..1000 kg.
+ */
+export function stepWeightKg(kg: number, dir: 1 | -1, imperial: boolean): number {
+  const next = imperial
+    ? (Math.round(kg * LB_PER_KG * 10) / 10 + dir * 5) / LB_PER_KG
+    : tidy(kg + dir * 2.5);
+  return clamp(next, 0, WORKOUT_LIMITS.weightMaxKg);
+}
+
+/** The number a weight shows as in the user's unit: at most one decimal, no trailing `.0`. */
+export function loadValue(kg: number, imperial: boolean): string {
+  const v = Math.round((imperial ? kg * LB_PER_KG : kg) * 10) / 10;
+  return String(v === 0 ? 0 : v);
+}
+
+/** `122.5 kg`, `100 kg`, `105 lb`. */
+export function formatLoad(kg: number, imperial: boolean): string {
+  return `${loadValue(kg, imperial)} ${imperial ? 'lb' : 'kg'}`;
+}
+
+/** Typed text in the user's unit → kg; null unless it is a number from 0 to 1000 kg. */
+export function parseLoadInput(text: string, imperial: boolean): number | null {
+  const s = text.trim().replace(',', '.');
+  if (s === '') return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  const kg = imperial ? n / LB_PER_KG : n;
+  return kg >= 0 && kg <= WORKOUT_LIMITS.weightMaxKg ? kg : null;
+}
+
+/** What the steppers start at: the last logged set, else the exercise's weight and target reps. */
+export function nextSetDefaults(ex: SessionExerciseDto): { weight_kg: number; reps: number } {
+  const last = ex.sets.at(-1);
+  return last
+    ? { weight_kg: last.weight_kg, reps: last.reps }
+    : { weight_kg: ex.weight_kg, reps: ex.target_reps };
+}
+
+/**
+ * The exercise to focus after a set: the current one until it reaches its target, then the next
+ * one (wrapping) still short of it. When every exercise is complete, the focus stays.
+ */
+export function nextFocusIndex(exs: SessionExerciseDto[], current: number): number {
+  const complete = (e: SessionExerciseDto) => e.sets.length >= e.target_sets;
+  const cur = exs[current];
+  if (!cur || !complete(cur)) return current;
+  for (let k = 1; k < exs.length; k++) {
+    const i = (current + k) % exs.length;
+    if (!complete(exs[i])) return i;
+  }
+  return current;
+}
+
+/** A rest timer, stored by its end time so it survives reloads and backgrounding. */
+export interface RestTimer {
+  endAt: number;
+  durationSec: number;
+  nextName: string | null;
+}
+
+/** Whole seconds left, never negative. */
+export function restRemainingSec(endAt: number, nowMs: number): number {
+  return Math.max(0, Math.ceil((endAt - nowMs) / 1000));
+}
+
+/** `90` → `1:30`, `5` → `0:05`, `600` → `10:00`. */
+export function formatClock(sec: number): string {
+  const s = Number.isFinite(sec) ? Math.max(0, Math.floor(sec)) : 0;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** A timer read back from storage; null if malformed or it ended more than 10 minutes ago. */
+export function restoreRest(saved: unknown, nowMs: number): RestTimer | null {
+  if (typeof saved !== 'object' || saved === null) return null;
+  const { endAt, durationSec, nextName } = saved as Record<string, unknown>;
+  if (typeof endAt !== 'number' || !Number.isFinite(endAt)) return null;
+  if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec <= 0) return null;
+  if (nextName !== null && typeof nextName !== 'string') return null;
+  if (nowMs - endAt > 600_000) return null;
+  return { endAt, durationSec, nextName };
+}
+
+/** The exercise's own rest, else the user's default. */
+export function restDuration(ex: SessionExerciseDto | undefined, defaultRestSec: number): number {
+  return ex && ex.rest_sec > 0 ? ex.rest_sec : defaultRestSec;
+}
