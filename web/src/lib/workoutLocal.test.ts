@@ -9,9 +9,11 @@ import {
   logSet,
   markDone,
   overrideOps,
+  refreshCachedDay,
   removeExercise,
   reopen,
   reorderRoutines,
+  replanDay,
   saveWeights,
   startSession,
   swapLocalOverrides,
@@ -19,8 +21,10 @@ import {
   updateRoutine,
   updateSet,
 } from './workoutLocal.ts';
+import { resolvePlanLocal } from './workout.ts';
 import type {
   DayPlanDto,
+  LocalOverride,
   RoutineDto,
   SessionExerciseDto,
   SessionExerciseInput,
@@ -378,4 +382,110 @@ test('delete_routine_op', () => {
     op: 'delete_routine',
     payload: { id: 'r1', today: '2026-12-16' },
   });
+});
+
+function scheduled(id: string, name: string, sort_order: number, days: number[], exName: string): RoutineDto {
+  return {
+    ...routine(id, sort_order, [{ effective_from: '2026-12-01', value: days }]),
+    name,
+    exercises: [
+      { id: `rx-${id}`, position: 0, name: exName, target_sets: 3, target_reps: 5, weight_kg: 80, rest_sec: 90 },
+    ],
+  };
+}
+
+/** A day as the store first shows it: resolved from local routines and overrides. */
+function localDay(date: string, routines: RoutineDto[], overrides: Record<string, LocalOverride>) {
+  const blank: WorkoutDayResponse = {
+    plan: plan({ date, source: 'none', kind: 'none', routine_id: null, routine_name: null }),
+    status: 'none',
+    session: null,
+    preview: [],
+  };
+  return replanDay(blank, routines, overrides, true);
+}
+
+test('stale_cached_swap_is_replanned', () => {
+  const MON = '2026-12-21';
+  const WED = '2026-12-23';
+  const TODAY = '2026-12-20';
+  const routines = [
+    scheduled('mon', 'Pull Day', 0, [1], 'Deadlift'),
+    scheduled('wed', 'Legs', 1, [3], 'Squat'),
+  ];
+
+  // Earlier app session: swap Mon with Wed; both days are written to IndexedDB swapped.
+  const monPlan = resolvePlanLocal(MON, routines, null);
+  const wedPlan = resolvePlanLocal(WED, routines, null);
+  assert.deepEqual(overrideOps(monPlan, { kind: 'swap', other: WED }).map((o) => o.op), ['swap_days']);
+  const [monOv, wedOv] = swapLocalOverrides(monPlan, wedPlan, new Set(['mon', 'wed']));
+  const swapped = { [MON]: monOv, [WED]: wedOv };
+  const kv: Record<string, WorkoutDayResponse> = JSON.parse(
+    JSON.stringify({ [MON]: localDay(MON, routines, swapped), [WED]: localDay(WED, routines, swapped) }),
+  );
+  assert.equal(kv[WED].plan.routine_id, 'mon');
+  assert.equal(kv[WED].plan.swapped_with_date, MON);
+
+  // Reload, offline: nothing in memory; the overrides come back from IndexedDB.
+  let overrides: Record<string, LocalOverride> = JSON.parse(JSON.stringify(swapped));
+
+  // Undo the swap on Monday: two resets, both dates leave the overrides.
+  const mon = refreshCachedDay(kv[MON], routines, overrides, TODAY);
+  assert.deepEqual(
+    overrideOps(mon.plan, { kind: 'swap', other: WED }),
+    [
+      { op: 'reset_day_override', payload: { date: MON } },
+      { op: 'reset_day_override', payload: { date: WED } },
+    ],
+  );
+  overrides = {};
+
+  // Open Wednesday from its stale IndexedDB copy: it is back on its own routine.
+  const wed = refreshCachedDay(kv[WED], routines, overrides, TODAY);
+  assert.deepEqual(wed.plan, resolvePlanLocal(WED, routines, null));
+  assert.equal(wed.plan.routine_id, 'wed');
+  assert.equal(wed.plan.swapped_with_date, null);
+  assert.equal(wed.status, 'scheduled');
+  assert.deepEqual(
+    wed.preview.map((e) => e.name),
+    ['Squat'],
+  );
+
+  // Logging a set starts the right routine.
+  const logged = logSet(wed, 0, 80, 5, counter(), NOW);
+  const start = logged.ops[0].payload as { routine_id: string | null; exercises: SessionExerciseInput[] };
+  assert.equal(start.routine_id, 'wed');
+  assert.equal(start.exercises[0].source_routine_exercise_id, 'rx-wed');
+
+  // A past date is re-resolved too when its override changed.
+  assert.equal(refreshCachedDay(kv[WED], routines, overrides, '2026-12-28').plan.routine_id, 'wed');
+});
+
+test('refresh_cached_day', () => {
+  const TODAY = '2026-12-20';
+  const legs = scheduled('wed', 'Legs', 0, [3], 'Squat');
+
+  // A weekday toggled since the copy was cached: a future day follows the routines.
+  const thu = localDay('2026-12-24', [legs], {});
+  assert.equal(thu.plan.kind, 'none');
+  const toggled = updateRoutine(legs, { weekdays: [3, 4] }, '2026-12-18', NOW).routine;
+  assert.equal(refreshCachedDay(thu, [toggled], {}, TODAY).plan.routine_id, 'wed');
+
+  // A past day with no override change keeps its plan, even for a routine no longer listed.
+  const past: WorkoutDayResponse = {
+    plan: plan({ date: '2026-12-15', routine_id: 'gone', routine_name: 'Old Pull' }),
+    status: 'scheduled',
+    session: null,
+    preview: [previewRow('rx-dl', 'Deadlift', 100, 0)],
+  };
+  assert.deepEqual(refreshCachedDay(past, [legs], {}, TODAY), past);
+
+  // A started session never changes; only its plan follows a changed override.
+  const started = startSession(localDay('2026-12-23', [legs], {}), counter(), NOW).day;
+  const rest: LocalOverride = { kind: 'rest', routine_id: null, swapped_with_date: null };
+  const refreshed = refreshCachedDay(started, [legs], { '2026-12-23': rest }, TODAY);
+  assert.equal(refreshed.plan.kind, 'rest');
+  assert.deepEqual(refreshed.session, started.session);
+  assert.equal(refreshed.status, 'in_progress');
+  assert.deepEqual(refreshCachedDay(started, [legs], {}, TODAY), started);
 });

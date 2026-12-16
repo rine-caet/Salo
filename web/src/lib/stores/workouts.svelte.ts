@@ -158,7 +158,7 @@ class WorkoutStore {
     if (!this.days.has(date)) {
       const cached = await getKvCache<WorkoutDayResponse>(this.dayKey(date));
       if (generation !== this.generation) return;
-      if (cached && !this.days.has(date)) this.days.set(date, cached);
+      if (cached && !this.days.has(date)) this.days.set(date, this.fromCache(cached));
       this.showDay(date);
     }
 
@@ -212,8 +212,11 @@ class WorkoutStore {
 
   async planFor(date: string): Promise<DayPlanDto> {
     const generation = this.generation;
-    const cached = this.days.get(date) ?? (await getKvCache<WorkoutDayResponse>(this.dayKey(date)));
-    if (cached) {
+    const known = this.days.get(date);
+    if (known) return known.plan;
+    const stored = await getKvCache<WorkoutDayResponse>(this.dayKey(date));
+    if (stored) {
+      const cached = this.fromCache(stored);
       if (generation === this.generation && !this.days.has(date)) this.days.set(date, cached);
       return cached.plan;
     }
@@ -564,27 +567,27 @@ class WorkoutStore {
     };
   }
 
-  /** The day re-resolved locally. A started session is a snapshot and never changes. */
+  /** The day re-resolved from the local routines and overrides (see `replanDay`). */
   private replan(day: WorkoutDayResponse, resolvePlan: boolean): WorkoutDayResponse {
-    const date = day.plan.date;
-    const plan = resolvePlan
-      ? resolvePlanLocal(date, this.routines, this.overrides[date] ?? null)
-      : day.plan;
-    if (day.session) return { ...day, plan };
-    const routine =
-      plan.kind === 'routine' ? this.routines.find((r) => r.id === plan.routine_id) : undefined;
-    // A routine this device no longer lists (archived elsewhere) keeps what the server sent.
-    const kept = !routine && plan.kind === 'routine' && plan.routine_id === day.plan.routine_id;
-    return {
-      ...day,
-      plan: kept ? { ...plan, routine_name: day.plan.routine_name } : plan,
-      status: planStatus(plan),
-      preview: routine
-        ? previewFromRoutine($state.snapshot(routine), day.preview)
-        : kept
-          ? day.preview
-          : [],
-    };
+    return reduce.replanDay(
+      day,
+      this.plainRoutines(),
+      $state.snapshot(this.overrides),
+      resolvePlan,
+    );
+  }
+
+  /**
+   * A day read from IndexedDB, which an earlier app session may have cached before routine or
+   * override changes that only re-planned the days then in memory.
+   */
+  private fromCache(day: WorkoutDayResponse): WorkoutDayResponse {
+    return reduce.refreshCachedDay(
+      day,
+      this.plainRoutines(),
+      $state.snapshot(this.overrides),
+      todayIsoDate(),
+    );
   }
 
   /**

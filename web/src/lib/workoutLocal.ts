@@ -1,6 +1,12 @@
 // Pure reducers: each turns a day or routine plus a user action into the next local state and the
 // sync ops to queue, in order. Ids and times are injected so the results are deterministic.
-import { inEffect, planStatus, QUICK_WORKOUT } from './workout.ts';
+import {
+  inEffect,
+  planStatus,
+  previewFromRoutine,
+  QUICK_WORKOUT,
+  resolvePlanLocal,
+} from './workout.ts';
 import type {
   DayPlanDto,
   LocalOverride,
@@ -261,6 +267,60 @@ export function deleteSession(day: WorkoutDayResponse, preview: SessionExerciseD
     day: { ...day, session: null, preview, status: planStatus(day.plan) },
     ops: [{ op: 'delete_session', payload: { id: day.session.id } }],
   };
+}
+
+// --- Cached days ----------------------------------------------------------------
+
+/**
+ * The day re-resolved from the local routines and overrides. A started session is a snapshot, so
+ * only its plan changes. With `resolvePlan` false the plan is kept (a past day keeps its schedule).
+ */
+export function replanDay(
+  day: WorkoutDayResponse,
+  routines: RoutineDto[],
+  overrides: Record<string, LocalOverride>,
+  resolvePlan: boolean,
+): WorkoutDayResponse {
+  const date = day.plan.date;
+  const plan = resolvePlan ? resolvePlanLocal(date, routines, overrides[date] ?? null) : day.plan;
+  if (day.session) return { ...day, plan };
+  const routine =
+    plan.kind === 'routine' ? routines.find((r) => r.id === plan.routine_id) : undefined;
+  // A routine this device no longer lists (archived elsewhere) keeps what the server sent.
+  const kept = !routine && plan.kind === 'routine' && plan.routine_id === day.plan.routine_id;
+  return {
+    ...day,
+    plan: kept ? { ...plan, routine_name: day.plan.routine_name } : plan,
+    status: planStatus(plan),
+    preview: routine ? previewFromRoutine(routine, day.preview) : kept ? day.preview : [],
+  };
+}
+
+/** Whether a cached plan disagrees with the override now known for its date. */
+function overrideChanged(plan: DayPlanDto, override: LocalOverride | undefined): boolean {
+  if (!override) return plan.source === 'override';
+  return (
+    plan.source !== 'override' ||
+    plan.kind !== override.kind ||
+    plan.routine_id !== override.routine_id ||
+    plan.swapped_with_date !== override.swapped_with_date
+  );
+}
+
+/**
+ * A day read back from IndexedDB, possibly cached in an earlier app session, brought up to date
+ * with the routines and overrides changed since. An unstarted day follows the routines from
+ * `today` on; any day follows a changed override. A started session itself never changes.
+ */
+export function refreshCachedDay(
+  day: WorkoutDayResponse,
+  routines: RoutineDto[],
+  overrides: Record<string, LocalOverride>,
+  today: string,
+): WorkoutDayResponse {
+  const changed = overrideChanged(day.plan, overrides[day.plan.date]);
+  if (day.session) return changed ? replanDay(day, routines, overrides, true) : day;
+  return replanDay(day, routines, overrides, changed || day.plan.date >= today);
 }
 
 // --- Routines -----------------------------------------------------------------
