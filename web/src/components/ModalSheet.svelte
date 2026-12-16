@@ -87,6 +87,7 @@
   }
 
   .close {
+    position: relative;
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -99,6 +100,13 @@
     color: var(--cream);
     cursor: pointer;
     transition: transform var(--ease-snappy);
+  }
+
+  /* 40px pill, 44px hit area */
+  .close::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
   }
 
   .close:active {

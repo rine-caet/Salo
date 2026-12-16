@@ -84,6 +84,6 @@
   }
 
   .label.now {
-    color: var(--amber);
+    color: var(--amber-ink, var(--amber));
   }
 </style>

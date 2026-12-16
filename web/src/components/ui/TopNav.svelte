@@ -103,7 +103,7 @@
   }
 
   .on {
-    color: var(--amber);
+    color: var(--amber-ink, var(--amber));
   }
 
   .on .glyph {

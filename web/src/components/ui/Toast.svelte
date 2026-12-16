@@ -60,14 +60,17 @@
 
   .undo {
     flex-shrink: 0;
-    min-height: 32px;
+    min-height: 44px;
+    margin-block: -6px;
     padding: 0 12px;
     border: none;
     border-radius: 999px;
     background: transparent;
-    color: var(--sage-ink);
+    color: var(--cream);
     font: inherit;
     font-weight: 800;
+    text-decoration: underline;
+    text-underline-offset: 3px;
     cursor: pointer;
     transition: transform var(--ease-snappy);
   }

@@ -38,7 +38,7 @@
       onclick={() => onChange(o.value)}
       onkeydown={(e) => onKeydown(e, i)}
     >
-      {o.label}
+      <span class="text">{o.label}</span>
     </button>
   {/each}
 </div>
@@ -57,24 +57,37 @@
   }
 
   .seg {
+    position: relative;
     min-width: 0;
     min-height: 36px;
     padding: 0 8px;
     border: 1px solid transparent;
     border-radius: 999px;
     background: transparent;
-    color: var(--muted);
+    /* Unselected labels: cream mixed toward muted, readable on the well in every theme. */
+    color: color-mix(in srgb, var(--cream) 70%, var(--muted));
     font: inherit;
     font-size: 13px;
     font-weight: 700;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     cursor: pointer;
     transition:
       transform var(--ease-snappy),
       background-color var(--ease-cozy),
       color var(--ease-cozy);
+  }
+
+  .text {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  /* 36px pill, 44px hit area (the track's 3px padding + 1px border). */
+  .seg::after {
+    content: '';
+    position: absolute;
+    inset: -4px -1px;
   }
 
   .seg:active {
