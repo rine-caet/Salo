@@ -72,7 +72,7 @@
         <label class="salo-label" for="{uid}-kg">Weight ({unit})</label>
         <input
           id="{uid}-kg"
-          class="salo-input num tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="decimal"
           min={bounds.min}
@@ -141,21 +141,6 @@
     flex-direction: column;
     gap: 6px;
     min-width: 0;
-  }
-
-  .salo-input {
-    min-height: 44px;
-  }
-
-  .num {
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .num::-webkit-inner-spin-button,
-  .num::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
   }
 
   .older-head {
@@ -238,6 +223,5 @@
 
   .save {
     width: 100%;
-    min-height: 44px;
   }
 </style>

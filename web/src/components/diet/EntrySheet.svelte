@@ -136,7 +136,7 @@
           <label class="salo-label" for="{uid}-{f.key}">{f.label}</label>
           <input
             id="{uid}-{f.key}"
-            class="salo-input tabular"
+            class="salo-input salo-num"
             type="number"
             inputmode="decimal"
             min="0"
@@ -181,18 +181,6 @@
     margin-bottom: 6px;
   }
 
-  .macros .salo-input {
-    min-height: 44px;
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .macros .salo-input::-webkit-inner-spin-button,
-  .macros .salo-input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
-
   /* Terracotta ghost pill: the sheet's only destructive action. */
   .delete {
     align-self: flex-start;
@@ -220,6 +208,5 @@
 
   .save {
     width: 100%;
-    min-height: 44px;
   }
 </style>

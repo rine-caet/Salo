@@ -281,7 +281,7 @@
           <label class="salo-label" for="{uid}-{f.key}">{f.label}</label>
           <input
             id="{uid}-{f.key}"
-            class="salo-input tabular number"
+            class="salo-input salo-num"
             type="number"
             inputmode="decimal"
             min="0"
@@ -311,7 +311,7 @@
           <label class="salo-label" for="{uid}-pg-{p.key}">{unitWord === 'ml' ? 'Millilitres' : 'Grams'}</label>
           <input
             id="{uid}-pg-{p.key}"
-            class="salo-input tabular number"
+            class="salo-input salo-num"
             type="number"
             inputmode="decimal"
             min="0"
@@ -377,23 +377,8 @@
     flex: 1;
   }
 
-  .salo-input {
-    min-height: 44px;
-  }
-
   textarea.salo-input {
     resize: vertical;
-  }
-
-  .number {
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .number::-webkit-inner-spin-button,
-  .number::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
   }
 
   .pill {
@@ -503,6 +488,5 @@
 
   .save {
     width: 100%;
-    min-height: 44px;
   }
 </style>

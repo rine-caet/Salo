@@ -362,6 +362,5 @@
 
   .submit {
     width: 100%;
-    min-height: 44px;
   }
 </style>

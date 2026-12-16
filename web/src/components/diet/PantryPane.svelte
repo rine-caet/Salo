@@ -209,7 +209,6 @@
   }
 
   .search .salo-input {
-    min-height: 44px;
     padding-left: 38px;
   }
 

@@ -1,11 +1,10 @@
 // Pure Weight tab logic: one point per date, the 7-day average, ranges, stats, units and
-// nudges, local logging, milestones and the chart's geometry. Type-only imports, no DOM.
+// nudges, local logging, milestones and the chart's geometry. No DOM.
 
 import type { GoalType, WeightLogDto } from './types';
 import type { MilestoneDto, WeightPoint, WeightRange } from './types/weight';
+import { kgToLb, lbToKg } from './units.ts';
 
-/** Pounds per kilogram. The one copy for the Weight tab (Plan 5 and Settings › Body keep theirs). */
-export const LB_PER_KG = 2.20462;
 export const WEIGHT_MIN_KG = 25;
 export const WEIGHT_MAX_KG = 350;
 export const MILESTONE_LABEL_MAX = 40;
@@ -96,18 +95,18 @@ export function toGoal(currentKg: number, goalKg: number, goalType: GoalType): {
 
 /** A weight in the user's unit, to 0.1. */
 export function kgToDisplay(kg: number, imperial: boolean): number {
-  return round1(imperial ? kg * LB_PER_KG : kg);
+  return round1(imperial ? kgToLb(kg) : kg);
 }
 
 /** A weight typed in the user's unit, in kg to 0.01 (enough for lb to come back unchanged). */
 export function displayToKg(v: number, imperial: boolean): number {
-  return round2(imperial ? v / LB_PER_KG : v);
+  return round2(imperial ? lbToKg(v) : v);
 }
 
 /** A weight input's bounds in the user's unit, inside 25–350 kg after conversion. */
 export function weightBounds(imperial: boolean): { min: number; max: number } {
   return imperial
-    ? { min: Math.ceil(WEIGHT_MIN_KG * LB_PER_KG * 10) / 10, max: Math.floor(WEIGHT_MAX_KG * LB_PER_KG * 10) / 10 }
+    ? { min: Math.ceil(kgToLb(WEIGHT_MIN_KG) * 10) / 10, max: Math.floor(kgToLb(WEIGHT_MAX_KG) * 10) / 10 }
     : { min: WEIGHT_MIN_KG, max: WEIGHT_MAX_KG };
 }
 

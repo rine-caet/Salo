@@ -77,7 +77,7 @@
     <label class="salo-label" for="{uid}-kcal">Calories (kcal)</label>
     <input
       id="{uid}-kcal"
-      class="salo-input tabular number"
+      class="salo-input salo-num"
       type="number"
       inputmode="decimal"
       min="0"
@@ -92,7 +92,7 @@
         <label class="salo-label" for="{uid}-{m.key}">{m.label}</label>
         <input
           id="{uid}-{m.key}"
-          class="salo-input tabular number"
+          class="salo-input salo-num"
           type="number"
           inputmode="decimal"
           min="0"
@@ -128,24 +128,7 @@
     gap: 10px;
   }
 
-  .number {
-    min-height: 44px;
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .number::-webkit-inner-spin-button,
-  .number::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
-
-  .salo-input {
-    min-height: 44px;
-  }
-
   .submit {
     width: 100%;
-    min-height: 44px;
   }
 </style>

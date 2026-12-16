@@ -75,7 +75,7 @@
   </label>
   <input
     id="{uid}-kg"
-    class="salo-input num tabular"
+    class="salo-input salo-num num"
     type="number"
     inputmode="decimal"
     min={bounds.min}
@@ -109,20 +109,10 @@
   }
 
   .num {
-    min-height: 48px;
     font-family: var(--font-display);
     font-size: 20px;
     font-weight: 700;
     text-align: center;
-    /* No spinner arrows: the nudges do that job. */
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .num::-webkit-inner-spin-button,
-  .num::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
   }
 
   .nudges {
@@ -162,6 +152,5 @@
 
   .log {
     width: 100%;
-    min-height: 44px;
   }
 </style>

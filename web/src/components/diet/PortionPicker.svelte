@@ -85,7 +85,7 @@
     <label class="salo-label" for="{uid}-amount">Amount</label>
     <input
       id="{uid}-amount"
-      class="salo-input tabular amount"
+      class="salo-input salo-num amount"
       type="number"
       inputmode="decimal"
       min="0"
@@ -136,17 +136,8 @@
   }
 
   .amount {
-    min-height: 44px;
     font-size: 16px;
     font-weight: 700;
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .amount::-webkit-inner-spin-button,
-  .amount::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
   }
 
   /* One scrolling row; the 4px padding holds each pill's 44px hit area. */
