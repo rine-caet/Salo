@@ -7,6 +7,7 @@
     NOTE_MAX_CHARS,
     canClaimHearth,
     formatKcal,
+    isHearthClaimed,
     noteLength,
     workoutLabel,
   } from '../../lib/hero';
@@ -34,9 +35,7 @@
   // The hearth is lit for today and yesterday only (the server rule); the claimed flag is
   // checked separately so a claimed day still shows its "Rested" pill.
   const hearthDay = $derived(canClaimHearth(date, today, false));
-  const hearthClaimed = $derived(
-    Boolean(recap?.hearth_claimed || heroStore.pending[date]?.hearth),
-  );
+  const hearthClaimed = $derived(isHearthClaimed(recap, heroStore.pending[date]));
 
   // --- Note field ---------------------------------------------------------------------------
   let noteDraft = $state('');

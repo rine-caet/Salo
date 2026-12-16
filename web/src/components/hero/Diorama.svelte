@@ -92,9 +92,14 @@
 </div>
 
 <style>
+  /* At most the scene's 1:1 width (300px canvas plus the 1px border each side), so the sill,
+     lip and fairy lights always reach both edges of the window. */
   .study-window {
     position: relative;
     display: flex;
+    width: 100%;
+    max-width: 302px;
+    margin-inline: auto;
     align-items: center;
     justify-content: center;
     height: 158px;

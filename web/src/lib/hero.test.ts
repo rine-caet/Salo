@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addDaysIso,
+  addPending,
   bossPath,
   canClaimHearth,
   claimHearthOp,
@@ -10,7 +11,9 @@ import {
   DEFAULT_HERO_NAME,
   draftFromHero,
   formatKcal,
+  hearthOffered,
   hearthToast,
+  isHearthClaimed,
   mergeDraft,
   noteLength,
   normalizeNote,
@@ -19,10 +22,11 @@ import {
   pendingAfterSync,
   recapGlows,
   recapPath,
+  restorePending,
   withHearth,
   workoutLabel,
 } from './hero.ts';
-import type { HeroDraft, RecapDto } from './types/hero.ts';
+import type { HeroDraft, PendingRecap, RecapDto } from './types/hero.ts';
 import type { RpgDeltaResult } from './types.ts';
 
 function recap(over: Partial<RecapDto> = {}): RecapDto {
@@ -241,4 +245,51 @@ test('draft_sync_keeps_unsaved_edits', () => {
   // A field the saved hero changed wins over the edit to that same field.
   const renamed = { ...SAVED, hero_name: 'Salo Hero' };
   assert.deepEqual(mergeDraft({ ...SAVED, hero_name: '  ' }, SAVED, renamed), renamed);
+});
+
+test('hearth_claim_survives_reload', () => {
+  const today = '2026-12-17';
+  // The device cache: `saveKvCache` stores a JSON clone, and a reload reads it back.
+  const kv = new Map<string, string>();
+  const persist = (p: Record<string, PendingRecap>) => kv.set('hero_pending', JSON.stringify(p));
+
+  // Offline, the first open of the day: no recap loaded or cached, so only `pending` knows.
+  let pending: Record<string, PendingRecap> = {};
+  assert.equal(hearthOffered(today, today, undefined, pending[today]), true);
+  pending = addPending(pending, today, { hearth: true });
+  persist(pending);
+  assert.equal(hearthOffered(today, today, undefined, pending[today]), false);
+
+  // The app is killed and reopened before sync: a new store starts empty and restores.
+  const restored = restorePending(JSON.parse(kv.get('hero_pending')!), {});
+  assert.equal(isHearthClaimed(undefined, restored[today]), true);
+  assert.equal(hearthOffered(today, today, undefined, restored[today]), false);
+
+  // A note saved after the claim keeps the claim.
+  const both = addPending(restored, today, { note: 'walked' });
+  assert.deepEqual(both[today], { hearth: true, note: 'walked' });
+});
+
+test('restore_pending_checks_and_merges', () => {
+  assert.deepEqual(restorePending(undefined), {});
+  assert.deepEqual(restorePending('x'), {});
+  assert.deepEqual(restorePending([{ hearth: true }]), {});
+  assert.deepEqual(
+    restorePending({
+      '2026-12-16': { hearth: true, note: 'a' },
+      '2026-12-15': { note: null },
+      'not-a-date': { hearth: true },
+      '2026-12-14': { hearth: 'yes', note: 4 },
+      '2026-12-13': null,
+    }),
+    { '2026-12-16': { hearth: true, note: 'a' }, '2026-12-15': { note: null } },
+  );
+  // Changes made since start-up are newer than the saved copy: they win field by field.
+  assert.deepEqual(
+    restorePending(
+      { '2026-12-16': { hearth: true, note: 'old' } },
+      { '2026-12-16': { note: 'new' }, '2026-12-17': { note: null } },
+    ),
+    { '2026-12-16': { hearth: true, note: 'new' }, '2026-12-17': { note: null } },
+  );
 });

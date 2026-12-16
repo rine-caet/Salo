@@ -80,6 +80,24 @@ export function withHearth(base: RpgDeltaResult, prevHp: number): RpgDeltaResult
   return { ...base, hp, hp_delta: hp - prevHp };
 }
 
+/** Claimed on the server (the recap says so) or on this device (a claim still queued). */
+export function isHearthClaimed(
+  recap: RecapDto | undefined,
+  pending: PendingRecap | undefined,
+): boolean {
+  return Boolean(recap?.hearth_claimed || pending?.hearth);
+}
+
+/** Whether "Rest by the hearth" is offered, and so whether a claim may be applied. */
+export function hearthOffered(
+  date: string,
+  today: string,
+  recap: RecapDto | undefined,
+  pending: PendingRecap | undefined,
+): boolean {
+  return canClaimHearth(date, today, isHearthClaimed(recap, pending));
+}
+
 /** HP is capped at the maximum, so the toast names the HP actually restored (none at full HP). */
 export function hearthToast(delta: RpgDeltaResult): string {
   if (delta.leveled_up) return `Level up! Lv ${delta.level}`;
@@ -101,6 +119,41 @@ export function overlayRecap(server: RecapDto, pending: PendingRecap | undefined
     if (!server.hearth_claimed) out.xp_earned = server.xp_earned + HEARTH_XP;
     out.hearth_claimed = true;
   }
+  return out;
+}
+
+/** `pending` with `change` laid over the entry for `date`; the other fields of that entry stay. */
+export function addPending(
+  pending: Record<string, PendingRecap>,
+  date: string,
+  change: PendingRecap,
+): Record<string, PendingRecap> {
+  return { ...pending, [date]: { ...pending[date], ...change } };
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The queued recap changes saved on this device (`saved` comes from the cache, so it is checked
+ * field by field and anything malformed is dropped), with `current`, the changes made since
+ * start-up, laid over them field by field.
+ */
+export function restorePending(
+  saved: unknown,
+  current: Record<string, PendingRecap> = {},
+): Record<string, PendingRecap> {
+  let out: Record<string, PendingRecap> = {};
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    for (const [date, raw] of Object.entries(saved)) {
+      if (!ISO_DATE.test(date) || !raw || typeof raw !== 'object') continue;
+      const { note, hearth } = raw as Record<string, unknown>;
+      const entry: PendingRecap = {};
+      if (typeof note === 'string' || note === null) entry.note = note;
+      if (hearth === true) entry.hearth = true;
+      if (Object.keys(entry).length > 0) out[date] = entry;
+    }
+  }
+  for (const [date, change] of Object.entries(current)) out = addPending(out, date, change);
   return out;
 }
 

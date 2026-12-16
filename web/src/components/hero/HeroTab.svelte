@@ -115,6 +115,9 @@
     salo.toast('Appearance saved');
   }
 
+  // The device's queued recap changes are restored before the tab shows anything that reads them.
+  void heroStore.init();
+
   /** Offline, the store falls back to the cache; a failing cache read stays silent. */
   function reloadBoss() {
     heroStore.loadBoss().catch(() => {});
@@ -147,14 +150,14 @@
   $effect(() => () => clearTimeout(bossTimer));
 
   // Once the queue drains the server has every queued note and hearth, so the overlay can go.
-  // Only `queuedCount` is tracked: it lags `pending`, so reacting to `pending` would drop an
-  // edit before its op is queued.
+  // Only `queuedCount` (and the restore finishing) is tracked: `queuedCount` lags `pending`, so
+  // reacting to `pending` would drop an edit before its op is queued.
   $effect(() => {
-    if (salo.queuedCount === 0) untrack(() => heroStore.dropPendingIfSynced());
+    if (heroStore.ready && salo.queuedCount === 0) untrack(() => heroStore.dropPendingIfSynced());
   });
 </script>
 
-{#if !salo.heroProfile}
+{#if !salo.heroProfile || !heroStore.ready}
   <p class="loading">Loading your hero…</p>
 {:else}
   <div class="grid gap-4 min-[900px]:grid-cols-2 min-[900px]:items-start">

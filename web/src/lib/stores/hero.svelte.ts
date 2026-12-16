@@ -3,12 +3,14 @@ import { heroApi } from '../api/hero';
 import {
   HEARTH_XP,
   NOTE_MAX_CHARS,
-  canClaimHearth,
+  addPending,
   claimHearthOp,
+  hearthOffered,
   hearthToast,
   normalizeNote,
   overlayRecap,
   pendingAfterSync,
+  restorePending,
   withHearth,
 } from '../hero';
 import { applyLocalReward } from '../localRpg';
@@ -19,6 +21,8 @@ import type { BossStatusDto, PendingRecap, PixelGrid, RecapDto } from '../types/
 import { todayIsoDate } from '../units';
 
 const BOSS_FLASH_MS = 380;
+/** Where `pending` is kept on the device, so a reload before sync cannot forget it. */
+const PENDING_KEY = 'hero_pending';
 const SHOP_OFFLINE_MSG = 'Shop purchases need a server connection';
 
 function prefersReducedMotion(): boolean {
@@ -30,11 +34,45 @@ function prefersReducedMotion(): boolean {
 class HeroStore {
   boss = $state<BossStatusDto | null>(null);
   recaps = $state<Record<string, RecapDto>>({});
-  /** Local recap changes still in the sync queue; they win over server reads. */
+  /**
+   * Local recap changes still in the sync queue; they win over server reads. Saved on the device
+   * on every change (`setPending`) and restored by `init`.
+   */
   pending = $state<Record<string, PendingRecap>>({});
+  /** True once `init` has restored `pending`. Until then a hearth claim is refused. */
+  ready = $state(false);
   /** True for 380ms after the boss takes damage (never under reduced motion). */
   bossFlash = $state(false);
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
+  private restoring: Promise<void> | null = null;
+
+  /**
+   * Restores the queued recap changes saved on this device. Without it, an offline hearth claim
+   * on a day whose recap was never loaded would be forgotten by a reload before sync and offered
+   * (and applied) again. Runs once; later calls return the same promise.
+   */
+  init(): Promise<void> {
+    this.restoring ??= (async () => {
+      let saved: unknown;
+      try {
+        saved = await getKvCache<unknown>(PENDING_KEY);
+      } catch {
+        // No device storage: keep what is in memory.
+      }
+      const hadChanges = Object.keys(this.pending).length > 0;
+      this.pending = restorePending(saved, this.pending);
+      this.ready = true;
+      // Changes made before the restore were held back from the device (see `setPending`).
+      if (hadChanges) void saveKvCache(PENDING_KEY, this.pending);
+    })();
+    return this.restoring;
+  }
+
+  private setPending(next: Record<string, PendingRecap>) {
+    this.pending = next;
+    // Until `init` has read the saved copy, writing would overwrite it; `init` saves the merge.
+    if (this.ready) void saveKvCache(PENDING_KEY, next);
+  }
 
   async loadBoss(): Promise<void> {
     let next: BossStatusDto | undefined;
@@ -77,7 +115,7 @@ class HeroStore {
       salo.toast(`Notes can be at most ${NOTE_MAX_CHARS} characters`);
       return false;
     }
-    this.pending[date] = { ...this.pending[date], note };
+    this.setPending(addPending(this.pending, date, { note }));
     const cur = this.recaps[date];
     if (cur) {
       this.recaps[date] = { ...cur, note };
@@ -92,10 +130,10 @@ class HeroStore {
     const hero = salo.heroProfile;
     if (!hero) return;
     const today = todayIsoDate();
-    const claimed = this.recaps[date]?.hearth_claimed || this.pending[date]?.hearth || false;
-    if (!canClaimHearth(date, today, claimed)) return;
+    // Before `init` the device's queued claims are unknown, so nothing may be claimed yet.
+    if (!this.ready || !hearthOffered(date, today, this.recaps[date], this.pending[date])) return;
 
-    this.pending[date] = { ...this.pending[date], hearth: true };
+    this.setPending(addPending(this.pending, date, { hearth: true }));
     const cur = this.recaps[date];
     if (cur) {
       this.recaps[date] = {
@@ -154,9 +192,9 @@ class HeroStore {
    * except for dates with no recap loaded, where it is the only record (see `pendingAfterSync`).
    */
   dropPendingIfSynced(): void {
-    if (salo.queuedCount !== 0) return;
+    if (!this.ready || salo.queuedCount !== 0) return;
     const next = pendingAfterSync(this.pending, this.recaps);
-    if (Object.keys(next).length !== Object.keys(this.pending).length) this.pending = next;
+    if (Object.keys(next).length !== Object.keys(this.pending).length) this.setPending(next);
   }
 
   private flashBoss() {
