@@ -79,14 +79,32 @@ pub fn calculate_targets(input: &BiometricsInput) -> Result<NutritionTargets, Va
         GoalType::Gain => daily_delta_mag,
     };
 
-    let raw_target = tdee + daily_adjustment;
+    let custom_kcal = if input.macro_preset == MacroPreset::Custom {
+        input.custom_macros.as_ref().and_then(|c| c.kcal)
+    } else {
+        None
+    };
+    let raw_target = custom_kcal.unwrap_or(tdee + daily_adjustment);
     let safety_floor = match input.sex {
         Sex::Male => MIN_SAFE_KCAL_MALE,
         Sex::Female => MIN_SAFE_KCAL_FEMALE,
     };
 
-    let (target_kcal, safety_floor_applied, safety_warning) =
-        if input.goal_type == GoalType::Lose && raw_target < safety_floor {
+    let (target_kcal, safety_floor_applied, safety_warning) = if let Some(k) = custom_kcal {
+        if k < safety_floor {
+            (
+                safety_floor,
+                true,
+                Some(format!(
+                    "Custom target ({:.0} kcal/day) is below the recommended minimum of {:.0} kcal/day and was raised for safety.",
+                    k.round(),
+                    safety_floor
+                )),
+            )
+        } else {
+            (k, false, None)
+        }
+    } else if input.goal_type == GoalType::Lose && raw_target < safety_floor {
             (
                 safety_floor,
                 true,
@@ -252,6 +270,63 @@ mod tests {
         }
     }
 
+    fn base_female() -> BiometricsInput {
+        BiometricsInput {
+            sex: Sex::Female,
+            age_years: 30,
+            height_cm: 160.0,
+            weight_kg: 60.0,
+            activity_level: ActivityLevel::LightlyActive,
+            goal_type: GoalType::Maintain,
+            weekly_rate_kg: 0.0,
+            macro_preset: MacroPreset::EvidenceBased,
+            custom_macros: None,
+        }
+    }
+
+    fn custom_kcal_input(mut b: BiometricsInput, kcal: Option<f64>) -> BiometricsInput {
+        b.macro_preset = MacroPreset::Custom;
+        b.custom_macros = Some(CustomMacroTargets {
+            protein_g: 100.0,
+            carbs_g: 100.0,
+            fat_g: 40.0,
+            kcal,
+        });
+        b
+    }
+
+    #[test]
+    fn custom_kcal_below_floor_is_raised() {
+        let t = calculate_targets(&custom_kcal_input(base_female(), Some(1000.0))).unwrap();
+        assert_eq!(t.target_kcal, 1200.0);
+        assert!(t.safety_floor_applied);
+        assert_eq!(
+            t.safety_warning.as_deref(),
+            Some("Custom target (1000 kcal/day) is below the recommended minimum of 1200 kcal/day and was raised for safety.")
+        );
+        let m = calculate_targets(&custom_kcal_input(base_male(), Some(1400.0))).unwrap();
+        assert_eq!(m.target_kcal, 1500.0);
+        assert!(m.safety_floor_applied);
+    }
+
+    #[test]
+    fn custom_kcal_above_floor_is_used_and_none_falls_back() {
+        let t = calculate_targets(&custom_kcal_input(base_male(), Some(2300.0))).unwrap();
+        assert_eq!(t.target_kcal, 2300.0);
+        assert!(!t.safety_floor_applied);
+        assert!(t.safety_warning.is_none());
+        let calc = calculate_targets(&base_male()).unwrap();
+        let none = calculate_targets(&custom_kcal_input(base_male(), None)).unwrap();
+        assert_eq!(none.target_kcal, calc.target_kcal);
+    }
+
+    #[test]
+    fn custom_macros_without_kcal_parse() {
+        let c: CustomMacroTargets =
+            serde_json::from_str(r#"{"protein_g":1,"carbs_g":1,"fat_g":1}"#).unwrap();
+        assert_eq!(c.kcal, None);
+    }
+
     #[test]
     fn mifflin_st_jeor_matches_reference_values() {
         // Male: 10*74.2 + 6.25*172 - 5*26 + 5 = 742 + 1075 - 130 + 5 = 1692.0
@@ -327,6 +402,7 @@ mod tests {
             protein_g: 165.0,
             carbs_g: 210.0,
             fat_g: 65.0,
+            kcal: None,
         });
         let res = calculate_targets(&custom).unwrap();
         assert_eq!(res.protein_g, 165.0);

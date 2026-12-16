@@ -30,6 +30,35 @@ pub enum MeasureUnit {
     Portion { gram_weight: f64 },
 }
 
+/// Unit a food is displayed and portioned in (wire strings: g, kg, ml, L, oz, serv).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortionUnit {
+    #[serde(rename = "g")]
+    G,
+    #[serde(rename = "kg")]
+    Kg,
+    #[serde(rename = "ml")]
+    Ml,
+    #[serde(rename = "L")]
+    L,
+    #[serde(rename = "oz")]
+    Oz,
+    #[serde(rename = "serv")]
+    Serv,
+}
+
+/// Maps a logging unit to the portion unit it is shown in; everything else is a serving.
+pub fn portion_unit_for(unit: &MeasureUnit) -> PortionUnit {
+    match unit {
+        MeasureUnit::Gram => PortionUnit::G,
+        MeasureUnit::Kilogram => PortionUnit::Kg,
+        MeasureUnit::Ounce => PortionUnit::Oz,
+        MeasureUnit::Milliliter => PortionUnit::Ml,
+        MeasureUnit::Liter => PortionUnit::L,
+        _ => PortionUnit::Serv,
+    }
+}
+
 /// Converts a quantity and unit into canonical grams (or ml for liquid items).
 pub fn to_canonical_amount(quantity: f64, unit: MeasureUnit) -> Result<f64, ValidationError> {
     let q = validate_positive_finite(quantity)?;
@@ -100,6 +129,23 @@ pub fn feet_inches_to_cm(feet: u32, inches: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portion_unit_mapping_and_wire_names() {
+        assert_eq!(portion_unit_for(&MeasureUnit::Gram), PortionUnit::G);
+        assert_eq!(portion_unit_for(&MeasureUnit::Kilogram), PortionUnit::Kg);
+        assert_eq!(portion_unit_for(&MeasureUnit::Ounce), PortionUnit::Oz);
+        assert_eq!(portion_unit_for(&MeasureUnit::Milliliter), PortionUnit::Ml);
+        assert_eq!(portion_unit_for(&MeasureUnit::Liter), PortionUnit::L);
+        assert_eq!(portion_unit_for(&MeasureUnit::Cup), PortionUnit::Serv);
+        assert_eq!(portion_unit_for(&MeasureUnit::Pound), PortionUnit::Serv);
+        assert_eq!(
+            portion_unit_for(&MeasureUnit::Portion { gram_weight: 50.0 }),
+            PortionUnit::Serv
+        );
+        assert_eq!(serde_json::to_string(&PortionUnit::L).unwrap(), r#""L""#);
+        assert_eq!(serde_json::to_string(&PortionUnit::Serv).unwrap(), r#""serv""#);
+    }
 
     fn sinigang_per_100() -> NutrientsPer100 {
         NutrientsPer100 {

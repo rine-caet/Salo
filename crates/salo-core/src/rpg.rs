@@ -18,6 +18,28 @@ pub const DEFAULT_MAX_HP: i64 = 50;
 pub const MAX_MEAL_REWARDS_PER_DAY: i64 = 4;
 pub const MAX_EXERCISE_REWARDS_PER_DAY: i64 = 2;
 
+pub const FUEL_GOAL_XP: i64 = 15;
+pub const FUEL_GOAL_COINS: i64 = 5;
+pub const SET_XP: i64 = 3;
+pub const SET_COINS: i64 = 1;
+pub const SESSION_XP: i64 = 40;
+pub const SESSION_COINS: i64 = 15;
+pub const WEIGH_IN_XP: i64 = 5;
+pub const WEIGH_IN_COINS: i64 = 2;
+pub const HEARTH_XP: i64 = 20;
+pub const HEARTH_HP: i64 = 4;
+
+pub const HABIT_BOSS_DAMAGE: i64 = 10;
+pub const DAILY_BOSS_DAMAGE: i64 = 12;
+pub const TODO_BOSS_DAMAGE: i64 = 15;
+pub const FUEL_GOAL_BOSS_DAMAGE: i64 = 10;
+pub const SET_BOSS_DAMAGE: i64 = 8;
+pub const SESSION_BOSS_DAMAGE: i64 = 25;
+pub const CARDIO_BOSS_DAMAGE: i64 = 10;
+
+pub const BOSS_MAX_HP: i64 = 500;
+pub const BOSS_REWARD_COINS: i64 = 120;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HabitPolarity {
@@ -374,6 +396,31 @@ pub fn is_due_on_date(rule: &RecurrenceRule, date: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recurrence_rule_json_shapes() {
+        let r = RecurrenceRule::IntervalDays {
+            every_n: 2,
+            anchor_date: "2026-12-30".into(),
+        };
+        let json = r#"{"type":"interval_days","every_n":2,"anchor_date":"2026-12-30"}"#;
+        assert_eq!(serde_json::to_string(&r).unwrap(), json);
+        assert_eq!(serde_json::from_str::<RecurrenceRule>(json).unwrap(), r);
+        let de = |s: &str| serde_json::from_str::<RecurrenceRule>(s).unwrap();
+        assert_eq!(de(r#"{"type":"daily"}"#), RecurrenceRule::Daily);
+        assert_eq!(
+            de(r#"{"type":"weekdays","days":[1,3,5]}"#),
+            RecurrenceRule::Weekdays { days: vec![1, 3, 5] }
+        );
+        assert_eq!(
+            de(r#"{"type":"weekly","weekday":2}"#),
+            RecurrenceRule::Weekly { weekday: 2 }
+        );
+        assert_eq!(
+            de(r#"{"type":"monthly","day_of_month":15}"#),
+            RecurrenceRule::Monthly { day_of_month: 15 }
+        );
+    }
 
     #[test]
     fn monthly_clamps_to_month_end() {
