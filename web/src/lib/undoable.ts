@@ -41,6 +41,12 @@ export function createUndoQueue(timers: Timers, ms = 5000) {
       for (const id of [...waiting.keys()]) run(id);
     },
 
+    /** Forgets everything still waiting, without committing or reverting (the session ended). */
+    discard(): void {
+      for (const job of waiting.values()) timers.clear(job.handle);
+      waiting.clear();
+    },
+
     pending(): number {
       return waiting.size;
     },

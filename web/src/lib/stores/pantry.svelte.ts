@@ -6,6 +6,7 @@ import { api, ApiError } from '../api';
 import { dietApi } from '../api/diet';
 import { dropCachedFoods } from '../foodCache';
 import { cacheFoods, getKvCache, getQueueCount, saveKvCache, searchCachedFoods } from '../offline';
+import { loadServerCopy } from '../outbox';
 import {
   buildRecipe,
   detachDeletedFood,
@@ -91,26 +92,41 @@ export class PantryStore {
 
   /** Cached lists first (once), then the server's, but only while no change waits to sync. */
   load(): Promise<void> {
-    this.#loading ??= this.#load().finally(() => {
-      this.#loading = null;
-    });
+    if (!this.#loading) {
+      const loading: Promise<void> = this.#load().finally(() => {
+        // A reset may have started another load since.
+        if (this.#loading === loading) this.#loading = null;
+      });
+      this.#loading = loading;
+    }
     return this.#loading;
   }
 
   async #load() {
+    // Everything read after sign-out or an account switch belongs to the old account: dropped.
+    const live = salo.captureSession();
     if (!this.#restored) {
       this.#restored = true;
-      await this.#restore();
+      await this.#restore(live);
+      if (!live()) return;
     }
-    if ((await getQueueCount()) > 0) return;
-    const edits = this.#edits;
-    const [items, recipes, recent] = await Promise.allSettled([
-      dietApi.getPantry(),
-      api.listRecipes(),
-      api.recentFoods(),
-    ]);
     // A change made or queued while the requests were out is newer than their answer.
-    if ((await getQueueCount()) > 0 || edits !== this.#edits) return;
+    await loadServerCopy({
+      fetch: () => Promise.allSettled([dietApi.getPantry(), api.listRecipes(), api.recentFoods()]),
+      live,
+      edits: () => this.#edits,
+      queued: () => getQueueCount(),
+      apply: (answers) => {
+        if (live()) this.#applyServerCopy(...answers);
+      },
+    });
+  }
+
+  #applyServerCopy(
+    items: PromiseSettledResult<unknown>,
+    recipes: PromiseSettledResult<unknown>,
+    recent: PromiseSettledResult<unknown>,
+  ) {
     const foods: FoodDto[] = [];
     if (items.status === 'fulfilled') {
       const listed = normalizePantryItems(items.value);
@@ -133,13 +149,14 @@ export class PantryStore {
     this.remember(foods);
   }
 
-  async #restore() {
+  async #restore(live: () => boolean) {
     try {
       const [items, recipes, recent] = await Promise.all([
         getKvCache<unknown>(PANTRY_KEY),
         getKvCache<unknown>(RECIPES_KEY),
         getKvCache<unknown>(RECENT_KEY),
       ]);
+      if (!live()) return;
       if (items !== undefined) {
         const merged = mergeBy(normalizePantryItems(items), this.items, (i) => `${i.kind}:${i.food.id}`);
         this.#setItems(sortPantry(this.#visibleItems(merged)));
@@ -196,6 +213,22 @@ export class PantryStore {
     this.recent = next;
     this.#edits += 1;
     void saveKvCache(RECENT_KEY, next).catch(() => {});
+  }
+
+  /**
+   * Forgets the signed-in user's lists (sign-out or another account; see `onUserReset`). The
+   * device copies go with the kv_cache wipe that follows; `#edits` moves on, so an answer still
+   * on its way is dropped, and the next `load` restores afresh.
+   */
+  reset() {
+    this.items = [];
+    this.recipes = [];
+    this.recent = [];
+    this.#hidden.clear();
+    this.#deleted.clear();
+    this.#restored = false;
+    this.#loading = null;
+    this.#edits += 1;
   }
 
   /** Keeps foods findable offline: in the search cache and in the Diet tab's food index. */
@@ -385,9 +418,10 @@ export class PantryStore {
 
   /** Salo's own catalog (built-in dishes, cached products, own foods); offline, this device's cache. */
   async searchCatalog(q: string): Promise<FoodDto[]> {
+    const live = salo.captureSession();
     try {
       const found = this.#present(normalizeFoods(await api.searchFoods(q, false)));
-      void cacheFoods(found).catch(() => {});
+      if (live()) void cacheFoods(found).catch(() => {});
       return found;
     } catch {
       return this.#present(normalizeFoods(await searchCachedFoods(q).catch(() => [])));
@@ -396,16 +430,18 @@ export class PantryStore {
 
   /** Open Food Facts and USDA through the server. Throws when that fails. */
   async searchOnline(q: string): Promise<FoodDto[]> {
+    const live = salo.captureSession();
     const found = normalizeFoods(await api.searchOnlineFoods(q));
-    void cacheFoods(found).catch(() => {});
+    if (live()) void cacheFoods(found).catch(() => {});
     return found;
   }
 
   /** The product for a barcode through the server. Throws when that fails. */
   async lookupBarcode(code: string): Promise<FoodDto> {
+    const live = salo.captureSession();
     const food = normalizeFood(await api.lookupBarcode(code));
     if (!food) throw new Error('Unreadable product');
-    await cacheFoods([food]).catch(() => {});
+    if (live()) await cacheFoods([food]).catch(() => {});
     return food;
   }
 
@@ -423,3 +459,5 @@ export class PantryStore {
 }
 
 export const pantry = new PantryStore();
+salo.onUserReset(() => pantry.reset());
+salo.onRefused(() => pantry.load());

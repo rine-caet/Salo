@@ -9,12 +9,19 @@ export const undoQueue = createUndoQueue({
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 });
 
-function flushWaiting() {
+/**
+ * Commits every waiting delete now and drops the toast's Undo. Sign-out calls it first, so the
+ * deletes ride the last flush with the old token.
+ */
+export function flushWaiting() {
   if (undoQueue.pending() === 0) return;
   undoQueue.flush();
   // The toast's Undo can no longer act on what just committed.
   if (salo.toastUndo) salo.clearToast();
 }
+
+// A delete still waiting when the session ends never commits into the next one.
+salo.onUserReset(() => undoQueue.discard());
 
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', flushWaiting);

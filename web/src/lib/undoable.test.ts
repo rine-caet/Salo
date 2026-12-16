@@ -110,3 +110,24 @@ test('undo_after_commit_is_noop', () => {
   assert.equal(revert.count(), 0);
   assert.equal(commit.count(), 1);
 });
+
+test('discard_drops_waiting_without_commit_or_revert', () => {
+  const t = fakeTimers();
+  const q = createUndoQueue(t.timers);
+  const commit = counter();
+  const revert = counter();
+  const undo = q.schedule(commit.fn, revert.fn);
+  q.schedule(commit.fn, revert.fn);
+  assert.equal(q.pending(), 2);
+  q.discard();
+  assert.equal(q.pending(), 0);
+  t.advance(10000);
+  q.flush();
+  undo();
+  assert.equal(commit.count(), 0);
+  assert.equal(revert.count(), 0);
+  // The queue still works for the next session.
+  q.schedule(commit.fn, revert.fn);
+  t.advance(5000);
+  assert.equal(commit.count(), 1);
+});

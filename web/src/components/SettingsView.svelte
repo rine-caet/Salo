@@ -1,5 +1,6 @@
 <script lang="ts">
   import { salo } from '../lib/state.svelte';
+  import { flushWaiting } from '../lib/stores/undo';
   import AdminSection from './settings/AdminSection.svelte';
   import AppearanceSection from './settings/AppearanceSection.svelte';
   import BodySection from './settings/BodySection.svelte';
@@ -27,6 +28,8 @@
     if (signingOut) return;
     signingOut = true;
     try {
+      // Deletes still in their Undo window queue now, so they go out with this account's token.
+      flushWaiting();
       const res = await salo.signOut({ discardUnsynced: confirming });
       if (!res.signedOut) unsynced = res.unsynced;
     } finally {

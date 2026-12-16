@@ -36,10 +36,14 @@
     looking = true;
     missing = null;
     notFound = false;
+    // An answer that lands after sign-out or an account switch is dropped.
+    const live = salo.captureSession();
     try {
-      onPick(await pantry.lookupBarcode(clean));
+      const found = await pantry.lookupBarcode(clean);
+      if (live()) onPick(found);
     } catch (err) {
       const cached = await pantry.cachedBarcode(clean);
+      if (!live()) return;
       if (cached) {
         onPick(cached);
         return;

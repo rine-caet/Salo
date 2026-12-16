@@ -112,9 +112,12 @@
         (ing) => ing.ingredient_food_id !== null && pantry.findFood(ing.ingredient_food_id) === null,
       );
       if (unknown.length === 0) return;
+      const live = salo.captureSession();
       const found = await Promise.all(
         unknown.map((ing) => pantry.cachedFood(ing.ingredient_food_id as string, ing.ingredient_name)),
       );
+      // Signed out (or another account) meanwhile: the old account's foods stay out of memory.
+      if (!live()) return;
       const foods = found.filter((f): f is FoodDto => f !== null);
       if (foods.length === 0) return;
       pantry.remember(foods);
@@ -224,7 +227,7 @@
       <label class="salo-label" for="{uid}-servings">Servings</label>
       <input
         id="{uid}-servings"
-        class="salo-input tabular number"
+        class="salo-input salo-num"
         type="number"
         inputmode="decimal"
         min="0"
@@ -236,7 +239,7 @@
       <label class="salo-label" for="{uid}-cooked">Cooked weight (g)</label>
       <input
         id="{uid}-cooked"
-        class="salo-input tabular number"
+        class="salo-input salo-num"
         type="number"
         inputmode="decimal"
         min="0"
@@ -277,7 +280,7 @@
                 <label class="salo-label" for="{uid}-g-{r.key}">Grams</label>
                 <input
                   id="{uid}-g-{r.key}"
-                  class="salo-input tabular number"
+                  class="salo-input salo-num"
                   type="number"
                   inputmode="decimal"
                   min="0"
@@ -314,7 +317,7 @@
       <label class="salo-label" for="{uid}-ing-g">Grams</label>
       <input
         id="{uid}-ing-g"
-        class="salo-input tabular number"
+        class="salo-input salo-num"
         type="number"
         inputmode="decimal"
         min="0"
@@ -383,23 +386,8 @@
     gap: 10px;
   }
 
-  .salo-input {
-    min-height: 44px;
-  }
-
   textarea.salo-input {
     resize: vertical;
-  }
-
-  .number {
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-
-  .number::-webkit-inner-spin-button,
-  .number::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
   }
 
   .rows {
@@ -599,6 +587,5 @@
 
   .save {
     width: 100%;
-    min-height: 44px;
   }
 </style>

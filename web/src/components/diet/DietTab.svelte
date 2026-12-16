@@ -4,10 +4,10 @@
   import { defaultMeal, entryMeta } from '../../lib/diet';
   import { minuteOfDay } from '../../lib/light';
   import { diet } from '../../lib/stores/diet.svelte';
+  import { currentDay } from '../../lib/stores/today.svelte';
   import { salo } from '../../lib/state.svelte';
   import type { MealSlot } from '../../lib/types';
   import type { DietEntry } from '../../lib/types/diet';
-  import { todayIsoDate } from '../../lib/units';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
@@ -57,7 +57,7 @@
     <div class="date-row">
       <DateSwitcher
         date={salo.activeDate}
-        today={todayIsoDate()}
+        today={currentDay.value}
         onChange={(iso) => void salo.loadDiary(iso)}
       />
     </div>
@@ -126,7 +126,6 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 44px;
     padding: 0 16px;
     border-radius: 999px;
   }

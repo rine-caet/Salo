@@ -3,6 +3,7 @@
 
 import { weightApi } from '../api/weight';
 import { getKvCache, getQueueCount, saveKvCache } from '../offline';
+import { loadServerCopy } from '../outbox';
 import { salo } from '../state.svelte';
 import type { WeightLogDto } from '../types';
 import type { MilestoneDto, WeightPoint } from '../types/weight';
@@ -15,7 +16,7 @@ import {
   noteOnDate,
   upsertLocalWeigh,
 } from '../weight';
-import { undoQueue } from './undo';
+import { flushWaiting, undoQueue } from './undo';
 
 const LOGS_KEY = 'weights_all';
 const MILESTONES_KEY = 'milestones_cache';
@@ -27,8 +28,9 @@ function keysOf(l: WeightLogDto): string[] {
   return l.client_uuid && l.client_uuid !== l.id ? [l.id, l.client_uuid] : [l.id];
 }
 
-function isHidden(l: WeightLogDto, hidden: Set<string>): boolean {
-  return hidden.has(l.id) || (l.client_uuid !== null && hidden.has(l.client_uuid));
+/** Whether the weigh-in is known by one of `keys` (its server id or its client id). */
+function knownBy(l: WeightLogDto, keys: Set<string>): boolean {
+  return keys.has(l.id) || (l.client_uuid !== null && keys.has(l.client_uuid));
 }
 
 /** Cached rows first, then any made here before the cache was read, each id once. */
@@ -48,12 +50,13 @@ export class WeightStore {
   pendingDeletes = $state<Set<string>>(new Set());
 
   #restored = false;
+  #loading: Promise<void> | null = null;
   /** Bumped by every local change, so an answer that left before it is not applied over it. */
   #edits = 0;
 
   #points = $derived.by<WeightPoint[]>(() => {
     const hidden = this.pendingDeletes;
-    return latestPerDate(this.logs.filter((l) => !isHidden(l, hidden)));
+    return latestPerDate(this.logs.filter((l) => !knownBy(l, hidden)));
   });
 
   #shownMilestones = $derived.by<MilestoneDto[]>(() => {
@@ -77,28 +80,65 @@ export class WeightStore {
     return p.length > 0 ? p[p.length - 1].kg : null;
   }
 
-  /** The offline copy first; then the server's, unless changes are still waiting to sync. */
-  async load(): Promise<void> {
-    if (!this.#restored) {
-      this.#restored = true;
-      await this.#restore();
+  /**
+   * The offline copy first; then the server's, unless changes are still waiting to sync. Calls
+   * made while one runs share it.
+   */
+  load(): Promise<void> {
+    if (!this.#loading) {
+      const loading: Promise<void> = this.#load().finally(() => {
+        // A reset may have started another load since.
+        if (this.#loading === loading) this.#loading = null;
+      });
+      this.#loading = loading;
     }
-    if ((await getQueueCount()) > 0) return;
-    const edits = this.#edits;
-    const [logs, milestones] = await Promise.allSettled([weightApi.getAll(), weightApi.listMilestones()]);
-    // A change made or queued while the requests were out is newer than their answer.
-    if ((await getQueueCount()) > 0 || edits !== this.#edits) return;
-    if (logs.status === 'fulfilled') this.#setLogs(normalizeWeightLogs(logs.value?.logs));
-    if (milestones.status === 'fulfilled') this.#setMilestones(normalizeMilestones(milestones.value));
+    return this.#loading;
   }
 
-  async #restore() {
+  async #load() {
+    // Everything read after sign-out or an account switch belongs to the old account: dropped.
+    const live = salo.captureSession();
+    if (!this.#restored) {
+      this.#restored = true;
+      await this.#restore(live);
+      if (!live()) return;
+    }
+    // A change made or queued while the requests were out is newer than their answer.
+    await loadServerCopy({
+      fetch: () => Promise.allSettled([weightApi.getAll(), weightApi.listMilestones()]),
+      live,
+      edits: () => this.#edits,
+      queued: () => getQueueCount(),
+      apply: ([logs, milestones]) => {
+        if (!live()) return;
+        if (logs.status === 'fulfilled') this.#setLogs(normalizeWeightLogs(logs.value?.logs));
+        if (milestones.status === 'fulfilled') this.#setMilestones(normalizeMilestones(milestones.value));
+      },
+    });
+  }
+
+  /**
+   * Forgets the signed-in user's weigh-ins and milestones (sign-out or another account; see
+   * `onUserReset`). The device copies go with the kv_cache wipe that follows; `#edits` moves on,
+   * so an answer still on its way is dropped, and the next `load` restores afresh.
+   */
+  reset() {
+    this.logs = [];
+    this.milestones = [];
+    this.pendingDeletes = new Set();
+    this.#restored = false;
+    this.#loading = null;
+    this.#edits += 1;
+  }
+
+  async #restore(live: () => boolean) {
     try {
       const [logs, legacy, milestones] = await Promise.all([
         getKvCache<unknown>(LOGS_KEY),
         getKvCache<unknown>(LEGACY_LOGS_KEY),
         getKvCache<unknown>(MILESTONES_KEY),
       ]);
+      if (!live()) return;
       const cachedLogs = logs !== undefined ? logs : legacy;
       if (cachedLogs !== undefined) {
         this.logs = mergeById(normalizeWeightLogs(cachedLogs), this.logs);
@@ -130,9 +170,11 @@ export class WeightStore {
   /** Edits one weigh-in. Refuses (false, with a toast) to move it onto a date that has another. */
   updateWeight(e: WeightLogDto, patch: { weight_kg?: number; logged_date?: string; note?: string }): boolean {
     const date = patch.logged_date;
+    // The row may have taken its server id since the sheet opened: match it by either id.
+    const keys = new Set(keysOf(e));
     if (date !== undefined && date !== e.logged_date) {
       this.#settleDeletesOn(date);
-      if (this.logs.some((l) => l.id !== e.id && l.logged_date === date)) {
+      if (this.logs.some((l) => !knownBy(l, keys) && l.logged_date === date)) {
         salo.toast(`A weigh-in already exists on ${dayLabel(date, todayIsoDate())}`);
         return false;
       }
@@ -145,7 +187,7 @@ export class WeightStore {
     }
     if (date !== undefined) changed.logged_date = date;
     if (patch.note !== undefined) changed.note = patch.note.trim() || null;
-    this.#setLogs(this.logs.map((l) => (l.id === e.id ? { ...l, ...changed } : l)));
+    this.#setLogs(this.logs.map((l) => (knownBy(l, keys) ? { ...l, ...changed } : l)));
     this.#syncProfileWeight();
     void salo.commitMutation('update_weight', { id: e.client_uuid ?? e.id, ...patch });
     return true;
@@ -157,7 +199,8 @@ export class WeightStore {
     this.#hide(keys);
     const undo = undoQueue.schedule(
       () => {
-        this.#setLogs(this.logs.filter((l) => l.id !== e.id));
+        const known = new Set(keys);
+        this.#setLogs(this.logs.filter((l) => !knownBy(l, known)));
         this.#unhide(keys);
         this.#syncProfileWeight();
         void salo.commitMutation('delete_weight', { id: e.client_uuid ?? e.id });
@@ -237,7 +280,7 @@ export class WeightStore {
   /** Deletes waiting on this date commit now, so a new or moved weigh-in never merges into one. */
   #settleDeletesOn(date: string) {
     const hidden = this.pendingDeletes;
-    if (this.logs.some((l) => l.logged_date === date && isHidden(l, hidden))) undoQueue.flush();
+    if (this.logs.some((l) => l.logged_date === date && knownBy(l, hidden))) flushWaiting();
   }
 
   /** The profile follows the newest weigh-in, as the server's does; it keeps its value when none is left. */
@@ -271,3 +314,5 @@ export class WeightStore {
 }
 
 export const weightStore = new WeightStore();
+salo.onUserReset(() => weightStore.reset());
+salo.onRefused(() => weightStore.load());

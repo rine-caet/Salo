@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Weight tab: one card (current weight, trend, range, stats), then the quick log and the
   // history on the canvas. Desktop puts the card left and the log and history right.
-  import { onMount, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { salo } from '../../lib/state.svelte';
   import { currentDay } from '../../lib/stores/today.svelte';
   import { weightStore } from '../../lib/stores/weight.svelte';
@@ -56,13 +56,12 @@
   );
   const history = $derived([...points].reverse());
 
-  onMount(() => void weightStore.load());
-
-  // Reload after a pull-to-refresh and whenever the outbox drains.
+  // Loads at mount (the offline copy, then the server's unless changes wait to sync), again
+  // after a pull-to-refresh, and whenever the outbox drains.
   const queueEmpty = $derived(salo.queuedCount === 0);
   $effect(() => {
     void salo.refreshVersion;
-    if (!queueEmpty) return;
+    void queueEmpty;
     untrack(() => void weightStore.load());
   });
 

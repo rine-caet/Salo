@@ -69,7 +69,7 @@ export class DietStore {
     const next = { ...this.foodIndex };
     for (const food of foods) next[food.id] = food;
     this.foodIndex = next;
-    void saveKvCache(FOOD_INDEX_KEY, next);
+    void saveKvCache(FOOD_INDEX_KEY, next).catch(() => {});
   }
 
   findFood(id: string | null): FoodDto | null {
@@ -78,24 +78,36 @@ export class DietStore {
 
   /** The offline copy first, then the server's recent foods (skipped quietly when offline). */
   async ensureFoodIndex() {
+    // An answer that lands after sign-out or an account switch belongs to the old account.
+    const live = salo.captureSession();
     if (!this.foodIndexRestored) {
       this.foodIndexRestored = true;
       try {
         const cached = await getKvCache<Record<string, FoodDto>>(FOOD_INDEX_KEY);
+        if (!live()) return;
         if (cached) {
           const hadNewer = Object.keys(this.foodIndex).length > 0;
           this.foodIndex = { ...cached, ...this.foodIndex };
-          if (hadNewer) void saveKvCache(FOOD_INDEX_KEY, this.foodIndex);
+          if (hadNewer) void saveKvCache(FOOD_INDEX_KEY, this.foodIndex).catch(() => {});
         }
       } catch {
         // no offline copy
       }
     }
     try {
-      this.rememberFoods(await api.recentFoods());
+      const recent = await api.recentFoods();
+      if (!live()) return;
+      this.rememberFoods(recent);
     } catch {
       // offline: the cached index stands
     }
+  }
+
+  /** Forgets the signed-in user's rows and foods (sign-out or another account; see `onUserReset`). */
+  reset() {
+    this.pendingDeletes = new Set();
+    this.foodIndex = {};
+    this.foodIndexRestored = false;
   }
 
   logFood(a: {
@@ -188,7 +200,9 @@ export class DietStore {
     const next = applyEntryPatch(entry, patch, this.findFood(entry.food_id));
     const day = salo.diary;
     if (day && day.date === entry.logged_date) {
-      day.entries = day.entries.map((e) => (e.id === entry.id ? next : e));
+      const keys = keysOf(entry);
+      // The row may have taken its server id since the sheet opened: it keeps that id.
+      day.entries = day.entries.map((e) => (matches(e, keys) ? { ...next, id: e.id } : e));
       day.summary = recalcSummary(day, fallbackTargetKcal());
       void cacheDiaryDay(day);
     }
@@ -227,8 +241,9 @@ export class DietStore {
       await cacheDiaryDay(shown);
       return;
     }
+    const live = salo.captureSession();
     const cached = await getCachedDiaryDay(entry.logged_date);
-    if (cached) {
+    if (cached && live()) {
       drop(cached);
       await cacheDiaryDay(cached);
     }
@@ -255,3 +270,4 @@ export class DietStore {
 }
 
 export const diet = new DietStore();
+salo.onUserReset(() => diet.reset());
