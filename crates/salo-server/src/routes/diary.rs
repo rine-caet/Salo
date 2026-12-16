@@ -706,7 +706,7 @@ async fn evaluate_dates(
 }
 
 /// The day's calorie budget: the target, plus burned calories when the profile counts them.
-fn effective_goal(
+pub(crate) fn effective_goal(
     targets: Option<&DiaryTargetDto>,
     include_exercise: bool,
     exercise_kcal: f64,
@@ -1275,7 +1275,7 @@ async fn insert_exercise_internal(
     ))
 }
 
-async fn load_targets_for_date(
+pub(crate) async fn load_targets_for_date(
     pool: &SqlitePool,
     user_id: &str,
     date: &str,

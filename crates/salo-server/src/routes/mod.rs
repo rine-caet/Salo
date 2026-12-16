@@ -13,6 +13,7 @@ pub mod pantry;
 pub mod profile;
 mod quest_streaks;
 pub mod quests;
+pub mod recap;
 pub mod recipes;
 pub mod sessions;
 pub mod settings;

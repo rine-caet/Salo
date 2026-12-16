@@ -140,6 +140,13 @@ pub fn build_app(state: AppState) -> Router {
         .route("/hero/avatar", put(routes::hero::put_avatar))
         .route("/hero/shop/buy", post(routes::hero::buy_shop_item))
         .route("/hero/settings", put(routes::hero::put_hero_settings))
+        .route("/hero/tapestry", put(routes::hero::put_tapestry))
+        .route("/hero/boss", get(routes::recap::get_boss))
+        .route(
+            "/hero/recap/{date}",
+            get(routes::recap::get_recap).put(routes::recap::put_recap),
+        )
+        .route("/hero/recap/{date}/hearth", post(routes::recap::post_hearth))
         .route(
             "/tags",
             get(routes::quests::list_tags).post(routes::quests::create_tag),

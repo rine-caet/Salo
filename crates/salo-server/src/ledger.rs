@@ -132,7 +132,8 @@ pub async fn day_totals(pool: &SqlitePool, user_id: &str, date: &str) -> AppResu
     Ok((row.get("xp"), row.get("boss_damage")))
 }
 
-/// `(boss_key, max_hp, defeated_at)` of the boss for the Monday `week_start`, created on first use.
+/// `(boss_key, max_hp, defeated_at)` of the boss for the week holding `week_start` (normalised
+/// to its Monday), created on first use.
 pub async fn ensure_week_boss(
     pool: &SqlitePool,
     user_id: &str,
@@ -304,11 +305,18 @@ async fn check_boss_defeat(
     Ok(reward.map(|(delta, _)| delta))
 }
 
+/// The Monday of the week holding `date`, so no caller can key a boss row by a mid-week date.
+fn monday_of(date: &str) -> AppResult<String> {
+    week_start_monday(date).ok_or_else(|| AppError::BadRequest(format!("invalid date '{date}'")))
+}
+
 async fn ensure_week_boss_on(
     conn: &mut SqliteConnection,
     user_id: &str,
     week_start: &str,
 ) -> AppResult<(String, i64, Option<String>)> {
+    let week_start = monday_of(week_start)?;
+    let week_start = week_start.as_str();
     sqlx::query(
         r#"
         INSERT OR IGNORE INTO weekly_bosses (user_id, week_start, boss_key, max_hp)
@@ -340,6 +348,8 @@ async fn week_damage_on(
     user_id: &str,
     week_start: &str,
 ) -> AppResult<i64> {
+    let week_start = monday_of(week_start)?;
+    let week_start = week_start.as_str();
     let week_end = add_days(week_start, 6)
         .ok_or_else(|| AppError::BadRequest(format!("invalid week start '{week_start}'")))?;
     let damage = sqlx::query_scalar(

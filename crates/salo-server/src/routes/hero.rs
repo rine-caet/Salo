@@ -33,6 +33,7 @@ pub struct HeroProfileDto {
     pub accessory: Option<String>,
     pub pet: Option<String>,
     pub custom_pixel_grid: Option<Vec<Vec<Option<String>>>>,
+    pub tapestry: Option<Vec<Vec<Option<String>>>>,
     pub unlocked_items: Vec<String>,
     pub nutrition_only_mode: bool,
     pub enable_hp_penalty: bool,
@@ -103,20 +104,25 @@ pub fn validate_hex_color(raw: &str) -> AppResult<String> {
     }
 }
 
-fn validate_pixel_grid(grid: &[Vec<Option<String>>]) -> AppResult<Vec<Vec<Option<String>>>> {
-    if grid.len() != 16 {
-        return Err(AppError::BadRequest(
-            "custom_pixel_grid must have 16 rows".to_string(),
-        ));
+/// Checks a square `size`×`size` grid of optional hex colours; `name` labels the errors.
+fn validate_pixel_grid(
+    grid: &[Vec<Option<String>>],
+    size: usize,
+    name: &str,
+) -> AppResult<Vec<Vec<Option<String>>>> {
+    if grid.len() != size {
+        return Err(AppError::BadRequest(format!(
+            "{name} must have {size} rows"
+        )));
     }
-    let mut normalized = Vec::with_capacity(16);
+    let mut normalized = Vec::with_capacity(size);
     for row in grid {
-        if row.len() != 16 {
-            return Err(AppError::BadRequest(
-                "each custom_pixel_grid row must have 16 pixels".to_string(),
-            ));
+        if row.len() != size {
+            return Err(AppError::BadRequest(format!(
+                "each {name} row must have {size} pixels"
+            )));
         }
-        let mut norm_row = Vec::with_capacity(16);
+        let mut norm_row = Vec::with_capacity(size);
         for cell in row {
             match cell {
                 None => norm_row.push(None),
@@ -127,6 +133,44 @@ fn validate_pixel_grid(grid: &[Vec<Option<String>>]) -> AppResult<Vec<Vec<Option
         normalized.push(norm_row);
     }
     Ok(normalized)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTapestryRequest {
+    pub grid: Option<Vec<Vec<Option<String>>>>,
+}
+
+/// `PUT /api/v1/hero/tapestry`
+pub async fn put_tapestry(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<UpdateTapestryRequest>,
+) -> AppResult<Json<HeroProfileDto>> {
+    Ok(Json(
+        update_tapestry_internal(&state.pool, &user.user_id, req).await?,
+    ))
+}
+
+pub(crate) async fn update_tapestry_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    req: UpdateTapestryRequest,
+) -> AppResult<HeroProfileDto> {
+    ensure_rpg_profile(pool, user_id).await?;
+    let json = match req.grid {
+        Some(grid) => {
+            let validated = validate_pixel_grid(&grid, 12, "tapestry")?;
+            Some(serde_json::to_string(&validated).map_err(|e| AppError::Internal(e.to_string()))?)
+        }
+        None => None,
+    };
+    sqlx::query("UPDATE rpg_profiles SET tapestry_json = ?, updated_at = ? WHERE user_id = ?")
+        .bind(&json)
+        .bind(Utc::now().to_rfc3339())
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    load_rpg_profile(pool, user_id).await
 }
 
 pub async fn ensure_rpg_profile<'e, E: SqliteExecutor<'e>>(
@@ -153,7 +197,7 @@ pub async fn load_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<Her
         r#"
         SELECT user_id, hero_name, level, xp, coins, hp, max_hp,
                skin_tone, hair_style, hair_color, outfit, hat, accessory, pet,
-               custom_pixel_grid_json, unlocked_items_json,
+               custom_pixel_grid_json, tapestry_json, unlocked_items_json,
                nutrition_only_mode, enable_hp_penalty, updated_at
         FROM rpg_profiles
         WHERE user_id = ?
@@ -166,6 +210,10 @@ pub async fn load_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<Her
     let level: i64 = row.get("level");
     let custom_grid_raw: Option<String> = row.get("custom_pixel_grid_json");
     let custom_pixel_grid = custom_grid_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Vec<Vec<Option<String>>>>(s).ok());
+    let tapestry = row
+        .get::<Option<String>, _>("tapestry_json")
         .as_deref()
         .and_then(|s| serde_json::from_str::<Vec<Vec<Option<String>>>>(s).ok());
     let unlocked_raw: String = row.get("unlocked_items_json");
@@ -189,6 +237,7 @@ pub async fn load_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<Her
         accessory: row.get("accessory"),
         pet: row.get("pet"),
         custom_pixel_grid,
+        tapestry,
         unlocked_items,
         nutrition_only_mode: row.get::<i64, _>("nutrition_only_mode") != 0,
         enable_hp_penalty: row.get::<i64, _>("enable_hp_penalty") != 0,
@@ -372,7 +421,7 @@ pub(crate) async fn update_avatar_internal(
 
     let custom_grid_json = match req.custom_pixel_grid {
         Some(Some(grid)) => {
-            let validated = validate_pixel_grid(&grid)?;
+            let validated = validate_pixel_grid(&grid, 16, "custom_pixel_grid")?;
             Some(serde_json::to_string(&validated).map_err(|e| AppError::Internal(e.to_string()))?)
         }
         Some(None) => None,

@@ -1,0 +1,344 @@
+//! Hero tab: tapestry, weekly boss and evening recap through the real routes.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::TestServer;
+use salo_server::ledger;
+use serde_json::{json, Value};
+
+const DATE: &str = "2026-12-16";
+const WEEK: &str = "2026-12-14";
+
+fn grid(rows: usize, cols: usize) -> Value {
+    let row: Vec<Value> = (0..cols)
+        .map(|i| {
+            if i % 2 == 0 {
+                json!("#AABBCC")
+            } else {
+                Value::Null
+            }
+        })
+        .collect();
+    Value::Array((0..rows).map(|_| Value::Array(row.clone())).collect())
+}
+
+async fn create_task(srv: &TestServer, token: &str, kind: &str) -> String {
+    let body = srv
+        .json(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(token),
+            Some(json!({ "kind": kind, "title": "Tend the garden" })),
+        )
+        .await;
+    body["id"].as_str().unwrap().to_string()
+}
+
+async fn toggle(srv: &TestServer, token: &str, id: &str) {
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/tasks/{id}/toggle"),
+        Some(token),
+        Some(json!({ "date": DATE, "completed": true })),
+    )
+    .await;
+}
+
+async fn boss(srv: &TestServer, token: &str) -> Value {
+    srv.json(
+        Method::GET,
+        &format!("/api/v1/hero/boss?date={DATE}"),
+        Some(token),
+        None,
+    )
+    .await
+}
+
+async fn create_habit(srv: &TestServer, token: &str, polarity: &str) -> String {
+    let body = srv
+        .json(
+            Method::POST,
+            "/api/v1/habits",
+            Some(token),
+            Some(json!({ "title": "Habit", "polarity": polarity })),
+        )
+        .await;
+    body["id"].as_str().unwrap().to_string()
+}
+
+async fn score(srv: &TestServer, token: &str, id: &str, direction: &str, log: &str) {
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/habits/{id}/score"),
+        Some(token),
+        Some(json!({ "direction": direction, "date": DATE, "client_log_id": log })),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn tapestry_roundtrip_and_validation() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+
+    let before = srv
+        .json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    assert!(before["profile"]["tapestry"].is_null());
+
+    srv.json(
+        Method::PUT,
+        "/api/v1/hero/tapestry",
+        Some(&token),
+        Some(json!({ "grid": grid(12, 12) })),
+    )
+    .await;
+    let after = srv
+        .json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    let t = &after["profile"]["tapestry"];
+    assert_eq!(t.as_array().unwrap().len(), 12);
+    assert_eq!(t[0][0], "#aabbcc");
+    assert!(t[0][1].is_null());
+
+    let (status, _) = srv
+        .req(
+            Method::PUT,
+            "/api/v1/hero/tapestry",
+            Some(&token),
+            Some(json!({ "grid": grid(11, 12) })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = srv
+        .req(
+            Method::PUT,
+            "/api/v1/hero/tapestry",
+            Some(&token),
+            Some(json!({ "grid": grid(12, 16) })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    srv.json(
+        Method::PUT,
+        "/api/v1/hero/tapestry",
+        Some(&token),
+        Some(json!({ "grid": null })),
+    )
+    .await;
+    let cleared = srv
+        .json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    assert!(cleared["profile"]["tapestry"].is_null());
+}
+
+#[tokio::test]
+async fn boss_takes_damage_and_is_defeated_once() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+
+    for _ in 0..34 {
+        let id = create_task(&srv, &token, "todo").await;
+        toggle(&srv, &token, &id).await;
+    }
+    let b = boss(&srv, &token).await;
+    assert_eq!(b["week_start"], WEEK);
+    assert!(!b["defeated_at"].is_null(), "{b}");
+    assert_eq!(b["hp_remaining"], 0);
+    assert_eq!(b["damage"], 500);
+    assert_eq!(b["badges"].as_array().unwrap().len(), 1);
+    assert_eq!(b["badges"][0]["badge_key"], b["badge_key"]);
+    assert_eq!(b["reward_coins"], 120);
+
+    let reward_sql =
+        "FROM reward_events WHERE event_key = 'boss_reward:2026-12-14' AND reversed_at IS NULL";
+    assert_eq!(
+        srv.sql_i64(&format!("SELECT COUNT(*) {reward_sql}")).await,
+        1
+    );
+    assert_eq!(
+        srv.sql_i64(&format!("SELECT coins {reward_sql}")).await,
+        120
+    );
+
+    let id = create_task(&srv, &token, "todo").await;
+    toggle(&srv, &token, &id).await;
+    let again = boss(&srv, &token).await;
+    assert_eq!(again["damage"], b["damage"]);
+    assert_eq!(again["badges"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        srv.sql_i64(&format!("SELECT COUNT(*) {reward_sql}")).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn recap_summarises_day_and_hearth_once() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(
+        Method::PUT,
+        "/api/v1/hero/settings",
+        Some(&token),
+        Some(json!({ "enable_hp_penalty": true })),
+    )
+    .await;
+    srv.sql_exec("UPDATE rpg_profiles SET hp = 50").await;
+
+    for _ in 0..2 {
+        srv.json(
+            Method::POST,
+            "/api/v1/diary/quick-add",
+            Some(&token),
+            Some(json!({ "logged_date": DATE, "meal_slot": "lunch", "kcal": 300.0 })),
+        )
+        .await;
+    }
+    let daily = create_task(&srv, &token, "daily").await;
+    toggle(&srv, &token, &daily).await;
+    let good = create_habit(&srv, &token, "positive").await;
+    score(&srv, &token, &good, "up", "up-1").await;
+    let bad = create_habit(&srv, &token, "negative").await;
+    score(&srv, &token, &bad, "down", "down-1").await;
+    assert_eq!(srv.sql_i64("SELECT hp FROM rpg_profiles").await, 45);
+
+    let recap = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/hero/recap/{DATE}?today={DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(recap["date"], DATE);
+    assert_eq!(recap["kcal"], 600.0);
+    assert_eq!(recap["quests_completed"], 2);
+    let xp = srv
+        .sql_i64(&format!(
+            "SELECT SUM(xp) FROM reward_events WHERE occurred_on = '{DATE}' AND reversed_at IS NULL"
+        ))
+        .await;
+    assert_eq!(recap["xp_earned"], xp);
+    assert_eq!(recap["boss_damage"], 22);
+    assert_eq!(recap["workout_status"], "none");
+    assert_eq!(recap["hearth_claimed"], false);
+    assert!(recap["note"].is_null());
+
+    let claim = srv
+        .json(
+            Method::POST,
+            &format!("/api/v1/hero/recap/{DATE}/hearth"),
+            Some(&token),
+            Some(json!({ "today": DATE })),
+        )
+        .await;
+    assert_eq!(claim["rpg"]["xp_delta"], 20);
+    assert_eq!(claim["rpg"]["hp_delta"], 4);
+    assert_eq!(claim["recap"]["hearth_claimed"], true);
+    assert_eq!(claim["recap"]["xp_earned"], xp + 20);
+
+    let second = srv
+        .json(
+            Method::POST,
+            &format!("/api/v1/hero/recap/{DATE}/hearth"),
+            Some(&token),
+            Some(json!({ "today": DATE })),
+        )
+        .await;
+    assert!(second["rpg"].is_null(), "{second}");
+    assert_eq!(srv.sql_i64("SELECT hp FROM rpg_profiles").await, 49);
+
+    srv.json(
+        Method::PUT,
+        &format!("/api/v1/hero/recap/{DATE}"),
+        Some(&token),
+        Some(json!({ "note": "  A quiet, good day.  " })),
+    )
+    .await;
+    let after = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/hero/recap/{DATE}?today={DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(after["note"], "A quiet, good day.");
+    assert_eq!(after["hearth_claimed"], true);
+}
+
+#[tokio::test]
+async fn hearth_only_today_or_yesterday_and_note_limit() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+
+    let (status, _) = srv
+        .req(
+            Method::POST,
+            "/api/v1/hero/recap/2026-12-13/hearth",
+            Some(&token),
+            Some(json!({ "today": DATE })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = srv
+        .req(
+            Method::POST,
+            "/api/v1/hero/recap/2026-12-17/hearth",
+            Some(&token),
+            Some(json!({ "today": DATE })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = srv
+        .req(
+            Method::POST,
+            "/api/v1/hero/recap/2026-12-15/hearth",
+            Some(&token),
+            Some(json!({ "today": DATE })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let ok = "é".repeat(280);
+    let (status, _) = srv
+        .req(
+            Method::PUT,
+            &format!("/api/v1/hero/recap/{DATE}"),
+            Some(&token),
+            Some(json!({ "note": ok })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = srv
+        .req(
+            Method::PUT,
+            &format!("/api/v1/hero/recap/{DATE}"),
+            Some(&token),
+            Some(json!({ "note": "x".repeat(281) })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn ensure_week_boss_normalises_to_monday() {
+    let srv = TestServer::new().await;
+    let (_token, _) = srv.register_admin("rine", "supersecurepass").await;
+    let uid = srv.user_id("rine").await;
+
+    let sunday = ledger::ensure_week_boss(&srv.pool, &uid, "2026-12-20")
+        .await
+        .unwrap();
+    let monday = ledger::ensure_week_boss(&srv.pool, &uid, WEEK)
+        .await
+        .unwrap();
+    assert_eq!(sunday, monday);
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM weekly_bosses").await, 1);
+    assert_eq!(
+        srv.sql_text("SELECT week_start FROM weekly_bosses").await,
+        WEEK
+    );
+}
