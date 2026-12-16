@@ -106,7 +106,7 @@
   .close::after {
     content: '';
     position: absolute;
-    inset: -2px;
+    inset: -3px;
   }
 
   .close:active {

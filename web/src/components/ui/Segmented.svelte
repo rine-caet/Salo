@@ -83,11 +83,11 @@
     text-overflow: ellipsis;
   }
 
-  /* 36px pill, 44px hit area (the track's 3px padding + 1px border). */
+  /* 36px pill, 44px hit area (the 1px button border + 4px beyond it). */
   .seg::after {
     content: '';
     position: absolute;
-    inset: -4px -1px;
+    inset: -5px -1px;
   }
 
   .seg:active {
