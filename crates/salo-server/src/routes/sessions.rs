@@ -231,6 +231,30 @@ async fn fetch_session_row(
         .ok_or_else(|| AppError::NotFound("session not found".to_string()))
 }
 
+/// The session `id` names for an action on it: this user's session with that id, else the one an
+/// offline start under that id joined (`workout_session_aliases`). Never used to delete: a delete
+/// sent with the client's id must not remove the session another device started.
+async fn fetch_session_row_or_alias(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    id: &str,
+) -> AppResult<SqliteRow> {
+    match fetch_session_row(conn, user_id, id).await {
+        Err(AppError::NotFound(_)) => sqlx::query(
+            "SELECT s.* FROM workout_session_aliases a
+             JOIN workout_sessions s ON s.id = a.session_id
+             WHERE a.user_id = ? AND a.client_session_id = ? AND s.user_id = ?",
+        )
+        .bind(user_id)
+        .bind(id)
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("session not found".to_string())),
+        other => other,
+    }
+}
+
 async fn load_session_exercises(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -528,9 +552,21 @@ pub(crate) async fn start_session_internal(
             .await?;
     if let Some(existing) = existing {
         // Started on another device: sets logged offline point at the client's exercise ids,
-        // so those exercises join the session.
+        // so those exercises join the session, and the client's session id names it from now on.
         if let Some(list) = &req.exercises {
             append_client_exercises(&mut tx, &existing, list, &supplied_names).await?;
+        }
+        if let Some(client_id) = clean_id(req.id.as_deref()).filter(|cid| *cid != existing) {
+            sqlx::query(
+                "INSERT INTO workout_session_aliases (user_id, client_session_id, session_id)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT(user_id, client_session_id) DO UPDATE SET session_id = excluded.session_id",
+            )
+            .bind(user_id)
+            .bind(&client_id)
+            .bind(&existing)
+            .execute(&mut *tx)
+            .await?;
         }
         let dto = load_session(&mut tx, user_id, &existing).await?;
         tx.commit().await?;
@@ -709,6 +745,8 @@ pub async fn delete_session(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+/// Deletes the session with exactly this id; an alias never resolves here (see
+/// `fetch_session_row_or_alias`).
 pub(crate) async fn delete_session_internal(
     pool: &SqlitePool,
     user_id: &str,
@@ -790,7 +828,9 @@ pub(crate) async fn complete_session_internal(
     id: &str,
 ) -> AppResult<CompleteSessionResponse> {
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    let row = fetch_session_row(&mut tx, user_id, id).await?;
+    let row = fetch_session_row_or_alias(&mut tx, user_id, id).await?;
+    let id: String = row.get("id");
+    let id = id.as_str();
     let was_done = row.get::<String, _>("status") == "done";
     let date: String = row.get("date");
     if !was_done {
@@ -837,7 +877,9 @@ pub(crate) async fn reopen_session_internal(
     id: &str,
 ) -> AppResult<SessionDto> {
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    let row = fetch_session_row(&mut tx, user_id, id).await?;
+    let row = fetch_session_row_or_alias(&mut tx, user_id, id).await?;
+    let id: String = row.get("id");
+    let id = id.as_str();
     let was_done = row.get::<String, _>("status") == "done";
     if was_done {
         sqlx::query(
@@ -880,7 +922,7 @@ pub(crate) async fn save_weights_internal(
         }
     }
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    fetch_session_row(&mut tx, user_id, session_id).await?;
+    fetch_session_row_or_alias(&mut tx, user_id, session_id).await?;
     for c in &req.changes {
         let res = sqlx::query(
             "UPDATE workout_routine_exercises SET weight_kg = ?
@@ -928,7 +970,10 @@ pub(crate) async fn add_exercise_internal(
     )?;
     let id = new_id(req.id.as_deref());
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    fetch_session_row(&mut tx, user_id, session_id).await?;
+    let session_id: String = fetch_session_row_or_alias(&mut tx, user_id, session_id)
+        .await?
+        .get("id");
+    let session_id = session_id.as_str();
     if sqlx::query_scalar::<_, String>("SELECT id FROM workout_session_exercises WHERE id = ?")
         .bind(&id)
         .fetch_optional(&mut *tx)

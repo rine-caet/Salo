@@ -247,6 +247,112 @@ async fn offline_session_joins_one_started_elsewhere() {
     assert_eq!(sets[0]["id"], "set-curl");
 }
 
+#[tokio::test]
+async fn merged_offline_session_follows_its_client_id() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    srv.json(
+        Method::POST,
+        "/api/v1/workouts/routines",
+        Some(&tok),
+        Some(
+            json!({ "name": "Pull Day", "weekdays": [2], "today": "2026-12-01",
+                     "exercises": [exercise("rx-dl", "Deadlift")] }),
+        ),
+    )
+    .await;
+    // Another device starts the day's session from the routine.
+    let online = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(&tok),
+            Some(json!({ "date": DATE })),
+        )
+        .await;
+    let online_id = online["id"].as_str().unwrap().to_string();
+    let base = xp(&srv, &tok).await;
+
+    let mut row = exercise("se-row", "Row");
+    row["op"] = json!("add_session_exercise");
+    row["session_id"] = json!("s-offline");
+    let batch = json!({ "operations": [
+        { "op": "start_session", "id": "s-offline", "date": DATE,
+          "exercises": [exercise("se-curl", "Curl")] },
+        { "op": "log_set", "session_exercise_id": "se-curl", "id": "set-curl",
+          "weight_kg": 20.0, "reps": 10 },
+        row,
+        { "op": "save_routine_weights", "id": "s-offline",
+          "changes": [{ "routine_exercise_id": "rx-dl", "weight_kg": 102.5 }] },
+        { "op": "complete_session", "id": "s-offline" }
+    ]});
+    let res = sync(&srv, &tok, &batch).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 5, "{res}");
+
+    let trained = day(&srv, &tok, DATE).await;
+    assert_eq!(trained["status"], "done", "{trained}");
+    assert_eq!(trained["session"]["id"], online_id.as_str());
+    let names: Vec<&str> = trained["session"]["exercises"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Deadlift", "Curl", "Row"]);
+    assert_eq!(
+        srv.sql_i64("SELECT CAST(weight_kg * 10 AS INTEGER) FROM workout_routine_exercises WHERE id = 'rx-dl'")
+            .await,
+        1025
+    );
+    // One set (3) and the finished session (40), once even when both devices complete it.
+    assert_eq!(xp(&srv, &tok).await - base, 43);
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/workouts/sessions/{online_id}/done"),
+        Some(&tok),
+        None,
+    )
+    .await;
+    assert_clean(&sync(&srv, &tok, &batch).await, 5);
+    assert_eq!(xp(&srv, &tok).await - base, 43);
+
+    // A delete sent with the client id never reaches the other device's session.
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [{ "op": "delete_session", "id": "s-offline" }] }),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["skipped_duplicates"], 1, "{res}");
+    let (status, _) = srv
+        .req(
+            Method::DELETE,
+            "/api/v1/workouts/sessions/s-offline",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_sessions").await, 1);
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_sets").await, 1);
+    assert_eq!(day(&srv, &tok, DATE).await["status"], "done");
+
+    // REST resolves the client id too.
+    let reopened = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/sessions/s-offline/reopen",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(reopened["id"], online_id.as_str());
+    assert_eq!(reopened["status"], "in_progress");
+    assert_eq!(xp(&srv, &tok).await - base, 3);
+}
+
 /// Two weigh-ins on `2026-12-14` (as an upgraded 0.1.x database can hold), the first of which
 /// another device deletes. Returns the id of the one left.
 async fn one_of_two_weigh_ins_deleted_elsewhere(srv: &TestServer, tok: &str) -> String {

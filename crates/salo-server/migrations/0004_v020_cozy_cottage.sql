@@ -56,6 +56,15 @@ CREATE TABLE IF NOT EXISTS workout_sessions (
     UNIQUE (user_id, date)
 );
 
+-- An offline start on a date that already has a session joins it; the client's own session id
+-- then names that session for its later complete, reopen, save-weights and add-exercise calls.
+CREATE TABLE IF NOT EXISTS workout_session_aliases (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_session_id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, client_session_id)
+);
+
 CREATE TABLE IF NOT EXISTS workout_session_exercises (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
