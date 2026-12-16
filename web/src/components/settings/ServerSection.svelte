@@ -80,6 +80,15 @@
     </button>
   </SettingRow>
 
+  {#if salo.syncRejectedCount > 0}
+    <SettingRow label="Couldn’t sync" hint="Changes the server refused, kept on this device">
+      <span class="value tabular">{salo.syncRejectedCount}</span>
+      <button type="button" class="salo-btn-secondary act" onclick={() => void salo.clearSyncRejected()}>
+        Clear
+      </button>
+    </SettingRow>
+  {/if}
+
   <SettingRow label="Export" hint="Everything as JSON, the diary as CSV">
     <button type="button" class="salo-btn-secondary act" onclick={() => exportData('json')}>JSON</button>
     <button type="button" class="salo-btn-secondary act" onclick={() => exportData('csv')}>CSV</button>
@@ -109,7 +118,6 @@
   .act {
     flex-shrink: 0;
     min-width: 44px;
-    min-height: 44px;
     white-space: nowrap;
   }
 

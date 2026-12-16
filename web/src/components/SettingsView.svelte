@@ -18,6 +18,22 @@
     salo.toast(next ? 'Nutrition-only mode enabled' : 'Plan and Hero are back');
   }
 
+  // Changes still waiting when Sign out was tapped (offline, say): the next tap discards them.
+  let unsynced = $state(0);
+  let signingOut = $state(false);
+  const confirming = $derived(unsynced > 0 && salo.queuedCount > 0);
+
+  async function signOut() {
+    if (signingOut) return;
+    signingOut = true;
+    try {
+      const res = await salo.signOut({ discardUnsynced: confirming });
+      if (!res.signedOut) unsynced = res.unsynced;
+    } finally {
+      signingOut = false;
+    }
+  }
+
   function toggleHpPenalty() {
     if (!salo.heroProfile) return;
     const next = !salo.heroProfile.enable_hp_penalty;
@@ -66,8 +82,17 @@
 
   <section>
     <SectionHeading title="Account" />
-    <SettingRow label={salo.user?.username ?? 'Signed in'} hint={salo.user?.is_admin ? 'Admin' : 'Signed in'}>
-      <button type="button" class="salo-btn-secondary act" onclick={() => salo.signOut()}>Sign out</button>
+    <SettingRow
+      label={salo.user?.username ?? 'Signed in'}
+      hint={confirming
+        ? `${salo.queuedCount} change${salo.queuedCount === 1 ? '' : 's'} not synced; signing out discards ${salo.queuedCount === 1 ? 'it' : 'them'}`
+        : salo.user?.is_admin
+          ? 'Admin'
+          : 'Signed in'}
+    >
+      <button type="button" class="salo-btn-secondary act" disabled={signingOut} onclick={signOut}>
+        {confirming ? 'Sign out anyway' : 'Sign out'}
+      </button>
     </SettingRow>
   </section>
 </div>
@@ -82,7 +107,6 @@
   }
 
   .act {
-    min-height: 44px;
     white-space: nowrap;
   }
 </style>
