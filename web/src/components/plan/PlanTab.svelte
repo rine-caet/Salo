@@ -1,21 +1,20 @@
 <script lang="ts">
-  // The Plan tab: a sub-view switch, then the sub-view. The calendar is the 0.1.x view until the
-  // v0.2 calendar lands (it will take `onSwapWorkout`).
+  // The Plan tab: a sub-view switch, then Quests, Calendar or Consistency.
   import { onMount } from 'svelte';
   import { salo } from '../../lib/state.svelte';
-  import { openQuestSheet, planUi } from '../../lib/stores/planUi.svelte';
-  import CalendarView from '../CalendarView.svelte';
+  import { planUi, type PlanSub } from '../../lib/stores/planUi.svelte';
   import Segmented from '../ui/Segmented.svelte';
+  import PlanCalendar from './PlanCalendar.svelte';
+  import PlanConsistency from './PlanConsistency.svelte';
   import PlanQuests from './PlanQuests.svelte';
 
   let { onSwapWorkout }: { onSwapWorkout: (date: string) => void } = $props();
 
-  const VIEWS = [
+  const VIEWS: { value: PlanSub; label: string }[] = [
     { value: 'quests', label: 'Quests' },
     { value: 'calendar', label: 'Calendar' },
+    { value: 'consistency', label: 'Consistency' },
   ];
-
-  const view = $derived(planUi.sub === 'calendar' ? 'calendar' : 'quests');
 
   onMount(() => {
     void salo.loadQuestsSnapshot();
@@ -25,17 +24,16 @@
 <div class="head">
   <Segmented
     options={VIEWS}
-    value={view}
-    onChange={(v) => (planUi.sub = v === 'calendar' ? 'calendar' : 'quests')}
+    value={planUi.sub}
+    onChange={(v) => (planUi.sub = VIEWS.find((o) => o.value === v)?.value ?? 'quests')}
     ariaLabel="Plan view"
   />
 </div>
 
-{#if view === 'calendar'}
-  <CalendarView
-    onAddForDate={(d) => openQuestSheet({ mode: 'new', kind: 'todo', date: d })}
-    onEditTask={(t) => openQuestSheet({ mode: 'edit', item: { kind: 'task', task: t } })}
-  />
+{#if planUi.sub === 'calendar'}
+  <PlanCalendar {onSwapWorkout} />
+{:else if planUi.sub === 'consistency'}
+  <PlanConsistency />
 {:else}
   <PlanQuests />
 {/if}

@@ -104,6 +104,7 @@ class SaloStore {
   notifLeadDays = $state(7);
   notifRemindTags = $state<string[]>(['urgent', 'important']);
   questsVersion = $state(0);
+  syncVersion = $state(0); // +1 when a sync that pushed changes has drained the queue and reloaded
   nutritionOnly = $derived(this.heroProfile?.nutrition_only_mode ?? false);
 
   toastMsg = $state<string | null>(null);
@@ -538,6 +539,7 @@ class SaloStore {
             this.loadQuestsSnapshot(),
             this.loadProgressData(),
           ]);
+          this.syncVersion += 1;
         }
       }
     } catch {
@@ -732,111 +734,6 @@ class SaloStore {
   }
 
   // --- Tags, Habits, Tasks & Hero (Instant Local-First) ----------------------
-
-  updateTaskLocal(
-    id: string,
-    payload: {
-      title?: string;
-      notes?: string | null;
-      due_date?: string | null;
-      recurrence?: RecurrenceRule | null;
-      tag_ids?: string[];
-    },
-  ) {
-    const now = new Date().toISOString();
-    const today = todayIsoDate();
-
-    this.tasks = this.tasks.map((t) => {
-      if (t.id !== id) return t;
-      const title = payload.title !== undefined ? payload.title.trim() : t.title;
-      const notes = payload.notes !== undefined ? payload.notes?.trim() || null : t.notes;
-      const due_date = payload.due_date !== undefined ? payload.due_date : t.due_date;
-      const recurrence = payload.recurrence !== undefined ? payload.recurrence : t.recurrence;
-      const tags =
-        payload.tag_ids !== undefined
-          ? this.tags.filter((tag) => payload.tag_ids!.includes(tag.id))
-          : t.tags;
-      const due_on_date =
-        t.kind === 'daily' ? isDueOnDate(recurrence, today) : due_date === today;
-
-      return {
-        ...t,
-        title,
-        notes,
-        due_date,
-        recurrence,
-        tags,
-        due_on_date,
-        updated_at: now,
-      };
-    });
-
-    this.bumpQuests();
-    void this.persistQuestsSnapshotLocal();
-    void this.commitMutation('update_task', {
-      id,
-      ...payload,
-    });
-  }
-
-  toggleTaskLocal(task: TaskDto, date = todayIsoDate()) {
-    const now = new Date().toISOString();
-    const today = todayIsoDate();
-    let wantDone = false;
-    let shouldReward = false;
-
-    if (task.kind === 'daily') {
-      const existingList = this.dailyCompletions[date] ?? [];
-      const alreadyDone = existingList.includes(task.id);
-      wantDone = !alreadyDone;
-      const updatedList = wantDone
-        ? [...existingList, task.id]
-        : existingList.filter((id) => id !== task.id);
-
-      this.dailyCompletions = {
-        ...this.dailyCompletions,
-        [date]: updatedList,
-      };
-      if (wantDone) shouldReward = true;
-
-      if (date === today) {
-        this.tasks = this.tasks.map((t) =>
-          t.id === task.id ? { ...t, completed_on_date: wantDone, updated_at: now } : t,
-        );
-      }
-    } else {
-      wantDone = !task.completed;
-      if (wantDone) shouldReward = true;
-      this.tasks = this.tasks.map((t) =>
-        t.id === task.id
-          ? {
-              ...t,
-              completed: wantDone,
-              completed_on_date: wantDone,
-              completed_at: wantDone ? now : null,
-              updated_at: now,
-            }
-          : t,
-      );
-    }
-
-    if (shouldReward && this.heroProfile) {
-      const delta = applyLocalReward(
-        this.heroProfile,
-        task.kind === 'daily' ? DAILY_XP : TODO_XP,
-        task.kind === 'daily' ? DAILY_COINS : TODO_COINS,
-      );
-      this.applyRpgDelta(delta);
-    }
-
-    this.bumpQuests();
-    void this.persistQuestsSnapshotLocal();
-    void this.commitMutation('toggle_task', {
-      id: task.id,
-      date,
-      completed: wantDone,
-    });
-  }
 
   updateHeroAvatarLocal(payload: Parameters<typeof api.putHeroAvatar>[0]) {
     if (!this.heroProfile) return;

@@ -1,6 +1,7 @@
 <script lang="ts">
   // One daily or to-do on the canvas: checkbox, a body that opens the edit sheet, and a tabular
-  // right column (a daily's streak, a to-do's due label). Reused by the calendar's day agenda.
+  // right column (a daily's streak, a to-do's due label). Reused by the calendar's day agenda,
+  // where an archived daily is `locked`: its done state shows, but it cannot be ticked or edited.
   import type { Snippet } from 'svelte';
   import { dueLabel, tagSummary } from '../../lib/quests';
   import { scheduleSummary } from '../../lib/recurrence';
@@ -15,12 +16,14 @@
     date,
     done,
     dueToday = true,
+    locked = false,
     trailing,
   }: {
     task: TaskDto;
     date: string;
     done: boolean;
     dueToday?: boolean;
+    locked?: boolean;
     trailing?: Snippet;
   } = $props();
 
@@ -34,13 +37,14 @@
   const meta = $derived.by(() => {
     if (!isDaily) return tagSummary(task.tags);
     const schedule = scheduleSummary(task.recurrence);
+    if (locked) return `Archived · ${schedule}`;
     if (resting) return `Not today · ${schedule}`;
     const tags = tagSummary(task.tags);
     return tags ? `${schedule} · ${tags}` : schedule;
   });
   // Right column colour: terra ink for overdue or urgent, amber ink for today, muted otherwise.
   const tone = $derived.by(() => {
-    if (isDaily) return !resting && task.streak > 0 ? 'good' : 'quiet';
+    if (isDaily) return !resting && !locked && task.streak > 0 ? 'good' : 'quiet';
     if (done) return 'quiet';
     if (due.tone === 'overdue') return 'alert';
     if (due.tone === 'today') return 'now';
@@ -48,9 +52,23 @@
   });
 </script>
 
-<div class="row border-b border-[var(--hair)]" class:resting>
+{#snippet body()}
+  <span class="title" class:done>
+    {#if urgent}<span class="dot" aria-hidden="true"></span><span class="sr-only">Urgent:</span>{/if}
+    <span class="name">{task.title}</span>
+  </span>
+  {#if meta}<span class="meta">{meta}</span>{/if}
+{/snippet}
+
+<div class="row border-b border-[var(--hair)]" class:resting class:locked>
   {#if resting}
     <span class="slot" aria-hidden="true"></span>
+  {:else if locked}
+    <span class="slot check" class:done role="img" aria-label={done ? 'Done' : 'Not done'}>
+      <span class="box">
+        {#if done}<Icon name="check" size={16} />{/if}
+      </span>
+    </span>
   {:else}
     <button
       type="button"
@@ -67,17 +85,17 @@
     </button>
   {/if}
 
-  <button
-    type="button"
-    class="body"
-    onclick={() => openQuestSheet({ mode: 'edit', item: { kind: 'task', task } })}
-  >
-    <span class="title" class:done>
-      {#if urgent}<span class="dot" aria-hidden="true"></span><span class="sr-only">Urgent:</span>{/if}
-      <span class="name">{task.title}</span>
-    </span>
-    {#if meta}<span class="meta">{meta}</span>{/if}
-  </button>
+  {#if locked}
+    <div class="body">{@render body()}</div>
+  {:else}
+    <button
+      type="button"
+      class="body"
+      onclick={() => openQuestSheet({ mode: 'edit', item: { kind: 'task', task } })}
+    >
+      {@render body()}
+    </button>
+  {/if}
 
   <span class="num tabular {tone}">{isDaily ? `${task.streak}d` : due.text}</span>
 
@@ -205,8 +223,25 @@
     color: var(--muted);
   }
 
-  .resting .title {
+  .resting .title,
+  .locked .title {
     color: var(--muted);
+  }
+
+  .locked .body {
+    cursor: default;
+  }
+
+  .slot.check {
+    cursor: default;
+  }
+
+  .slot.check:active .box {
+    transform: none;
+  }
+
+  .slot.check:not(.done) .box {
+    opacity: 0.6;
   }
 
   .num {

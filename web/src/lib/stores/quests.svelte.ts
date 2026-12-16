@@ -2,6 +2,9 @@
 // saves the local snapshot. Components never call `api.*` to write. Reads fall back to their
 // last cached copy when the server cannot be reached.
 
+import { untrack } from 'svelte';
+import { needsRefetch, readIsCurrent } from '../calendar.ts';
+import type { ReadStamp } from '../calendar.ts';
 import {
   applyLocalHpDamage,
   applyLocalReward,
@@ -399,6 +402,71 @@ async function readThrough<T>(
   }
   await saveKvCache(key, data).catch(() => undefined);
   return { data, fresh: true };
+}
+
+/** A Plan read's latest result: `data` belongs to `key`, and `version` is set only while current. */
+export class LiveRead<T> {
+  key = $state<string | null>(null);
+  data = $state.raw<T | null>(null);
+  /** `questsVersion` when the fetch began, if the reply is current (`readIsCurrent`); else `null`. */
+  version = $state<number | null>(null);
+}
+
+/**
+ * A Plan read that follows `source` (call during component init). Each new key shows its cached
+ * copy at once, then the server's reply through `readThrough`. The same key is fetched again only
+ * after a sync that pushed changes, or a pull-to-refresh, once nothing is pending (`needsRefetch`).
+ * `source` returning `null` pauses the read.
+ */
+export function liveRead<T>(
+  source: () => { key: string; fetch: () => Promise<T> } | null,
+): LiveRead<T> {
+  const read = new LiveRead<T>();
+  let seen: ReadStamp | null = null;
+  let seq = 0;
+
+  $effect(() => {
+    const src = source();
+    if (!src) {
+      seen = null;
+      return;
+    }
+    const stamp: ReadStamp = { key: src.key, sync: salo.syncVersion, refresh: salo.refreshVersion };
+    if (!needsRefetch(seen, stamp, salo.queuedCount > 0 || salo.syncing)) return;
+    seen = stamp;
+    const mine = ++seq;
+    const version = untrack(() => salo.questsVersion);
+    let replied = false;
+
+    if (untrack(() => read.key) !== src.key) {
+      void getKvCache<T>(src.key)
+        .then((cached) => {
+          if (mine !== seq || replied || cached === undefined) return;
+          read.key = src.key;
+          read.data = cached;
+          read.version = null;
+        })
+        .catch(() => undefined);
+    }
+
+    void readThrough(src.key, src.fetch).then(async ({ data, fresh }) => {
+      const queued = fresh ? await getQueueCount().catch(() => 1) : 0;
+      if (mine !== seq) return;
+      replied = true;
+      const current = readIsCurrent({
+        fresh,
+        queued,
+        syncing: salo.syncing,
+        syncAtFetch: stamp.sync,
+        syncNow: salo.syncVersion,
+      });
+      read.key = src.key;
+      read.data = data;
+      read.version = current ? version : null;
+    });
+  });
+
+  return read;
 }
 
 export const quests = {

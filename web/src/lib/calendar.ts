@@ -1,9 +1,15 @@
 // Pure calendar helpers: the month grid, the offline month/day built from local quests, merging
 // it with the server's month, and the consistency level. Mirrors the server's calendar counts.
 
-import { isDueWithHistory, lastDayOfMonth, MON_FIRST, weekdayOf } from './recurrence.ts';
+import { sortTodos } from './quests.ts';
+import { compareText, isDueWithHistory, lastDayOfMonth, MON_FIRST, weekdayOf } from './recurrence.ts';
 import type { TaskDto } from './types.ts';
-import type { PlanMonthDay, WorkoutStatus } from './types/quests.ts';
+import type {
+  ConsistencyDayDto,
+  PlanDayResponse,
+  PlanMonthDay,
+  WorkoutStatus,
+} from './types/quests.ts';
 
 /** Heatmap level 0..=4 for a day, or `null` when nothing was scheduled or done (salo-core). */
 export function consistencyLevel(scheduled: number, completed: number): number | null {
@@ -153,4 +159,200 @@ export function dayCounter(d: PlanMonthDay): { done: number; total: number } | n
   const total = d.daily_due_count + d.todo_due_count + d.todo_completed_count;
   if (total === 0) return null;
   return { done: d.daily_completed_count + d.todo_completed_count, total };
+}
+
+/** The heatmap and year-view step for a level: `null` is empty (nothing scheduled), 0 is missed. */
+export function levelStep(level: number | null): 'empty' | 'zero' | 1 | 2 | 3 | 4 {
+  if (level === null) return 'empty';
+  if (level <= 0) return 'zero';
+  return Math.min(4, Math.round(level)) as 1 | 2 | 3 | 4;
+}
+
+// Fixed English names, like `dueLabel`: the app's copy is English and the labels must fit.
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const MONTH_SHORT: readonly string[] = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+const dayOfMonth = (iso: string) => Number(iso.slice(8, 10));
+const monthOf = (iso: string) => Number(iso.slice(5, 7));
+
+/** `Thu 17 Dec`. */
+export function dayLabel(iso: string): string {
+  return `${SHORT_DAYS[weekdayOf(iso)]} ${dayOfMonth(iso)} ${MONTH_SHORT[monthOf(iso) - 1]}`;
+}
+
+/** `Thu 17`. */
+export function dayShortLabel(iso: string): string {
+  return `${SHORT_DAYS[weekdayOf(iso)]} ${dayOfMonth(iso)}`;
+}
+
+/** `Thursday 17 December 2026`. */
+export function fullDateLabel(iso: string): string {
+  return `${DAY_NAMES[weekdayOf(iso)]} ${dayOfMonth(iso)} ${MONTH_NAMES[monthOf(iso) - 1]} ${iso.slice(0, 4)}`;
+}
+
+/** `Dec 2026` (`month` 1..=12). */
+export function monthLabel(year: number, month: number): string {
+  return `${MONTH_SHORT[month - 1]} ${year}`;
+}
+
+/** `December 2026` (`month` 1..=12). */
+export function fullMonthLabel(year: number, month: number): string {
+  return `${MONTH_NAMES[month - 1]} ${year}`;
+}
+
+/** The day agenda's meta line: `1 daily · 2 to-dos`. */
+export function agendaCounts(dailies: number, todos: number): string {
+  return `${dailies} ${dailies === 1 ? 'daily' : 'dailies'} · ${todos} ${todos === 1 ? 'to-do' : 'to-dos'}`;
+}
+
+const WORKOUT_WORDS: Record<WorkoutStatus, string> = {
+  scheduled: 'workout scheduled',
+  in_progress: 'workout in progress',
+  done: 'workout done',
+  missed: 'workout missed',
+  rest: 'rest day',
+};
+
+/** A month tile's accessible name: the full date, then what the dots and counter show. */
+export function tileLabel(iso: string, d: PlanMonthDay | undefined): string {
+  const parts = [fullDateLabel(iso)];
+  const counter = d ? dayCounter(d) : null;
+  if (counter) parts.push(`${counter.done} of ${counter.total} done`);
+  if (d && d.urgent_count > 0) parts.push(`${d.urgent_count} urgent`);
+  if (d?.workout_status) parts.push(WORKOUT_WORDS[d.workout_status]);
+  return parts.join(', ');
+}
+
+/** The agenda's workout line: text, its colour role, and whether it carries a check. */
+export function workoutLine(
+  day: Pick<PlanDayResponse, 'date' | 'workout' | 'workout_status'> | null,
+  today: string,
+): { text: string; tone: 'done' | 'scheduled' | 'now' | 'quiet'; check: boolean } {
+  if (!day) return { text: '—', tone: 'quiet', check: false };
+  const routine = day.workout.session?.routine_name || day.workout.plan.routine_name || 'Workout';
+  switch (day.workout_status) {
+    case 'done':
+      return { text: `${routine} · done`, tone: 'done', check: true };
+    case 'scheduled':
+      return { text: routine, tone: 'scheduled', check: false };
+    case 'in_progress':
+      return {
+        text: `${routine} · in progress`,
+        tone: day.date === today ? 'now' : 'quiet',
+        check: false,
+      };
+    case 'missed':
+      return { text: `${routine} · missed`, tone: 'quiet', check: false };
+    case 'rest':
+      return { text: 'Rest day', tone: 'quiet', check: false };
+    default:
+      return { text: 'Nothing planned', tone: 'quiet', check: false };
+  }
+}
+
+/** The heatmap's selection line: `Tue 8 Dec · 3 of 4 done`, or `… · Nothing scheduled`. */
+export function consistencyLine(d: ConsistencyDayDto): string {
+  if (d.level === null) return `${dayLabel(d.date)} · Nothing scheduled`;
+  // The same denominator as the level, so an unplanned session never reads "2 of 1".
+  return `${dayLabel(d.date)} · ${d.completed} of ${Math.max(d.scheduled, d.completed)} done`;
+}
+
+/** Index of the last day on or before `end`, or -1. */
+export function lastIndexOnOrBefore(days: { date: string }[], end: string): number {
+  for (let i = days.length - 1; i >= 0; i -= 1) if (days[i].date <= end) return i;
+  return -1;
+}
+
+/**
+ * The heatmap cell under a point (`x`, `y` from the grid's top left), counted down each column
+ * (week) first, so it indexes the days as `heatmapColumns` lays them out. Clamped to the grid.
+ */
+export function heatIndexAt(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  cols: number,
+  rows: number,
+): number {
+  if (width <= 0 || height <= 0) return -1;
+  const clamp = (v: number, n: number) => Math.min(n - 1, Math.max(0, Math.floor(v)));
+  return clamp((x / width) * cols, cols) * rows + clamp((y / height) * rows, rows);
+}
+
+export interface AgendaRow {
+  task: TaskDto;
+  done: boolean;
+  /** Read-only: no tick and no edit. */
+  locked: boolean;
+}
+
+/**
+ * A day's dailies and to-dos with their done state for that day: from the server, or from the
+ * local copy while local changes are newer (or nothing was fetched). Archived dailies, which the
+ * server lists on the days before their never-due row, are locked: archiving keeps the day as it
+ * was (owner decision 2), and unticking one could only turn its kept square into a missed one.
+ * The local copy never holds archived dailies, so the server's locked rows stay in it.
+ */
+export function agendaRows(
+  server: Pick<PlanDayResponse, 'dailies_due' | 'todos_due'> | null,
+  local: { dailies: TaskDto[]; todos: TaskDto[] },
+  useLocal: boolean,
+): { dailies: AgendaRow[]; todos: AgendaRow[] } {
+  let dailies: TaskDto[];
+  let todos: TaskDto[];
+  if (useLocal || !server) {
+    const mine = new Set(local.dailies.map((t) => t.id));
+    const kept = (server?.dailies_due ?? []).filter((t) => t.archived && !mine.has(t.id));
+    dailies = [...local.dailies, ...kept];
+    todos = local.todos;
+  } else {
+    dailies = server.dailies_due;
+    todos = server.todos_due;
+  }
+  // One order for both sources, so a row keeps its place when the source switches: dailies
+  // newest first (the server's order), to-dos as in the Quests list (which ignores `today`).
+  const newestFirst = [...dailies].sort((a, b) => compareText(b.created_at, a.created_at));
+  return {
+    dailies: newestFirst.map((t) => ({ task: t, done: t.completed_on_date, locked: t.archived })),
+    todos: sortTodos(todos, '').map((t) => ({ task: t, done: t.completed, locked: t.archived })),
+  };
+}
+
+/** What a Plan read was fetched for: its cache key and the sync and refresh counters then. */
+export interface ReadStamp {
+  key: string;
+  sync: number;
+  refresh: number;
+}
+
+/**
+ * Whether a Plan read fetches again. A new key always does. Otherwise only the end of a sync that
+ * pushed changes, or a pull-to-refresh, does, and only once nothing is queued or syncing: never a
+ * `queuedCount` of 0 on its own, which a sync can set while a newer op is still in the outbox.
+ */
+export function needsRefetch(seen: ReadStamp | null, now: ReadStamp, busy: boolean): boolean {
+  if (!seen || seen.key !== now.key) return true;
+  return !busy && (seen.sync !== now.sync || seen.refresh !== now.refresh);
+}
+
+/**
+ * Whether a reply can stand for the server's view of every local change: it came from the server,
+ * the outbox was empty once it arrived, and no sync was running or ended during the fetch.
+ */
+export function readIsCurrent(r: {
+  fresh: boolean;
+  queued: number;
+  syncing: boolean;
+  syncAtFetch: number;
+  syncNow: number;
+}): boolean {
+  return r.fresh && r.queued === 0 && !r.syncing && r.syncAtFetch === r.syncNow;
 }
