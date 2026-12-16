@@ -3,7 +3,7 @@
 
 import { addDays, compareText, daysBetween, ruleFromEditor, sameSchedule, weekdayOf } from './recurrence.ts';
 import type { RepeatEditor } from './recurrence.ts';
-import type { HabitDto, HabitPolarity, TagDto, TaskDto } from './types.ts';
+import type { HabitDto, HabitPolarity, QuestsSnapshotResponse, TagDto, TaskDto } from './types.ts';
 import type { QuestKind, ResetFrequency, TaskPriority } from './types/quests.ts';
 
 /** The server's default tag colour. Tags render neutral, so it is never shown. */
@@ -247,4 +247,48 @@ export function dueFits(raw: string | null): boolean {
 export function tagSummary(tags: TagDto[]): string {
   const shown = tags.slice(0, 2).map((t) => t.name).join(', ');
   return tags.length > 2 ? `${shown} +${tags.length - 2}` : shown;
+}
+
+type V02HabitField = 'reset_frequency' | 'streak_protection' | 'tags' | 'period_up' | 'period_down';
+type V02TaskField = 'priority' | 'streak_protection' | 'streak' | 'recurrence_history';
+
+/** A habit or task as a 0.1.x snapshot cached it: the v0.2 fields may be missing. */
+export type CachedHabit = Omit<HabitDto, V02HabitField> & Partial<Pick<HabitDto, V02HabitField>>;
+export type CachedTask = Omit<TaskDto, V02TaskField> & Partial<Pick<TaskDto, V02TaskField>>;
+export type CachedQuestsSnapshot = Omit<QuestsSnapshotResponse, 'habits' | 'tasks'> & {
+  habits: CachedHabit[];
+  tasks: CachedTask[];
+};
+
+/**
+ * Fills the v0.2 quest fields a cached 0.1.x snapshot lacks, the way migration 0004 fills them on
+ * the server: a daily's rule takes effect on the UTC date of its `created_at`, and a task tagged
+ * "urgent" (any case) is urgent. The server's numbers replace these at the next snapshot.
+ */
+export function normalizeQuestsSnapshot(snap: CachedQuestsSnapshot): QuestsSnapshotResponse {
+  return {
+    ...snap,
+    habits: snap.habits.map((h) => ({
+      ...h,
+      reset_frequency: h.reset_frequency ?? 'daily',
+      streak_protection: h.streak_protection ?? false,
+      tags: h.tags ?? [],
+      period_up: h.period_up ?? 0,
+      period_down: h.period_down ?? 0,
+    })),
+    tasks: snap.tasks.map((t) => {
+      const taggedUrgent = t.tags.some((tag) => tag.name.toLowerCase() === 'urgent');
+      const firstRule =
+        t.kind === 'daily' && t.recurrence
+          ? [{ effective_from: t.created_at.slice(0, 10), value: t.recurrence }]
+          : [];
+      return {
+        ...t,
+        priority: t.priority ?? (taggedUrgent ? 'urgent' : 'normal'),
+        streak_protection: t.streak_protection ?? false,
+        streak: t.streak ?? 0,
+        recurrence_history: t.recurrence_history ?? firstRule,
+      };
+    }),
+  };
 }

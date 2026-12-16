@@ -33,6 +33,7 @@ import {
   saveKvCache,
   type SyncOpType,
 } from './offline';
+import { normalizeQuestsSnapshot } from './quests';
 import type {
   AuthUserDto,
   DiaryDayResponse,
@@ -251,7 +252,7 @@ class SaloStore {
       this.diary = cachedDay;
     }
     if (snap) {
-      this.applySnapshotToState(snap);
+      this.applySnapshotToState(normalizeQuestsSnapshot(snap));
     }
     if (cachedWeights) {
       this.weights = cachedWeights;
@@ -272,7 +273,7 @@ class SaloStore {
     this.keepTabVisible();
   }
 
-  private async persistQuestsSnapshotLocal() {
+  async persistQuestsSnapshotLocal() {
     if (!this.heroProfile) return;
     const snap: QuestsSnapshotResponse = {
       tags: this.tags,
@@ -498,7 +499,7 @@ class SaloStore {
 
   // --- Durable Local-First Outbox & Background Sync Engine -------------------
 
-  private async commitMutation(op: SyncOpType, payload: Record<string, unknown>) {
+  async commitMutation(op: SyncOpType, payload: Record<string, unknown>) {
     await enqueueSyncOp(op, payload);
     this.queuedCount = await getQueueCount();
     this.scheduleSync(300);

@@ -11,7 +11,7 @@ import {
   preferLocal,
   workoutDot,
 } from './calendar.ts';
-import { addDays, recordRule } from './recurrence.ts';
+import { addDays, isDueWithHistory, recordRule } from './recurrence.ts';
 import type { TaskDto } from './types.ts';
 import type { PlanMonthDay } from './types/quests.ts';
 
@@ -209,4 +209,18 @@ test('day_counter', () => {
     ),
     { done: 2, total: 4 },
   );
+});
+
+// A 0.1.x-shaped daily that missed normalisation has no `recurrence_history`: the helpers treat
+// it as having no rule (never due, as the server does before a daily's first row) instead of throwing.
+test('missing_history_is_no_rule', () => {
+  const { recurrence_history: _dropped, ...rest } = stretch;
+  const legacy = rest as TaskDto;
+  const days = localMonth(2026, 12, [legacy], completions, TODAY);
+  assert.equal(find(days, '2026-12-14').daily_due_count, 0);
+  assert.deepEqual(localDay('2026-12-14', [legacy], completions).dailies, []);
+  assert.equal(isDueWithHistory(legacy.recurrence_history, '2026-12-14'), false);
+  assert.deepEqual(recordRule(legacy.recurrence_history, TODAY, { type: 'daily' }), [
+    { effective_from: TODAY, value: { type: 'daily' } },
+  ]);
 });

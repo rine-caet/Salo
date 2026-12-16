@@ -81,10 +81,13 @@ export function isDueOnDate(rule: RecurrenceRule, date: string): boolean {
   }
 }
 
-/** The rule with the latest `effective_from <= date`; none before the first row. */
+/**
+ * The rule with the latest `effective_from <= date`; none before the first row. A missing history
+ * (a cached 0.1.x task that skipped normalisation) counts as no rule, never as an error.
+ */
 function inEffect(history: Dated<RecurrenceRule>[], date: string): RecurrenceRule | null {
   let found: Dated<RecurrenceRule> | null = null;
-  for (const row of history) {
+  for (const row of history ?? []) {
     if (row.effective_from <= date && (!found || row.effective_from >= found.effective_from)) {
       found = row;
     }
@@ -108,7 +111,7 @@ export function recordRule(
   rule: RecurrenceRule,
 ): Dated<RecurrenceRule>[] {
   return [
-    ...history.filter((row) => row.effective_from < effectiveFrom),
+    ...(history ?? []).filter((row) => row.effective_from < effectiveFrom),
     { effective_from: effectiveFrom, value: rule },
   ].sort((a, b) => compareText(a.effective_from, b.effective_from));
 }

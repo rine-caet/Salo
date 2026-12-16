@@ -12,17 +12,20 @@ import {
   habitPayload,
   habitScoreLocal,
   newKindForFilter,
+  normalizeQuestsSnapshot,
   quickDue,
   sortTodos,
   tagSummary,
   titleFits,
   todoPayload,
+  type CachedQuestsSnapshot,
   type DailyInput,
   type HabitInput,
   type TodoInput,
 } from './quests.ts';
-import { editorFromRule } from './recurrence.ts';
-import type { HabitDto, TagDto, TaskDto } from './types.ts';
+import { localMonth } from './calendar.ts';
+import { editorFromRule, recordRule } from './recurrence.ts';
+import type { HabitDto, HeroProfileDto, TagDto, TaskDto } from './types.ts';
 
 const TODAY = '2026-12-16';
 
@@ -269,4 +272,105 @@ test('tag_summary', () => {
   assert.equal(tagSummary([t('health')]), 'health');
   assert.equal(tagSummary([t('health'), t('focus')]), 'health, focus');
   assert.equal(tagSummary([t('health'), t('focus'), t('home'), t('work')]), 'health, focus +2');
+});
+
+// The 0.1.x server's snapshot (fields as before migration 0004), as an existing install still has
+// it cached on its first 0.2.0 launch: habits lack reset_frequency, streak_protection, tags and
+// period counts; tasks lack priority, streak_protection, streak and recurrence_history.
+test('legacy_snapshot_normalised', () => {
+  const urgentTag: TagDto = {
+    id: 'tag-urgent',
+    name: 'Urgent',
+    color_hex: '#f43f5e',
+    created_at: '2026-11-01T08:00:00+00:00',
+  };
+  const legacy: CachedQuestsSnapshot = {
+    tags: [urgentTag],
+    habits: [
+      {
+        id: 'h1',
+        title: 'Read',
+        notes: null,
+        polarity: 'both',
+        positive_count: 3,
+        negative_count: 1,
+        streak: 2,
+        archived: false,
+        created_at: '2026-11-20T08:00:00+00:00',
+        updated_at: '2026-12-10T08:00:00+00:00',
+      },
+    ],
+    tasks: [
+      {
+        id: 'd1',
+        kind: 'daily',
+        title: 'Stretch',
+        notes: null,
+        due_date: null,
+        recurrence: { type: 'weekdays', days: [1, 3, 5] },
+        completed: false,
+        completed_on_date: false,
+        due_on_date: false,
+        completed_at: null,
+        archived: false,
+        tags: [],
+        created_at: '2026-12-03T09:00:00+00:00',
+        updated_at: '2026-12-03T09:00:00+00:00',
+      },
+      {
+        id: 't1',
+        kind: 'todo',
+        title: 'Call the bank',
+        notes: null,
+        due_date: '2026-12-15',
+        recurrence: null,
+        completed: false,
+        completed_on_date: false,
+        due_on_date: false,
+        completed_at: null,
+        archived: false,
+        tags: [urgentTag],
+        created_at: '2026-12-01T08:00:00+00:00',
+        updated_at: '2026-12-01T08:00:00+00:00',
+      },
+    ],
+    daily_completions: { '2026-12-14': ['d1'] },
+    hero: {} as HeroProfileDto, // not read by the quest helpers
+    shop_catalog: [],
+    upcoming_reminders: [],
+  };
+
+  const snap = normalizeQuestsSnapshot(legacy);
+  const [h] = snap.habits;
+  assert.equal(h.reset_frequency, 'daily');
+  assert.equal(h.streak_protection, false);
+  assert.deepEqual(h.tags, []);
+  assert.equal(h.streak, 2);
+  assert.equal(habitCounts(h), '+0 / \u22120');
+
+  // Migration 0004: a daily's rule takes effect on its creation date (UTC date of created_at),
+  // and a task tagged "urgent" in any case becomes priority urgent.
+  const [daily, todo] = snap.tasks;
+  assert.deepEqual(daily.recurrence_history, [
+    { effective_from: '2026-12-03', value: { type: 'weekdays', days: [1, 3, 5] } },
+  ]);
+  assert.equal(daily.priority, 'normal');
+  assert.equal(daily.streak, 0);
+  assert.equal(daily.streak_protection, false);
+  assert.equal(todo.priority, 'urgent');
+  assert.deepEqual(todo.recurrence_history, []);
+
+  const days = localMonth(2026, 12, snap.tasks, snap.daily_completions, TODAY);
+  const on = (date: string) => days.find((d) => d.date === date);
+  assert.equal(on('2026-12-02')?.daily_due_count, 0); // Wednesday, before it existed
+  assert.equal(on('2026-12-04')?.daily_due_count, 1); // Friday
+  assert.equal(on('2026-12-14')?.daily_completed_count, 1);
+  assert.equal(on('2026-12-14')?.level, 4);
+  assert.equal(on('2026-12-15')?.urgent_count, 1);
+
+  const next = recordRule(daily.recurrence_history, TODAY, { type: 'daily' });
+  assert.deepEqual(
+    next.map((r) => r.effective_from),
+    ['2026-12-03', TODAY],
+  );
 });

@@ -13,7 +13,7 @@ import {
   TODO_COINS,
   TODO_XP,
 } from '../localRpg.ts';
-import { enqueueSyncOp, getKvCache, getQueueCount, saveKvCache } from '../offline.ts';
+import { getKvCache, getQueueCount, saveKvCache } from '../offline.ts';
 import type { SyncOpType } from '../offline.ts';
 import {
   cleanTagName,
@@ -29,39 +29,28 @@ import {
 import type { DailyInput, HabitInput, TodoInput } from '../quests.ts';
 import { compareText, isDueWithHistory, recordRule, ruleFromEditor } from '../recurrence.ts';
 import { salo } from '../state.svelte.ts';
-import type { HabitDto, QuestsSnapshotResponse, TagDto, TaskDto } from '../types.ts';
+import type { HabitDto, TagDto, TaskDto } from '../types.ts';
 import type { QuestItem } from '../types/quests.ts';
 import { todayIsoDate } from '../units.ts';
 
 /**
- * Queues one op, as `salo`'s own `commitMutation` does. The count rises before the queue write
- * finishes, so a view that refetches once nothing is queued cannot fetch ahead of this op.
+ * Queues one op through `salo.commitMutation`, which writes the outbox, then sets the true
+ * `queuedCount` and schedules a sync. The outbox write is async while a write's `bumpQuests()` is
+ * not, so the count rises first: a view that refetches once nothing is queued waits for this op
+ * to sync instead of fetching ahead of it. If the outbox write fails, the true count is read back
+ * (or the bump undone), so the count never stays one too high.
  */
-async function commit(op: SyncOpType, payload: Record<string, unknown>): Promise<void> {
+function commit(op: SyncOpType, payload: Record<string, unknown>): void {
   salo.queuedCount += 1;
-  await enqueueSyncOp(op, payload);
-  salo.queuedCount = await getQueueCount();
-  salo.scheduleSync(300);
-}
-
-function persist(): void {
-  if (!salo.heroProfile) return;
-  const snap: QuestsSnapshotResponse = {
-    tags: salo.tags,
-    habits: salo.habits,
-    tasks: salo.tasks,
-    daily_completions: salo.dailyCompletions,
-    hero: salo.heroProfile,
-    shop_catalog: salo.shopCatalog,
-    upcoming_reminders: salo.upcomingReminders,
-  };
-  void saveKvCache('quests_snapshot', snap);
+  void salo.commitMutation(op, payload).catch(async () => {
+    salo.queuedCount = await getQueueCount().catch(() => Math.max(0, salo.queuedCount - 1));
+  });
 }
 
 /** Ends every write: views and reminders see the change, then the local copy is saved. */
 function settle(): void {
   salo.bumpQuests();
-  persist();
+  void salo.persistQuestsSnapshotLocal();
 }
 
 function nowIso(): string {
@@ -103,7 +92,7 @@ function createTag(name: string): TagDto | null {
     created_at: nowIso(),
   };
   salo.tags = [...salo.tags, tag].sort((a, b) => compareText(a.name, b.name));
-  void commit('create_tag', { id: tag.id, name: tag.name, color_hex: tag.color_hex });
+  commit('create_tag', { id: tag.id, name: tag.name, color_hex: tag.color_hex });
   settle();
   return tag;
 }
@@ -130,7 +119,7 @@ function createHabit(input: HabitInput): HabitDto {
     period_down: 0,
   };
   salo.habits = [habit, ...salo.habits];
-  void commit('create_habit', payload);
+  commit('create_habit', payload);
   settle();
   return habit;
 }
@@ -152,7 +141,7 @@ function updateHabit(habit: HabitDto, input: HabitInput): void {
         }
       : h,
   );
-  void commit('update_habit', payload);
+  commit('update_habit', payload);
   settle();
 }
 
@@ -172,7 +161,7 @@ function scoreHabit(habit: HabitDto, dir: 'up' | 'down'): void {
         : applyLocalHpDamage(salo.heroProfile, NEGATIVE_HP_DAMAGE),
     );
   }
-  void commit('score_habit', {
+  commit('score_habit', {
     id: habit.id,
     direction: dir,
     date: todayIsoDate(),
@@ -210,7 +199,7 @@ function createDaily(input: DailyInput): TaskDto | null {
     recurrence_history: history,
   };
   salo.tasks = [task, ...salo.tasks];
-  void commit('create_task', payload);
+  commit('create_task', payload);
   settle();
   return task;
 }
@@ -223,7 +212,8 @@ function updateDaily(task: TaskDto, input: DailyInput): boolean {
   const ruleChanged = 'recurrence' in payload;
   const now = nowIso();
   replaceTask(task.id, (t) => {
-    const history = ruleChanged ? recordRule(t.recurrence_history, today, rule) : t.recurrence_history;
+    const past = t.recurrence_history ?? []; // a cached 0.1.x task may lack it
+    const history = ruleChanged ? recordRule(past, today, rule) : past;
     return {
       ...t,
       title: input.title.trim(),
@@ -236,7 +226,7 @@ function updateDaily(task: TaskDto, input: DailyInput): boolean {
       updated_at: now,
     };
   });
-  void commit('update_task', payload);
+  commit('update_task', payload);
   settle();
   return true;
 }
@@ -268,7 +258,7 @@ function createTodo(input: TodoInput): TaskDto {
     recurrence_history: [],
   };
   salo.tasks = [task, ...salo.tasks];
-  void commit('create_task', payload);
+  commit('create_task', payload);
   settle();
   return task;
 }
@@ -288,7 +278,7 @@ function updateTodo(task: TaskDto, input: TodoInput): void {
     tags: tagsFor(input.tag_ids),
     updated_at: now,
   }));
-  void commit('update_task', payload);
+  commit('update_task', payload);
   settle();
 }
 
@@ -296,7 +286,7 @@ function setTodoDate(task: TaskDto, date: string | null): void {
   const today = todayIsoDate();
   const now = nowIso();
   replaceTask(task.id, (t) => ({ ...t, due_date: date, due_on_date: date === today, updated_at: now }));
-  void commit('update_task', { id: task.id, due_date: date, today });
+  commit('update_task', { id: task.id, due_date: date, today });
   settle();
 }
 
@@ -331,7 +321,7 @@ function toggleTask(task: TaskDto, date: string): void {
     const coins = isDaily ? DAILY_COINS : TODO_COINS;
     salo.applyRpgDelta(applyLocalReward(salo.heroProfile, sign * xp, sign * coins));
   }
-  void commit('toggle_task', { id: current.id, date, completed: done });
+  commit('toggle_task', { id: current.id, date, completed: done });
   settle();
 }
 
@@ -340,10 +330,10 @@ function archive(item: QuestItem): void {
   const today = todayIsoDate();
   if (item.kind === 'habit') {
     salo.habits = salo.habits.filter((h) => h.id !== item.habit.id);
-    void commit('update_habit', { id: item.habit.id, archived: true, today });
+    commit('update_habit', { id: item.habit.id, archived: true, today });
   } else {
     salo.tasks = salo.tasks.filter((t) => t.id !== item.task.id);
-    void commit('update_task', { id: item.task.id, archived: true, today });
+    commit('update_task', { id: item.task.id, archived: true, today });
   }
   salo.toast('Moved to archive', {
     undo: () => {
@@ -361,12 +351,12 @@ function restore(item: QuestItem): void {
   const today = todayIsoDate();
   if (item.kind === 'habit') {
     salo.habits = reinsert(salo.habits, { ...item.habit, archived: false }, () => true);
-    void commit('update_habit', { id: item.habit.id, archived: false, today });
+    commit('update_habit', { id: item.habit.id, archived: false, today });
   } else {
     const t = item.task;
     let restored: TaskDto = { ...t, archived: false };
     if (t.kind === 'daily' && t.recurrence) {
-      const history = recordRule(t.recurrence_history, today, t.recurrence);
+      const history = recordRule(t.recurrence_history ?? [], today, t.recurrence);
       restored = {
         ...restored,
         recurrence_history: history,
@@ -375,7 +365,7 @@ function restore(item: QuestItem): void {
       };
     }
     salo.tasks = reinsert(salo.tasks, restored, (x) => x.kind === t.kind);
-    void commit('update_task', { id: t.id, archived: false, today });
+    commit('update_task', { id: t.id, archived: false, today });
   }
   settle();
 }
@@ -385,7 +375,7 @@ function deleteForever(item: QuestItem, onUndo: () => void): void {
   const op: SyncOpType = item.kind === 'habit' ? 'delete_habit' : 'delete_task';
   const id = itemId(item);
   const timer = setTimeout(() => {
-    void commit(op, { id });
+    commit(op, { id });
   }, UNDO_MS);
   salo.toast('Deleted forever', {
     undo: () => {
