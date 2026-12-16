@@ -7,8 +7,11 @@ import {
   claimHearthOp,
   createDefaultTapestry,
   createEmptyTapestry,
+  DEFAULT_HERO_NAME,
+  draftFromHero,
   formatKcal,
   hearthToast,
+  mergeDraft,
   noteLength,
   normalizeNote,
   overlayRecap,
@@ -19,7 +22,7 @@ import {
   withHearth,
   workoutLabel,
 } from './hero.ts';
-import type { RecapDto } from './types/hero.ts';
+import type { HeroDraft, RecapDto } from './types/hero.ts';
 import type { RpgDeltaResult } from './types.ts';
 
 function recap(over: Partial<RecapDto> = {}): RecapDto {
@@ -193,4 +196,49 @@ test('pending_kept_for_dates_without_recap', () => {
   });
   assert.deepEqual(pendingAfterSync({}, recaps), {});
   assert.deepEqual(pendingAfterSync(pending, {}), pending);
+});
+
+const SAVED: HeroDraft = {
+  hero_name: 'Mira',
+  skin_tone: '#f1c27d',
+  hair_style: 'bob',
+  hair_color: '#1f2937',
+  outfit: 'adventurer_tunic',
+  hat: null,
+  accessory: 'lantern',
+  pet: 'tarsier',
+};
+
+test('draft_from_hero_fills_old_or_missing_fields', () => {
+  // A whole profile goes in; only the look comes out.
+  const profile = { ...SAVED, user_id: 'u1', level: 3, coins: 40 };
+  assert.deepEqual(draftFromHero(profile), SAVED);
+  // A damaged or very old cache: every field still has a usable value, never undefined.
+  const old = { hero_name: '', skin_tone: null, hat: undefined } as unknown as HeroDraft;
+  const draft = draftFromHero(old);
+  assert.equal(draft.hero_name, DEFAULT_HERO_NAME);
+  assert.equal(draft.skin_tone, '#f1c27d');
+  assert.equal(draft.hair_style, 'spiky');
+  assert.equal(draft.hair_color, '#1f2937');
+  assert.equal(draft.outfit, 'adventurer_tunic');
+  assert.equal(draft.hat, null);
+  assert.equal(draft.accessory, null);
+  assert.equal(draft.pet, null);
+});
+
+test('draft_sync_keeps_unsaved_edits', () => {
+  // First sync: the draft is the saved hero.
+  assert.deepEqual(mergeDraft(SAVED, null, SAVED), SAVED);
+
+  // The owner changed the hair colour but has not saved; the shop then equips a hat.
+  const edited = { ...SAVED, hair_color: '#dc2626' };
+  const afterShop = { ...SAVED, hat: 'straw_hat' };
+  assert.deepEqual(mergeDraft(edited, SAVED, afterShop), { ...edited, hat: 'straw_hat' });
+
+  // A save that changed nothing in the look (tapestry, hero art) leaves the edit alone.
+  assert.deepEqual(mergeDraft(edited, SAVED, { ...SAVED }), edited);
+
+  // A field the saved hero changed wins over the edit to that same field.
+  const renamed = { ...SAVED, hero_name: 'Salo Hero' };
+  assert.deepEqual(mergeDraft({ ...SAVED, hero_name: '  ' }, SAVED, renamed), renamed);
 });

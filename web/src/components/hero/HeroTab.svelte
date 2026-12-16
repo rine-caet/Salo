@@ -1,33 +1,119 @@
 <script lang="ts">
-  // The Hero tab (spec §12). Left: the hero card and the weekly boss. Right: Customize, Shop and
-  // Painter, which are still the old studio until Plan 7 Task 5 replaces them.
+  // The Hero tab (spec §12). Left: the hero card and the weekly boss. Right: Customize, Gear Shop
+  // and Painter, whose drafts the diorama follows as they change.
   import { untrack } from 'svelte';
-  import { createDefaultTapestry } from '../../lib/hero';
-  import { composeHeroGrid16, getPetSprite } from '../../lib/pixelHero';
+  import { createDefaultTapestry, DEFAULT_HERO_NAME, draftFromHero, mergeDraft } from '../../lib/hero';
+  import {
+    cloneGrid,
+    composeHeroGrid16,
+    createEmptyGrid,
+    getPetSprite,
+    type PixelGrid16,
+  } from '../../lib/pixelHero';
   import { salo } from '../../lib/state.svelte';
   import { heroStore } from '../../lib/stores/hero.svelte';
-  import type { PixelGrid } from '../../lib/types/hero';
-  import HeroStudioView from '../HeroStudioView.svelte';
+  import type { HeroProfileDto } from '../../lib/types';
+  import type { HeroDraft, PixelGrid } from '../../lib/types/hero';
+  import Segmented from '../ui/Segmented.svelte';
   import BossCard from './BossCard.svelte';
+  import CustomizePanel from './CustomizePanel.svelte';
   import HeroCard from './HeroCard.svelte';
+  import PainterPanel from './PainterPanel.svelte';
   import RecapSheet from './RecapSheet.svelte';
+  import ShopPanel from './ShopPanel.svelte';
+
+  type Sub = 'customize' | 'shop' | 'painter';
+  type Canvas = 'hero' | 'tapestry';
 
   const BOSS_RELOAD_DELAY_MS = 800;
+  const SUBS: { value: Sub; label: string }[] = [
+    { value: 'customize', label: 'Customize' },
+    { value: 'shop', label: 'Gear Shop' },
+    { value: 'painter', label: 'Painter' },
+  ];
 
   let recapOpen = $state(false);
 
-  // What the diorama shows. Task 5 feeds these from the Customize and Painter drafts.
+  // Session-only studio state. The drafts start from the saved hero (see `syncDrafts`).
+  let sub = $state<Sub>('customize');
+  let draft = $state<HeroDraft>(draftFromHero({} as HeroDraft));
+  let painterCanvas = $state<Canvas>('hero');
+  let painterGrid = $state<PixelGrid16>(createEmptyGrid(16));
+  let tapestryDraft = $state<PixelGrid>(createDefaultTapestry());
+
+  /** Saved hero art, when it is a usable 16×16 grid (PixelAvatar's rule); normalised. */
+  function savedArt(p: HeroProfileDto | null): PixelGrid16 | null {
+    const grid = p?.custom_pixel_grid;
+    return Array.isArray(grid) && grid.length === 16 ? cloneGrid(grid, 16) : null;
+  }
+
+  /** The saved tapestry, normalised to 12×12; never saved (null, or a 0.1.x cache) is the preset. */
+  function savedTapestry(p: HeroProfileDto | null): PixelGrid {
+    const grid = p?.tapestry;
+    return Array.isArray(grid) ? cloneGrid(grid, 12) : createDefaultTapestry();
+  }
+
+  // What the diorama shows: the draft being worked on, else the saved hero.
+  const savedHeroArt = $derived(savedArt(salo.heroProfile));
   const previewHero = $derived.by((): PixelGrid => {
-    const p = salo.heroProfile;
-    if (!p) return [];
-    return p.custom_pixel_grid && p.custom_pixel_grid.length === 16
-      ? p.custom_pixel_grid
-      : composeHeroGrid16(p);
+    if (sub === 'painter' && painterCanvas === 'hero') return painterGrid;
+    if (sub !== 'customize' && savedHeroArt) return savedHeroArt;
+    return composeHeroGrid16(draft);
   });
-  const previewPet = $derived<PixelGrid | null>(getPetSprite(salo.heroProfile?.pet ?? null));
+  const previewPet = $derived<PixelGrid | null>(getPetSprite(draft.pet));
   const previewTapestry = $derived<PixelGrid>(
-    salo.heroProfile?.tapestry ?? createDefaultTapestry(),
+    sub === 'painter' && painterCanvas === 'tapestry'
+      ? tapestryDraft
+      : savedTapestry(salo.heroProfile),
   );
+
+  // Drafts follow the saved hero whenever its `updated_at` moves (a save here, a shop purchase, a
+  // sync from another device). Each draft takes only what changed in its own source, so saving
+  // one canvas or the look never wipes unsaved work in another.
+  let seenAt: string | undefined;
+  let seenLook: HeroDraft | null = null;
+  let seenArt = '';
+  let seenTapestry = '';
+
+  function syncDrafts(p: HeroProfileDto) {
+    const first = seenLook === null;
+    const look = draftFromHero(p);
+    draft = mergeDraft(draft, seenLook, look);
+    seenLook = look;
+
+    // The painter starts from the saved art (else the composed hero) and then follows only newly
+    // saved art. Going back to the composed hero keeps the painting, so it can be saved again.
+    const art = savedArt(p);
+    const artKey = art ? JSON.stringify(art) : '';
+    if (first) painterGrid = art ?? composeHeroGrid16(look);
+    else if (art && artKey !== seenArt) painterGrid = art;
+    seenArt = artKey;
+
+    const tapestry = savedTapestry(p);
+    const tapestryKey = JSON.stringify(tapestry);
+    if (tapestryKey !== seenTapestry) tapestryDraft = tapestry;
+    seenTapestry = tapestryKey;
+  }
+
+  // `.pre`: the first sync runs before the first paint, so the diorama never shows the defaults.
+  $effect.pre(() => {
+    const p = salo.heroProfile;
+    if (!p || p.updated_at === seenAt) return;
+    seenAt = p.updated_at;
+    untrack(() => syncDrafts(p));
+  });
+
+  function saveAppearance() {
+    const p = salo.heroProfile;
+    if (!p) return;
+    salo.updateHeroAvatarLocal({
+      ...draft,
+      hero_name: draft.hero_name.trim() || DEFAULT_HERO_NAME,
+      // Saved hero art would cover the new look, so saving the look shows it.
+      ...(p.custom_pixel_grid ? { custom_pixel_grid: null } : {}),
+    });
+    salo.toast('Appearance saved');
+  }
 
   /** Offline, the store falls back to the cache; a failing cache read stays silent. */
   function reloadBoss() {
@@ -81,14 +167,41 @@
       />
       <BossCard />
     </div>
-    <div class="min-w-0">
-      <HeroStudioView />
+    <div class="flex min-w-0 flex-col gap-3">
+      <Segmented
+        options={SUBS}
+        value={sub}
+        onChange={(v) => (sub = v as Sub)}
+        ariaLabel="Hero studio"
+      />
+      <div class="salo-card studio">
+        {#if sub === 'customize'}
+          <CustomizePanel {draft} onDraft={(d) => (draft = d)} onSave={saveAppearance} />
+        {:else if sub === 'shop'}
+          <ShopPanel />
+        {:else}
+          <PainterPanel
+            canvas={painterCanvas}
+            onCanvas={(c) => (painterCanvas = c)}
+            heroGrid={painterGrid}
+            onHeroGrid={(g) => (painterGrid = g)}
+            tapestry={tapestryDraft}
+            onTapestry={(g) => (tapestryDraft = g)}
+            {draft}
+          />
+        {/if}
+      </div>
     </div>
   </div>
   <RecapSheet open={recapOpen} onClose={() => (recapOpen = false)} />
 {/if}
 
 <style>
+  .studio {
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
   .loading {
     margin: 0;
     font-size: 14px;

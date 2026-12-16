@@ -1,7 +1,7 @@
 // Pure Hero rules: request paths, note and hearth rules, the recap overlay and the tapestry
 // presets. Imports are type-only so `node --test` runs this file directly.
 
-import type { PendingRecap, PixelGrid, RecapDto } from './types/hero.ts';
+import type { HeroDraft, PendingRecap, PixelGrid, RecapDto } from './types/hero.ts';
 import type { RpgDeltaResult } from './types.ts';
 
 export const HEARTH_XP = 20;
@@ -151,6 +151,52 @@ export function pct(value: number, max: number): number {
 /** The Evening Recap pillow glows from 18:00 local time. */
 export function recapGlows(minute: number): boolean {
   return minute >= RECAP_GLOW_FROM_MINUTE;
+}
+
+// --- Customize draft ----------------------------------------------------------------------
+
+/** What a blank hero name saves as. */
+export const DEFAULT_HERO_NAME = 'Salo Hero';
+
+/** The look a hero starts with; also the fallback for a field an old cache lacks. */
+const LOOK_DEFAULTS = {
+  skin_tone: '#f1c27d',
+  hair_style: 'spiky',
+  hair_color: '#1f2937',
+  outfit: 'adventurer_tunic',
+} as const;
+
+const text = (v: unknown, fallback: string): string =>
+  typeof v === 'string' && v !== '' ? v : fallback;
+const slot = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+
+/** The Customize draft for a saved hero. A missing or damaged field takes its default. */
+export function draftFromHero(hero: HeroDraft): HeroDraft {
+  return {
+    hero_name: text(hero.hero_name, DEFAULT_HERO_NAME),
+    skin_tone: text(hero.skin_tone, LOOK_DEFAULTS.skin_tone),
+    hair_style: text(hero.hair_style, LOOK_DEFAULTS.hair_style),
+    hair_color: text(hero.hair_color, LOOK_DEFAULTS.hair_color),
+    outfit: text(hero.outfit, LOOK_DEFAULTS.outfit),
+    hat: slot(hero.hat),
+    accessory: slot(hero.accessory),
+    pet: slot(hero.pet),
+  };
+}
+
+/**
+ * Brings the draft up to date with the saved hero. Only the fields the saved hero changed since
+ * the last sync (`seen`) are taken, so a save elsewhere (a shop equip, the hero art, the
+ * tapestry) never wipes a choice the owner has not saved yet. `seen` null is the first sync.
+ */
+export function mergeDraft(draft: HeroDraft, seen: HeroDraft | null, saved: HeroDraft): HeroDraft {
+  if (!seen) return { ...saved };
+  const out: HeroDraft = { ...draft };
+  const take = <K extends keyof HeroDraft>(key: K) => {
+    if (saved[key] !== seen[key]) out[key] = saved[key];
+  };
+  for (const key of Object.keys(saved) as (keyof HeroDraft)[]) take(key);
+  return out;
 }
 
 // --- Tapestry -----------------------------------------------------------------------------
