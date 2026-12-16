@@ -183,7 +183,7 @@ pub struct CalendarDayResponse {
     pub habit_logs_count: i64,
 }
 
-fn today_iso() -> String {
+pub(crate) fn today_iso() -> String {
     Utc::now().date_naive().format("%Y-%m-%d").to_string()
 }
 

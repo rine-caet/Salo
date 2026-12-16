@@ -12,3 +12,4 @@ pub mod quests;
 pub mod recipes;
 pub mod settings;
 pub mod weight;
+pub mod workouts;

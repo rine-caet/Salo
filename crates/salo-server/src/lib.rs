@@ -131,6 +131,26 @@ pub fn build_app(state: AppState) -> Router {
             "/habits/{id}",
             put(routes::quests::update_habit).delete(routes::quests::delete_habit),
         )
+        .route(
+            "/workouts/routines",
+            get(routes::workouts::list_routines).post(routes::workouts::create_routine),
+        )
+        .route(
+            "/workouts/routines/order",
+            put(routes::workouts::reorder_routines),
+        )
+        .route(
+            "/workouts/routines/{id}",
+            put(routes::workouts::update_routine).delete(routes::workouts::delete_routine),
+        )
+        .route(
+            "/workouts/overrides/swap",
+            post(routes::workouts::swap_days),
+        )
+        .route(
+            "/workouts/overrides/{date}",
+            put(routes::workouts::put_override).delete(routes::workouts::delete_override),
+        )
         .route("/habits/{id}/score", post(routes::quests::score_habit))
         .route(
             "/tasks",
