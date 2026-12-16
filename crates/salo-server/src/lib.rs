@@ -151,6 +151,23 @@ pub fn build_app(state: AppState) -> Router {
             "/workouts/overrides/{date}",
             put(routes::workouts::put_override).delete(routes::workouts::delete_override),
         )
+        .route("/workouts/day/{date}", get(routes::sessions::get_day))
+        .route("/workouts/history", get(routes::sessions::get_history))
+        .route("/workouts/sessions", post(routes::sessions::start_session))
+        .route("/workouts/sessions/{id}", delete(routes::sessions::delete_session))
+        .route("/workouts/sessions/{id}/done", post(routes::sessions::complete_session))
+        .route("/workouts/sessions/{id}/reopen", post(routes::sessions::reopen_session))
+        .route("/workouts/sessions/{id}/save-weights", post(routes::sessions::save_weights))
+        .route("/workouts/sessions/{id}/exercises", post(routes::sessions::add_exercise))
+        .route(
+            "/workouts/session-exercises/{id}",
+            put(routes::sessions::update_exercise).delete(routes::sessions::delete_exercise),
+        )
+        .route("/workouts/session-exercises/{id}/sets", post(routes::sessions::log_set))
+        .route(
+            "/workouts/sets/{id}",
+            put(routes::sessions::update_set).delete(routes::sessions::delete_set),
+        )
         .route("/habits/{id}/score", post(routes::quests::score_habit))
         .route(
             "/tasks",

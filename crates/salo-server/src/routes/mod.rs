@@ -10,6 +10,7 @@ pub mod notifications;
 pub mod profile;
 pub mod quests;
 pub mod recipes;
+pub mod sessions;
 pub mod settings;
 pub mod weight;
 pub mod workouts;

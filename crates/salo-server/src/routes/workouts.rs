@@ -123,22 +123,34 @@ fn validate_weekdays(days: &[u8]) -> AppResult<u8> {
     Ok(mask_from_weekdays(days))
 }
 
+/// Validates one exercise's fields and returns the trimmed name.
+pub(crate) fn validate_exercise_fields(
+    name: &str,
+    target_sets: i64,
+    target_reps: i64,
+    weight_kg: f64,
+    rest_sec: i64,
+) -> AppResult<String> {
+    let name = validate_name(name)?;
+    if !(1..=20).contains(&target_sets) {
+        return Err(AppError::BadRequest("target_sets must be 1..=20".to_string()));
+    }
+    if !(1..=100).contains(&target_reps) {
+        return Err(AppError::BadRequest("target_reps must be 1..=100".to_string()));
+    }
+    if !weight_kg.is_finite() || !(0.0..=1000.0).contains(&weight_kg) {
+        return Err(AppError::BadRequest("weight_kg must be 0..=1000".to_string()));
+    }
+    if !(0..=900).contains(&rest_sec) {
+        return Err(AppError::BadRequest("rest_sec must be 0..=900".to_string()));
+    }
+    Ok(name)
+}
+
 fn validate_exercises(list: &[RoutineExerciseInput]) -> AppResult<()> {
     let mut seen = std::collections::HashSet::new();
     for e in list {
-        validate_name(&e.name)?;
-        if !(1..=20).contains(&e.target_sets) {
-            return Err(AppError::BadRequest("target_sets must be 1..=20".to_string()));
-        }
-        if !(1..=100).contains(&e.target_reps) {
-            return Err(AppError::BadRequest("target_reps must be 1..=100".to_string()));
-        }
-        if !e.weight_kg.is_finite() || !(0.0..=1000.0).contains(&e.weight_kg) {
-            return Err(AppError::BadRequest("weight_kg must be 0..=1000".to_string()));
-        }
-        if !(0..=900).contains(&e.rest_sec) {
-            return Err(AppError::BadRequest("rest_sec must be 0..=900".to_string()));
-        }
+        validate_exercise_fields(&e.name, e.target_sets, e.target_reps, e.weight_kg, e.rest_sec)?;
         if let Some(id) = e.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if !seen.insert(id.to_string()) {
                 return Err(AppError::BadRequest("duplicate exercise id".to_string()));
@@ -148,7 +160,7 @@ fn validate_exercises(list: &[RoutineExerciseInput]) -> AppResult<()> {
     Ok(())
 }
 
-fn resolve_today(today: Option<&str>) -> AppResult<String> {
+pub(crate) fn resolve_today(today: Option<&str>) -> AppResult<String> {
     match today.map(str::trim).filter(|s| !s.is_empty()) {
         Some(t) => {
             validate_iso_date(t)?;
@@ -210,7 +222,7 @@ async fn load_history(conn: &mut SqliteConnection, routine_id: &str) -> AppResul
         .collect())
 }
 
-async fn load_exercises(pool: &SqlitePool, routine_id: &str) -> AppResult<Vec<RoutineExerciseDto>> {
+pub(crate) async fn load_exercises(pool: &SqlitePool, routine_id: &str) -> AppResult<Vec<RoutineExerciseDto>> {
     let rows = sqlx::query(
         "SELECT id, position, name, target_sets, target_reps, weight_kg, rest_sec
          FROM workout_routine_exercises WHERE routine_id = ? ORDER BY position",
@@ -261,7 +273,7 @@ async fn build_routine_dto(
     })
 }
 
-async fn fetch_routine_row(
+pub(crate) async fn fetch_routine_row(
     pool: impl SqliteExecutor<'_>,
     user_id: &str,
     id: &str,
@@ -275,7 +287,7 @@ async fn fetch_routine_row(
 }
 
 /// Like `fetch_routine_row` but archived routines count as not found.
-async fn fetch_active_routine_row(
+pub(crate) async fn fetch_active_routine_row(
     pool: impl SqliteExecutor<'_>,
     user_id: &str,
     id: &str,
@@ -578,7 +590,7 @@ pub async fn resolve_day_plan(
     resolve_day_plan_conn(&mut conn, user_id, date).await
 }
 
-async fn resolve_day_plan_conn(
+pub(crate) async fn resolve_day_plan_conn(
     conn: &mut SqliteConnection,
     user_id: &str,
     date: &str,

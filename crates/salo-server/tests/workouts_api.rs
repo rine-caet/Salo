@@ -348,3 +348,344 @@ async fn failed_create_leaves_no_routine_behind() {
         0
     );
 }
+
+// ---- Sessions, sets, starting weights, history ----
+
+const TUESDAY: &str = "2026-12-15";
+const NEXT_TUESDAY: &str = "2026-12-22";
+
+/// Pull Day on Tuesdays with a 122.5 kg deadlift and a row.
+async fn pull_day(srv: &TestServer, tok: &str) -> Value {
+    srv.json(
+        Method::POST,
+        "/api/v1/workouts/routines",
+        Some(tok),
+        Some(json!({
+            "name": "Pull Day", "weekdays": [2], "today": "2026-12-01",
+            "exercises": [
+                { "name": "Barbell Deadlift", "target_sets": 3, "target_reps": 5, "weight_kg": 122.5, "rest_sec": 180 },
+                { "name": "Row", "target_sets": 3, "target_reps": 8, "weight_kg": 60.0, "rest_sec": 90 }
+            ]
+        })),
+    )
+    .await
+}
+
+async fn start(srv: &TestServer, tok: &str, date: &str) -> Value {
+    srv.json(Method::POST, "/api/v1/workouts/sessions", Some(tok), Some(json!({ "date": date })))
+        .await
+}
+
+async fn log_set(srv: &TestServer, tok: &str, ex_id: &str, id: Option<&str>, kg: f64, reps: i64) -> Value {
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/workouts/session-exercises/{ex_id}/sets"),
+        Some(tok),
+        Some(json!({ "id": id, "weight_kg": kg, "reps": reps })),
+    )
+    .await
+}
+
+async fn xp(srv: &TestServer, tok: &str) -> i64 {
+    srv.json(Method::GET, "/api/v1/hero", Some(tok), None).await["profile"]["xp"]
+        .as_i64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn session_snapshot_and_preview() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let routine = pull_day(&srv, &tok).await;
+
+    let day = srv.json(Method::GET, &format!("/api/v1/workouts/day/{TUESDAY}"), Some(&tok), None).await;
+    assert_eq!(day["status"], "scheduled");
+    assert_eq!(day["preview"][0]["weight_kg"], 122.5);
+    assert!(day["session"].is_null());
+
+    let session = start(&srv, &tok, TUESDAY).await;
+    assert_eq!(session["status"], "in_progress");
+    assert_eq!(session["routine_name"], "Pull Day");
+    assert_eq!(session["exercises"][0]["weight_kg"], 122.5);
+
+    // Editing the routine afterwards does not touch the session.
+    let rid = routine["id"].as_str().unwrap();
+    let ex_id = routine["exercises"][0]["id"].clone();
+    srv.json(
+        Method::PUT,
+        &format!("/api/v1/workouts/routines/{rid}"),
+        Some(&tok),
+        Some(json!({ "exercises": [
+            { "id": ex_id, "name": "Deadlift", "target_sets": 5, "target_reps": 3, "weight_kg": 140.0, "rest_sec": 60 }
+        ], "today": "2026-12-14" })),
+    )
+    .await;
+    let day = srv.json(Method::GET, &format!("/api/v1/workouts/day/{TUESDAY}"), Some(&tok), None).await;
+    assert_eq!(day["status"], "in_progress");
+    assert_eq!(day["session"]["exercises"].as_array().unwrap().len(), 2);
+    assert_eq!(day["session"]["exercises"][0]["name"], "Barbell Deadlift");
+    assert_eq!(day["session"]["exercises"][0]["weight_kg"], 122.5);
+    assert!(day["preview"].as_array().unwrap().is_empty());
+
+    // Starting again returns the same session, whatever id is sent.
+    let again = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(&tok),
+            Some(json!({ "date": TUESDAY, "id": "other" })),
+        )
+        .await;
+    assert_eq!(again["id"], session["id"]);
+
+    // No plan -> "none"; rest plan -> "rest".
+    let day = srv.json(Method::GET, "/api/v1/workouts/day/2026-12-16", Some(&tok), None).await;
+    assert_eq!(day["status"], "none");
+    srv.json(
+        Method::PUT,
+        "/api/v1/workouts/overrides/2026-12-17",
+        Some(&tok),
+        Some(json!({ "kind": "rest" })),
+    )
+    .await;
+    let day = srv.json(Method::GET, "/api/v1/workouts/day/2026-12-17", Some(&tok), None).await;
+    assert_eq!(day["status"], "rest");
+
+    // A quick workout on a day without a plan is empty.
+    let quick = start(&srv, &tok, "2026-12-16").await;
+    assert_eq!(quick["routine_name"], "Quick workout");
+    assert!(quick["exercises"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn starts_from_last_time() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let routine = pull_day(&srv, &tok).await;
+    let rid = routine["id"].as_str().unwrap();
+    let dead_id = routine["exercises"][0]["id"].as_str().unwrap().to_string();
+
+    let session = start(&srv, &tok, TUESDAY).await;
+    let ex = session["exercises"][0]["id"].as_str().unwrap();
+    log_set(&srv, &tok, ex, None, 125.0, 5).await;
+    log_set(&srv, &tok, ex, None, 125.0, 5).await;
+    let sid = session["id"].as_str().unwrap();
+    let done = srv
+        .json(Method::POST, &format!("/api/v1/workouts/sessions/{sid}/done"), Some(&tok), None)
+        .await;
+    assert_eq!(
+        done["weight_changes"],
+        json!([{ "routine_exercise_id": dead_id, "name": "Barbell Deadlift", "old_kg": 122.5, "new_kg": 125.0 }])
+    );
+
+    let day = srv
+        .json(Method::GET, &format!("/api/v1/workouts/day/{NEXT_TUESDAY}"), Some(&tok), None)
+        .await;
+    assert_eq!(day["preview"][0]["weight_kg"], 125.0);
+    // The row was never logged: it keeps the routine weight.
+    assert_eq!(day["preview"][1]["weight_kg"], 60.0);
+
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/workouts/sessions/{sid}/save-weights"),
+        Some(&tok),
+        Some(json!({ "changes": [{ "routine_exercise_id": dead_id, "weight_kg": 125.0 }] })),
+    )
+    .await;
+    let list = srv.json(Method::GET, "/api/v1/workouts/routines", Some(&tok), None).await;
+    assert_eq!(list[0]["id"], rid);
+    assert_eq!(list[0]["exercises"][0]["weight_kg"], 125.0);
+
+    // Done again: idempotent, no reward, and no more changes to offer.
+    let again = srv
+        .json(Method::POST, &format!("/api/v1/workouts/sessions/{sid}/done"), Some(&tok), None)
+        .await;
+    assert!(again["rpg"].is_null());
+    assert!(again["weight_changes"].as_array().unwrap().is_empty());
+
+    // save-weights with a foreign id fails as a whole.
+    let (st, _) = srv
+        .req(
+            Method::POST,
+            &format!("/api/v1/workouts/sessions/{sid}/save-weights"),
+            Some(&tok),
+            Some(json!({ "changes": [
+                { "routine_exercise_id": dead_id, "weight_kg": 130.0 },
+                { "routine_exercise_id": "nope", "weight_kg": 1.0 }
+            ] })),
+        )
+        .await;
+    assert_eq!(st.as_u16(), 404);
+    let list = srv.json(Method::GET, "/api/v1/workouts/routines", Some(&tok), None).await;
+    assert_eq!(list[0]["exercises"][0]["weight_kg"], 125.0);
+}
+
+#[tokio::test]
+async fn set_and_session_rewards_cannot_farm() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    pull_day(&srv, &tok).await;
+    let base = xp(&srv, &tok).await;
+    let session = start(&srv, &tok, TUESDAY).await;
+    let sid = session["id"].as_str().unwrap();
+    let ex = session["exercises"][0]["id"].as_str().unwrap();
+
+    let first = log_set(&srv, &tok, ex, Some("set-a"), 100.0, 5).await;
+    assert_eq!(first["rpg"]["xp_delta"], 3);
+    // Same id again is a no-op.
+    let dup = log_set(&srv, &tok, ex, Some("set-a"), 100.0, 5).await;
+    assert!(dup["rpg"].is_null());
+    assert_eq!(dup["set"]["id"], "set-a");
+    assert_eq!(xp(&srv, &tok).await, base + 3);
+
+    srv.json(Method::DELETE, "/api/v1/workouts/sets/set-a", Some(&tok), None).await;
+    assert_eq!(xp(&srv, &tok).await, base);
+    let again = log_set(&srv, &tok, ex, Some("set-a"), 100.0, 5).await;
+    assert_eq!(again["rpg"]["xp_delta"], 3);
+
+    let done_uri = format!("/api/v1/workouts/sessions/{sid}/done");
+    let done = srv.json(Method::POST, &done_uri, Some(&tok), None).await;
+    assert_eq!(done["rpg"]["xp_delta"], 40);
+    srv.json(Method::POST, &format!("/api/v1/workouts/sessions/{sid}/reopen"), Some(&tok), None).await;
+    assert_eq!(xp(&srv, &tok).await, base + 3);
+    srv.json(Method::POST, &done_uri, Some(&tok), None).await;
+    assert_eq!(xp(&srv, &tok).await, base + 43);
+    assert_eq!(
+        srv.sql_i64("SELECT COALESCE(SUM(boss_damage), 0) FROM reward_events WHERE reversed_at IS NULL")
+            .await,
+        8 + 25
+    );
+}
+
+#[tokio::test]
+async fn start_with_client_snapshot() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let session = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(&tok),
+            Some(json!({
+                "date": TUESDAY,
+                "exercises": [{ "id": "se-1", "name": "Goblet Squat", "target_sets": 3,
+                                "target_reps": 10, "weight_kg": 24, "rest_sec": 90 }]
+            })),
+        )
+        .await;
+    assert_eq!(session["exercises"][0]["id"], "se-1");
+    let set = log_set(&srv, &tok, "se-1", None, 24.0, 10).await;
+    assert_eq!(set["set"]["set_index"], 0);
+    assert_eq!(set["set"]["reps"], 10);
+
+    // Invalid snapshot values are rejected.
+    let (st, _) = srv
+        .req(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(&tok),
+            Some(json!({ "date": "2026-12-16", "exercises": [
+                { "id": "x", "name": "", "target_sets": 3, "target_reps": 10, "weight_kg": 24, "rest_sec": 90 }
+            ] })),
+        )
+        .await;
+    assert_eq!(st.as_u16(), 400);
+}
+
+#[tokio::test]
+async fn delete_session_reverses_rewards() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    pull_day(&srv, &tok).await;
+    let base = xp(&srv, &tok).await;
+    let session = start(&srv, &tok, TUESDAY).await;
+    let sid = session["id"].as_str().unwrap();
+    let ex = session["exercises"][0]["id"].as_str().unwrap();
+    log_set(&srv, &tok, ex, None, 100.0, 5).await;
+    log_set(&srv, &tok, ex, None, 100.0, 5).await;
+    srv.json(Method::POST, &format!("/api/v1/workouts/sessions/{sid}/done"), Some(&tok), None).await;
+    assert_eq!(xp(&srv, &tok).await, base + 46);
+
+    srv.json(Method::DELETE, &format!("/api/v1/workouts/sessions/{sid}"), Some(&tok), None).await;
+    assert_eq!(xp(&srv, &tok).await, base);
+    let hist = srv
+        .json(Method::GET, "/api/v1/workouts/history?today=2026-12-16", Some(&tok), None)
+        .await;
+    assert!(hist["sessions"].as_array().unwrap().is_empty());
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_sets").await, 0);
+}
+
+#[tokio::test]
+async fn delete_exercise_and_edit_set() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    pull_day(&srv, &tok).await;
+    let base = xp(&srv, &tok).await;
+    let session = start(&srv, &tok, TUESDAY).await;
+    let sid = session["id"].as_str().unwrap();
+    let ex = session["exercises"][0]["id"].as_str().unwrap();
+    let set = log_set(&srv, &tok, ex, None, 100.0, 5).await;
+    let set_id = set["set"]["id"].as_str().unwrap();
+    let edited = srv
+        .json(Method::PUT, &format!("/api/v1/workouts/sets/{set_id}"), Some(&tok), Some(json!({ "reps": 6 })))
+        .await;
+    assert_eq!(edited["reps"], 6);
+    assert_eq!(edited["weight_kg"], 100.0);
+
+    let added = srv
+        .json(
+            Method::POST,
+            &format!("/api/v1/workouts/sessions/{sid}/exercises"),
+            Some(&tok),
+            Some(json!({ "name": "Curl", "target_sets": 3, "target_reps": 12, "weight_kg": 15, "rest_sec": 60 })),
+        )
+        .await;
+    assert_eq!(added["position"], 2);
+    let updated = srv
+        .json(
+            Method::PUT,
+            &format!("/api/v1/workouts/session-exercises/{}", added["id"].as_str().unwrap()),
+            Some(&tok),
+            Some(json!({ "weight_kg": 17.5 })),
+        )
+        .await;
+    assert_eq!(updated["weight_kg"], 17.5);
+    assert_eq!(updated["name"], "Curl");
+
+    srv.json(Method::DELETE, &format!("/api/v1/workouts/session-exercises/{ex}"), Some(&tok), None).await;
+    assert_eq!(xp(&srv, &tok).await, base);
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_sets").await, 0);
+}
+
+#[tokio::test]
+async fn history_lists_sessions_and_cardio() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    pull_day(&srv, &tok).await;
+    let uid = srv.user_id("alice").await;
+    let session = start(&srv, &tok, TUESDAY).await;
+    let ex = session["exercises"][0]["id"].as_str().unwrap();
+    log_set(&srv, &tok, ex, None, 100.0, 5).await;
+    log_set(&srv, &tok, ex, None, 100.0, 5).await;
+    for (id, date, deleted) in [("c1", "2026-12-14", "NULL"), ("c2", "2026-12-14", "'2026-12-14'"), ("c3", "2026-01-01", "NULL")] {
+        srv.sql_exec(&format!(
+            "INSERT INTO exercise_entries (id, user_id, logged_date, activity_name, duration_min, calories_burned, created_at, deleted_at)
+             VALUES ('{id}', '{uid}', '{date}', 'Run', 30, 300, '2026-12-14T08:00:00Z', {deleted})"
+        ))
+        .await;
+    }
+    let hist = srv
+        .json(Method::GET, "/api/v1/workouts/history?today=2026-12-16", Some(&tok), None)
+        .await;
+    assert_eq!(hist["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(hist["sessions"][0]["volume_kg"], 1000.0);
+    assert_eq!(hist["sessions"][0]["set_count"], 2);
+    assert_eq!(hist["cardio"].as_array().unwrap().len(), 1);
+    assert_eq!(hist["cardio"][0]["id"], "c1");
+
+    let wide = srv
+        .json(Method::GET, "/api/v1/workouts/history?from=2026-01-01&to=2026-12-31", Some(&tok), None)
+        .await;
+    assert_eq!(wide["cardio"].as_array().unwrap().len(), 2);
+    assert_eq!(wide["cardio"][0]["id"], "c1");
+}
