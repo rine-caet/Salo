@@ -29,6 +29,9 @@ mkdir -p "$BACKUP_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 TMP_DB="$BACKUP_DIR/salo-$STAMP.db"
 OUT_GZ="$TMP_DB.gz"
+# A failed .backup or gzip must not leave the uncompressed copy behind. After a successful
+# gzip, which removes it, this does nothing.
+trap 'rm -f -- "$TMP_DB" "$TMP_DB-journal" "$TMP_DB-wal" "$TMP_DB-shm"' EXIT
 
 # Uses SQLite's online .backup API so it is 100% safe while salo-server is running in WAL mode.
 sqlite3 "$DB_PATH" ".backup '$TMP_DB'"

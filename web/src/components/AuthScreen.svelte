@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, getServerUrl, setServerUrl } from '../lib/api';
+  import { api, getServerUrl, normalizeServerUrl, setServerUrl } from '../lib/api';
   import { salo } from '../lib/state.svelte';
 
   let mode = $state<'login' | 'register'>(salo.hasUsers ? 'login' : 'register');
@@ -16,7 +16,13 @@
     error = null;
     busy = true;
     try {
+      const serverChanged = normalizeServerUrl(serverUrl) !== getServerUrl();
       setServerUrl(serverUrl);
+      if (serverChanged) {
+        // A new address gets the start-up version check; a too-old server swaps in the gate.
+        await salo.checkHealth();
+        if (salo.serverTooOld) return;
+      }
       if (mode === 'register') {
         await api.register(username.trim(), password, salo.hasUsers ? inviteCode.trim() : undefined);
         salo.hasUsers = true;
@@ -32,128 +38,254 @@
   }
 </script>
 
-<div class="flex flex-1 flex-col justify-center px-5 py-8">
-  <div class="mb-7 text-center">
-    <div
-      class="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl text-2xl font-extrabold text-white"
-      style="background: linear-gradient(135deg, var(--accent), var(--green));"
-    >
-      S
-    </div>
-    <h1 class="text-2xl font-extrabold tracking-tight">Salo</h1>
-    <p class="mt-1 text-sm text-[var(--text-muted)]">
-      {salo.hasUsers ? 'Sign in to your private diary' : 'Create your first admin account'}
-    </p>
-  </div>
+<div class="entry">
+  <div class="inner">
+    <header class="head">
+      <h1>Salo</h1>
+      <p class="sub">
+        {salo.hasUsers ? 'Sign in to your private diary' : 'Create your first admin account'}
+      </p>
+    </header>
 
-  <form onsubmit={submit} class="salo-card space-y-3">
-    {#if error}
-      <div
-        class="rounded-xl border border-rose-500/30 bg-[var(--rose-soft)] px-3 py-2 text-xs font-semibold text-[var(--rose)]"
-      >
-        {error}
-      </div>
-    {/if}
+    <form onsubmit={submit} class="salo-card form">
+      {#if error}
+        <div class="error" role="alert">{error}</div>
+      {/if}
 
-    <div>
-      <label class="mb-1 block text-xs text-[var(--text-muted)]" for="auth-user">Username</label>
-      <input
-        id="auth-user"
-        class="salo-input"
-        bind:value={username}
-        autocomplete="username"
-        required
-        minlength={3}
-        placeholder="e.g. rine"
-      />
-    </div>
-
-    <div>
-      <label class="mb-1 block text-xs text-[var(--text-muted)]" for="auth-pass">Password</label>
-      <input
-        id="auth-pass"
-        type="password"
-        class="salo-input"
-        bind:value={password}
-        autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
-        required
-        minlength={8}
-        placeholder="At least 8 characters"
-      />
-    </div>
-
-    {#if mode === 'register' && salo.hasUsers}
-      <div>
-        <label class="mb-1 block text-xs text-[var(--text-muted)]" for="auth-invite">
-          Invite Code
-        </label>
+      <div class="field">
+        <label class="salo-label" for="auth-user">Username</label>
         <input
-          id="auth-invite"
-          class="salo-input uppercase"
-          bind:value={inviteCode}
+          id="auth-user"
+          class="salo-input"
+          bind:value={username}
+          autocomplete="username"
           required
-          placeholder="SALO-XXXX-XXXX"
+          minlength={3}
+          placeholder="e.g. rine"
         />
       </div>
-    {/if}
 
-    <button type="submit" class="salo-btn-primary mt-1 w-full" disabled={busy}>
-      {busy
-        ? 'Connecting...'
-        : mode === 'register'
-          ? salo.hasUsers
-            ? 'Join Server'
-            : 'Create Admin Account'
-          : 'Sign In'}
-    </button>
-  </form>
-
-  {#if salo.hasUsers}
-    <button
-      type="button"
-      onclick={() => {
-        mode = mode === 'login' ? 'register' : 'login';
-        error = null;
-      }}
-      class="mt-2 text-center text-xs font-semibold text-[var(--accent)]"
-    >
-      {mode === 'login' ? 'Have an invite code? Create account' : 'Already have an account? Sign in'}
-    </button>
-  {/if}
-
-  <div class="mt-6 text-center">
-    {#if getServerUrl()}
-      <div class="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1 text-xs">
-        <span class="truncate max-w-[210px] text-[var(--text-muted)]">{getServerUrl()}</span>
-        <button
-          type="button"
-          onclick={() => (salo.needsServerSetup = true)}
-          class="font-semibold text-[var(--accent)]"
-        >
-          Change
-        </button>
+      <div class="field">
+        <label class="salo-label" for="auth-pass">Password</label>
+        <input
+          id="auth-pass"
+          type="password"
+          class="salo-input"
+          bind:value={password}
+          autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+          required
+          minlength={8}
+          placeholder="At least 8 characters"
+        />
       </div>
-    {:else}
-      <button
-        type="button"
-        onclick={() => (showServerConfig = !showServerConfig)}
-        class="text-xs text-[var(--text-dim)]"
-      >
-        {showServerConfig ? 'Hide server address' : 'Server connection settings'}
-      </button>
-      {#if showServerConfig}
-        <div class="salo-card mt-2 text-left">
-          <label class="mb-1 block text-xs text-[var(--text-muted)]" for="auth-server-url">
-            Server URL (leave blank if opened directly from your server)
-          </label>
+
+      {#if mode === 'register' && salo.hasUsers}
+        <div class="field">
+          <label class="salo-label" for="auth-invite">Invite code</label>
           <input
-            id="auth-server-url"
-            class="salo-input"
-            bind:value={serverUrl}
-            placeholder="https://my-server.tailnet.ts.net"
+            id="auth-invite"
+            class="salo-input code"
+            bind:value={inviteCode}
+            required
+            placeholder="SALO-XXXX-XXXX"
           />
         </div>
       {/if}
+
+      <button type="submit" class="salo-btn-primary submit" disabled={busy}>
+        {busy
+          ? 'Connecting…'
+          : mode === 'register'
+            ? salo.hasUsers
+              ? 'Join server'
+              : 'Create admin account'
+            : 'Sign in'}
+      </button>
+    </form>
+
+    {#if salo.hasUsers}
+      <button
+        type="button"
+        class="text-btn switch"
+        onclick={() => {
+          mode = mode === 'login' ? 'register' : 'login';
+          error = null;
+        }}
+      >
+        {mode === 'login' ? 'Have an invite code? Create account' : 'Already have an account? Sign in'}
+      </button>
     {/if}
+
+    <div class="server">
+      {#if getServerUrl()}
+        <div class="server-pill">
+          <span class="server-url">{getServerUrl()}</span>
+          <button type="button" class="text-btn" onclick={() => (salo.needsServerSetup = true)}>
+            Change
+          </button>
+        </div>
+      {:else}
+        <button
+          type="button"
+          class="text-btn quiet"
+          onclick={() => (showServerConfig = !showServerConfig)}
+        >
+          {showServerConfig ? 'Hide server address' : 'Server connection settings'}
+        </button>
+        {#if showServerConfig}
+          <div class="field server-field">
+            <label class="salo-label" for="auth-server-url">Server URL</label>
+            <input
+              id="auth-server-url"
+              class="salo-input"
+              bind:value={serverUrl}
+              placeholder="https://my-server.tailnet.ts.net"
+            />
+            <p class="note">Leave blank if you opened Salo from your server.</p>
+          </div>
+        {/if}
+      {/if}
+    </div>
   </div>
 </div>
+
+<style>
+  /* Its own scroller: margin auto centres the column and never cuts off its top. */
+  .entry {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 16px;
+  }
+
+  .inner {
+    width: 100%;
+    max-width: 400px;
+    margin: auto;
+  }
+
+  .head {
+    margin-bottom: 20px;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--cream);
+  }
+
+  .sub {
+    margin: 6px 0 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 0;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .code {
+    text-transform: uppercase;
+  }
+
+  /* No fill: terra ink on a soft terra fill drops under 4.5:1 in Sandstone. */
+  .error {
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--terra) 45%, transparent);
+    border-radius: var(--r-well);
+    color: var(--terra-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .submit {
+    width: 100%;
+  }
+
+  /* Quiet text actions: ink shade, 44px tall hit area. */
+  .text-btn {
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 0 8px;
+    border: none;
+    background: transparent;
+    color: var(--sage-ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform var(--ease-snappy);
+  }
+
+  .text-btn:active {
+    transform: scale(0.97);
+  }
+
+  .text-btn:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
+    border-radius: 999px;
+  }
+
+  .text-btn.quiet {
+    color: var(--muted);
+  }
+
+  .switch {
+    display: block;
+    margin: 8px auto 0;
+  }
+
+  .server {
+    margin-top: 16px;
+    text-align: center;
+  }
+
+  .server-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding-left: 14px;
+    border: 1px solid var(--hair-strong);
+    border-radius: 999px;
+    font-size: 13px;
+  }
+
+  .server-url {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+
+  .server-field {
+    margin-top: 8px;
+    text-align: left;
+  }
+
+  .note {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+</style>

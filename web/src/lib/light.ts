@@ -37,7 +37,9 @@ interface Look {
   tint: Rgba;
 }
 
-// Surfaces: spec §6.2. Light values: light-and-polish mockup (.t-* rules, blend code).
+// Surfaces: spec §6.2. Light values: light-and-polish mockup (.t-* rules, blend code), except
+// the dawn, day and dusk sun alphas: about 0.3 of the mockup's (.34, .24, .38), so muted text keeps
+// 4.5:1 where the glow and the shaft meet on the canvas (spec §6.3; lightContrast.test.ts).
 const LOOKS: Record<Phase, Look> = {
   night: {
     canvas: [22, 18, 16], card: [32, 26, 22], raised: [42, 35, 29],
@@ -46,17 +48,17 @@ const LOOKS: Record<Phase, Look> = {
   },
   dawn: {
     canvas: [28, 25, 27], card: [37, 32, 35], raised: [46, 40, 44],
-    sun: [242, 170, 135, 0.34], sx: 10, sy: -5, shx: -8, skew: 18, shaftO: 0.55, lamp: 0,
+    sun: [242, 170, 135, 0.1], sx: 10, sy: -5, shx: -8, skew: 18, shaftO: 0.55, lamp: 0,
     tint: [220, 150, 140, 0.11],
   },
   day: {
     canvas: [33, 27, 23], card: [44, 36, 30], raised: [56, 46, 38],
-    sun: [255, 231, 188, 0.24], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.5, lamp: 0,
+    sun: [255, 231, 188, 0.072], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.5, lamp: 0,
     tint: [255, 230, 190, 0.07],
   },
   dusk: {
     canvas: [31, 25, 21], card: [42, 34, 28], raised: [53, 43, 35],
-    sun: [217, 150, 67, 0.38], sx: 94, sy: 8, shx: 86, skew: -22, shaftO: 0.6, lamp: 0.06,
+    sun: [217, 150, 67, 0.11], sx: 94, sy: 8, shx: 86, skew: -22, shaftO: 0.6, lamp: 0.06,
     tint: [217, 150, 67, 0.13],
   },
 };

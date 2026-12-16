@@ -7,13 +7,27 @@ use std::str::FromStr;
 use salo_server::db::init_db;
 use salo_server::dbcheck::{run_db_check, DbCheckError};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::SqlitePool;
+use sqlx::{ConnectOptions, Connection, SqlitePool};
 use tempfile::TempDir;
 
 async fn fresh_db(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("salo.db");
     let pool = init_db(&path).await.unwrap();
     pool.close().await;
+    // The pool's connections close on their own threads; one that closes while another
+    // still holds a lock leaves the -wal behind. A sole connection's close checkpoints and
+    // removes the -wal and -shm.
+    let mut conn = SqliteConnectOptions::new()
+        .filename(&path)
+        .journal_mode(SqliteJournalMode::Wal)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::query("SELECT count(*) FROM sqlite_master")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
     path
 }
 
