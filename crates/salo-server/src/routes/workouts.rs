@@ -6,7 +6,7 @@ use chrono::Utc;
 use salo_core::rpg::{parse_ymd, weekday_from_ymd};
 use salo_core::schedule::{in_effect, mask_from_weekdays, weekdays_from_mask, Dated};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
@@ -160,7 +160,7 @@ fn resolve_today(today: Option<&str>) -> AppResult<String> {
 
 /// Inserts a schedule row, replacing one already dated `effective_from`.
 async fn upsert_schedule(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     routine_id: &str,
     effective_from: &str,
     mask: u8,
@@ -173,18 +173,33 @@ async fn upsert_schedule(
     .bind(routine_id)
     .bind(effective_from)
     .bind(i64::from(mask))
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     Ok(())
 }
 
-async fn load_history(pool: &SqlitePool, routine_id: &str) -> AppResult<Vec<Dated<u8>>> {
+/// Drops schedule rows dated after `from`, so a change made "today" is not
+/// overridden by a row written with a later (e.g. client-local) date.
+async fn drop_later_schedules(
+    conn: &mut SqliteConnection,
+    routine_id: &str,
+    from: &str,
+) -> AppResult<()> {
+    sqlx::query("DELETE FROM workout_routine_schedules WHERE routine_id = ? AND effective_from > ?")
+        .bind(routine_id)
+        .bind(from)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn load_history(conn: &mut SqliteConnection, routine_id: &str) -> AppResult<Vec<Dated<u8>>> {
     let rows = sqlx::query(
         "SELECT effective_from, weekday_mask FROM workout_routine_schedules
          WHERE routine_id = ? ORDER BY effective_from",
     )
     .bind(routine_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     Ok(rows
         .iter()
@@ -223,7 +238,7 @@ async fn build_routine_dto(
     today: &str,
 ) -> AppResult<RoutineDto> {
     let id: String = row.get("id");
-    let history = load_history(pool, &id).await?;
+    let history = load_history(&mut *pool.acquire().await?, &id).await?;
     let weekdays = in_effect(&history, today)
         .map(|m| weekdays_from_mask(*m))
         .unwrap_or_default();
@@ -247,7 +262,7 @@ async fn build_routine_dto(
 }
 
 async fn fetch_routine_row(
-    pool: &SqlitePool,
+    pool: impl SqliteExecutor<'_>,
     user_id: &str,
     id: &str,
 ) -> AppResult<sqlx::sqlite::SqliteRow> {
@@ -261,7 +276,7 @@ async fn fetch_routine_row(
 
 /// Like `fetch_routine_row` but archived routines count as not found.
 async fn fetch_active_routine_row(
-    pool: &SqlitePool,
+    pool: impl SqliteExecutor<'_>,
     user_id: &str,
     id: &str,
 ) -> AppResult<sqlx::sqlite::SqliteRow> {
@@ -274,11 +289,10 @@ async fn fetch_active_routine_row(
 
 /// Replaces the routine's exercises with the full ordered list.
 async fn replace_exercises(
-    pool: &SqlitePool,
+    tx: &mut SqliteConnection,
     routine_id: &str,
     list: &[RoutineExerciseInput],
 ) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
     let existing: Vec<String> =
         sqlx::query_scalar("SELECT id FROM workout_routine_exercises WHERE routine_id = ?")
             .bind(routine_id)
@@ -344,7 +358,6 @@ async fn replace_exercises(
             .execute(&mut *tx)
             .await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -403,11 +416,13 @@ pub(crate) async fn create_routine_internal(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
+    let mut tx = pool.begin().await?;
     if let Some(existing) = sqlx::query("SELECT * FROM workout_routines WHERE id = ?")
         .bind(&id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?
     {
+        drop(tx);
         let owner: String = existing.get("user_id");
         if owner != user_id {
             return Err(AppError::Conflict("routine id already exists".to_string()));
@@ -420,7 +435,7 @@ pub(crate) async fn create_routine_internal(
         "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM workout_routines WHERE user_id = ?",
     )
     .bind(user_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
         "INSERT INTO workout_routines (id, user_id, name, sort_order, archived, created_at, updated_at)
@@ -432,10 +447,11 @@ pub(crate) async fn create_routine_internal(
     .bind(next_order)
     .bind(&now)
     .bind(&now)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    upsert_schedule(pool, &id, &today, mask).await?;
-    replace_exercises(pool, &id, &req.exercises).await?;
+    upsert_schedule(&mut tx, &id, &today, mask).await?;
+    replace_exercises(&mut tx, &id, &req.exercises).await?;
+    tx.commit().await?;
     let row = fetch_routine_row(pool, user_id, &id).await?;
     build_routine_dto(pool, &row, &today).await
 }
@@ -462,23 +478,26 @@ pub(crate) async fn update_routine_internal(
         validate_exercises(list)?;
     }
     let today = resolve_today(req.today.as_deref())?;
-    fetch_active_routine_row(pool, user_id, id).await?;
+    let mut tx = pool.begin().await?;
+    fetch_active_routine_row(&mut *tx, user_id, id).await?;
 
     if let Some(mask) = mask {
-        let history = load_history(pool, id).await?;
+        drop_later_schedules(&mut tx, id, &today).await?;
+        let history = load_history(&mut tx, id).await?;
         if in_effect(&history, &today).copied() != Some(mask) {
-            upsert_schedule(pool, id, &today, mask).await?;
+            upsert_schedule(&mut tx, id, &today, mask).await?;
         }
     }
     if let Some(list) = &req.exercises {
-        replace_exercises(pool, id, list).await?;
+        replace_exercises(&mut tx, id, list).await?;
     }
     sqlx::query("UPDATE workout_routines SET name = COALESCE(?, name), updated_at = ? WHERE id = ?")
         .bind(name)
         .bind(Utc::now().to_rfc3339())
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     let row = fetch_routine_row(pool, user_id, id).await?;
     build_routine_dto(pool, &row, &today).await
 }
@@ -501,13 +520,17 @@ pub(crate) async fn delete_routine_internal(
     today: Option<&str>,
 ) -> AppResult<()> {
     let today = resolve_today(today)?;
-    fetch_active_routine_row(pool, user_id, id).await?;
+    let mut tx = pool.begin().await?;
+    fetch_active_routine_row(&mut *tx, user_id, id).await?;
     sqlx::query("UPDATE workout_routines SET archived = 1, updated_at = ? WHERE id = ?")
         .bind(Utc::now().to_rfc3339())
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    upsert_schedule(pool, id, &today, 0).await
+    drop_later_schedules(&mut tx, id, &today).await?;
+    upsert_schedule(&mut tx, id, &today, 0).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// `PUT /api/v1/workouts/routines/order`
@@ -551,6 +574,15 @@ pub async fn resolve_day_plan(
     user_id: &str,
     date: &str,
 ) -> AppResult<DayPlanDto> {
+    let mut conn = pool.acquire().await?;
+    resolve_day_plan_conn(&mut conn, user_id, date).await
+}
+
+async fn resolve_day_plan_conn(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    date: &str,
+) -> AppResult<DayPlanDto> {
     validate_iso_date(date)?;
     let mut plan = DayPlanDto {
         date: date.to_string(),
@@ -570,7 +602,7 @@ pub async fn resolve_day_plan(
     )
     .bind(user_id)
     .bind(date)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?
     {
         plan.source = "override".to_string();
@@ -588,12 +620,12 @@ pub async fn resolve_day_plan(
         "SELECT id, name FROM workout_routines WHERE user_id = ? ORDER BY sort_order, created_at",
     )
     .bind(user_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let mut matches: Vec<(String, String)> = Vec::new();
     for row in &rows {
         let id: String = row.get("id");
-        let history = load_history(pool, &id).await?;
+        let history = load_history(conn, &id).await?;
         if in_effect(&history, date).is_some_and(|mask| mask & (1 << weekday) != 0) {
             matches.push((id, row.get("name")));
         }
@@ -625,6 +657,7 @@ pub(crate) async fn put_override_internal(
     req: DayOverrideRequest,
 ) -> AppResult<DayPlanDto> {
     validate_iso_date(date)?;
+    let mut tx = pool.begin().await?;
     let routine_id = match req.kind.as_str() {
         "rest" => None,
         "routine" => {
@@ -634,7 +667,7 @@ pub(crate) async fn put_override_internal(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| AppError::BadRequest("routine_id is required".to_string()))?;
-            fetch_active_routine_row(pool, user_id, id).await?;
+            fetch_active_routine_row(&mut *tx, user_id, id).await?;
             Some(id.to_string())
         }
         other => {
@@ -643,12 +676,13 @@ pub(crate) async fn put_override_internal(
             )))
         }
     };
-    write_override(pool, user_id, date, &req.kind, routine_id.as_deref(), None).await?;
+    write_override(&mut tx, user_id, date, &req.kind, routine_id.as_deref(), None).await?;
+    tx.commit().await?;
     resolve_day_plan(pool, user_id, date).await
 }
 
 async fn write_override(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     user_id: &str,
     date: &str,
     kind: &str,
@@ -668,7 +702,7 @@ async fn write_override(
     .bind(routine_id)
     .bind(swapped_with)
     .bind(Utc::now().to_rfc3339())
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     Ok(())
 }
@@ -715,19 +749,21 @@ pub(crate) async fn swap_days_internal(
     if req.date_a == req.date_b {
         return Err(AppError::BadRequest("cannot swap a day with itself".to_string()));
     }
-    let plan_a = resolve_day_plan(pool, user_id, &req.date_a).await?;
-    let plan_b = resolve_day_plan(pool, user_id, &req.date_b).await?;
+    let mut tx = pool.begin().await?;
+    let plan_a = resolve_day_plan_conn(&mut tx, user_id, &req.date_a).await?;
+    let plan_b = resolve_day_plan_conn(&mut tx, user_id, &req.date_b).await?;
     for (date, other, other_date) in [
         (&req.date_a, &plan_b, &req.date_b),
         (&req.date_b, &plan_a, &req.date_a),
     ] {
         match (other.kind.as_str(), other.routine_id.as_deref()) {
             ("routine", Some(rid)) => {
-                write_override(pool, user_id, date, "routine", Some(rid), Some(other_date)).await?
+                write_override(&mut tx, user_id, date, "routine", Some(rid), Some(other_date)).await?
             }
-            _ => write_override(pool, user_id, date, "rest", None, Some(other_date)).await?,
+            _ => write_override(&mut tx, user_id, date, "rest", None, Some(other_date)).await?,
         }
     }
+    tx.commit().await?;
     Ok(vec![
         resolve_day_plan(pool, user_id, &req.date_a).await?,
         resolve_day_plan(pool, user_id, &req.date_b).await?,

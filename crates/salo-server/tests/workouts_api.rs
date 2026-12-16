@@ -285,3 +285,66 @@ async fn deleted_routine_still_names_past_days() {
         .await;
     assert_eq!(st.as_u16(), 404);
 }
+
+#[tokio::test]
+async fn later_dated_schedule_rows_do_not_survive_delete_or_update() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let uid = srv.user_id("alice").await;
+    let push = create(&srv, &tok, "Push Day", json!([1]), "2026-12-01").await;
+    let id = push["id"].as_str().unwrap();
+    let srv_ref = &srv;
+    let put = |body: Value| {
+        let uri = format!("/api/v1/workouts/routines/{id}");
+        let tok = tok.clone();
+        async move { srv_ref.json(Method::PUT, &uri, Some(&tok), Some(body)).await }
+    };
+    // Update with a later-dated row, then an earlier-dated change wins.
+    put(json!({ "weekdays": [2], "today": "2026-12-17" })).await;
+    put(json!({ "weekdays": [3], "today": "2026-12-16" })).await;
+    assert_eq!(
+        srv.sql_i64("SELECT COUNT(*) FROM workout_routine_schedules WHERE effective_from > '2026-12-16'").await,
+        0
+    );
+    assert_eq!(resolve_day_plan(&srv.pool, &uid, "2026-12-23").await.unwrap().kind, "routine");
+    assert_eq!(resolve_day_plan(&srv.pool, &uid, "2026-12-22").await.unwrap().kind, "none");
+
+    // Delete with an earlier date than a later-dated row.
+    put(json!({ "weekdays": [1], "today": "2026-12-17" })).await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/workouts/routines/{id}?today=2026-12-16"),
+        Some(&tok),
+        None,
+    )
+    .await;
+    for d in ["2026-12-21", "2026-12-28", "2027-01-04"] {
+        assert_eq!(resolve_day_plan(&srv.pool, &uid, d).await.unwrap().kind, "none", "{d}");
+    }
+}
+
+#[tokio::test]
+async fn failed_create_leaves_no_routine_behind() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let other = create(&srv, &tok, "Mine", json!([1]), "2026-12-01").await;
+    let taken = other["exercises"][0]["id"].as_str().unwrap();
+    let (st, _) = srv
+        .req(
+            Method::POST,
+            "/api/v1/workouts/routines",
+            Some(&tok),
+            Some(json!({
+                "id": "r-new", "name": "Dup", "weekdays": [2],
+                "exercises": [{ "id": taken, "name": "X", "target_sets": 3, "target_reps": 8, "weight_kg": 0.0, "rest_sec": 0 }],
+                "today": "2026-12-01"
+            })),
+        )
+        .await;
+    assert_eq!(st.as_u16(), 409);
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_routines WHERE id = 'r-new'").await, 0);
+    assert_eq!(
+        srv.sql_i64("SELECT COUNT(*) FROM workout_routine_schedules WHERE routine_id = 'r-new'").await,
+        0
+    );
+}
