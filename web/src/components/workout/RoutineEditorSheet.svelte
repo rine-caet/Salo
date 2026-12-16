@@ -12,16 +12,15 @@
     cleanName,
     LB_PER_KG,
     loadValue,
-    MONDAY_FIRST,
     moveItem,
     routinePatch,
     toggleWeekday,
-    WEEKDAY_LETTER,
     WEEKDAY_NAME,
     WORKOUT_LIMITS,
   } from '../../lib/workout';
   import ModalSheet from '../ModalSheet.svelte';
-  import Icon from '../ui/Icon.svelte';
+  import IconButton from './IconButton.svelte';
+  import WeekdayPills from './WeekdayPills.svelte';
 
   /** `routineId` null makes a new routine. */
   let {
@@ -59,6 +58,8 @@
   let submitting = $state(false);
   /** The id of the block being dragged by its handle. */
   let dragging = $state<string | null>(null);
+  /** Ends the drag in progress, if any: drops its window listeners. */
+  let endDrag: (() => void) | null = null;
   let listEl: HTMLOListElement | undefined = $state();
 
   function block(
@@ -92,8 +93,9 @@
         : [newBlock()];
       confirming = false;
       submitting = false;
-      dragging = null;
     });
+    // Closing the sheet (or leaving the page) mid-drag ends the drag; so does reopening.
+    return () => endDrag?.();
   });
 
   const clashes = $derived(
@@ -131,15 +133,40 @@
     void focusAfterRender(`[data-name="${b.id}"]`);
   }
 
-  // Drag by the handle: the block swaps with a neighbour once the pointer crosses its midpoint.
+  /*
+   * Drag by the handle: the block swaps with a neighbour once the pointer crosses its midpoint.
+   * The pointer is followed on `window`, not through pointer capture on the handle: a swap can
+   * re-insert the dragged <li>, and Chromium drops capture from a node that leaves the document,
+   * which would end the drag after one step.
+   */
   function dragStart(e: PointerEvent, id: string) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    endDrag?.();
+    const pointer = e.pointerId;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      // A mouse whose release went unseen (outside the window) only hovers now.
+      if (ev.buttons === 0) endDrag?.();
+      else dragTo(ev.clientY);
+    };
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId === pointer) endDrag?.();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
     dragging = id;
+    endDrag = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      endDrag = null;
+      dragging = null;
+    };
   }
 
-  function dragMove(e: PointerEvent) {
+  function dragTo(y: number) {
     if (dragging === null || !listEl) return;
     const from = blocks.findIndex((b) => b.id === dragging);
     if (from < 0) return;
@@ -149,13 +176,9 @@
       return r.top + r.height / 2;
     };
     let to = from;
-    while (to > 0 && e.clientY < mid(to - 1)) to -= 1;
-    if (to === from) while (to < items.length - 1 && e.clientY > mid(to + 1)) to += 1;
+    while (to > 0 && y < mid(to - 1)) to -= 1;
+    if (to === from) while (to < items.length - 1 && y > mid(to + 1)) to += 1;
     if (to !== from) blocks = moveItem(blocks, from, to);
-  }
-
-  function dragEnd() {
-    dragging = null;
   }
 
   const num = (v: number | null | undefined, fallback: number) =>
@@ -221,22 +244,12 @@
     </div>
 
     <div class="field">
-      <span class="salo-label" id="{uid}-days">Days</span>
-      <div class="days" role="group" aria-labelledby="{uid}-days">
-        {#each MONDAY_FIRST as d (d)}
-          {@const on = weekdays.includes(d)}
-          <button
-            type="button"
-            class="day"
-            class:on
-            aria-pressed={on}
-            aria-label={WEEKDAY_NAME[d]}
-            onclick={() => (weekdays = toggleWeekday(weekdays, d))}
-          >
-            {WEEKDAY_LETTER[d]}
-          </button>
-        {/each}
-      </div>
+      <span class="salo-label" aria-hidden="true">Days</span>
+      <WeekdayPills
+        days={weekdays}
+        label="Days"
+        onToggle={(d) => (weekdays = toggleWeekday(weekdays, d))}
+      />
       {#each clashes as c (c.weekday)}
         <p class="note">
           {WEEKDAY_NAME[c.weekday]} is also {listNames(c.others)}. {c.winner} comes first in your list.
@@ -254,10 +267,6 @@
                 class="handle"
                 aria-hidden="true"
                 onpointerdown={(e) => dragStart(e, b.id)}
-                onpointermove={dragMove}
-                onpointerup={dragEnd}
-                onpointercancel={dragEnd}
-                onlostpointercapture={dragEnd}
                 ontouchstart={(e) => e.stopPropagation()}
               >
                 <span></span><span></span><span></span>
@@ -273,34 +282,22 @@
                 placeholder="Exercise name"
                 bind:value={b.name}
               />
-              <button
-                type="button"
-                class="salo-btn-secondary icon-btn"
-                aria-label="Move up"
+              <IconButton
+                icon="chevron-right"
+                upward
+                label="Move up"
                 data-move="{b.id}:-1"
                 disabled={i === 0}
                 onclick={() => moveBlock(i, -1)}
-              >
-                <span class="up"><Icon name="chevron-right" size={18} /></span>
-              </button>
-              <button
-                type="button"
-                class="salo-btn-secondary icon-btn"
-                aria-label="Move down"
+              />
+              <IconButton
+                icon="chevron-down"
+                label="Move down"
                 data-move="{b.id}:1"
                 disabled={i === blocks.length - 1}
                 onclick={() => moveBlock(i, 1)}
-              >
-                <Icon name="chevron-down" size={18} />
-              </button>
-              <button
-                type="button"
-                class="salo-btn-secondary icon-btn"
-                aria-label="Remove exercise"
-                onclick={() => removeBlock(i)}
-              >
-                <Icon name="close" size={18} />
-              </button>
+              />
+              <IconButton icon="close" label="Remove exercise" onclick={() => removeBlock(i)} />
             </div>
             <div class="grid">
               <div class="field">
@@ -413,58 +410,6 @@
     min-width: 0;
   }
 
-  /* The row's weekday pills (RoutinesPanel), local to the form. The end pills' hit areas stop at
-     the row's sides (still 44px wide), so the sheet never scrolls sideways. */
-  .days {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(36px, 1fr));
-    gap: 6px;
-    max-width: 400px;
-    overflow-x: clip;
-  }
-
-  .day {
-    position: relative;
-    height: 36px;
-    min-width: 0;
-    padding: 0;
-    border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 800;
-    cursor: pointer;
-    transition:
-      transform var(--ease-snappy),
-      background-color var(--ease-cozy),
-      color var(--ease-cozy);
-  }
-
-  /* A 44px-tall hit area (5px beyond the 34px padding box) that also fills half of the 6px
-     gap on each side, so a tap between two pills still lands on one. */
-  .day::after {
-    content: '';
-    position: absolute;
-    inset: -5px -4px;
-  }
-
-  .day:active {
-    transform: scale(0.97);
-  }
-
-  .day:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
-  }
-
-  .day.on {
-    background: var(--raised);
-    color: var(--cream);
-    box-shadow: var(--shadow-card);
-  }
-
   .blocks {
     margin: 0;
     padding: 0;
@@ -528,42 +473,26 @@
     cursor: grabbing;
   }
 
-  .up {
-    display: grid;
-    transform: rotate(-90deg);
-  }
-
-  /* 36px round buttons with a 44px hit area; the 8px gap keeps neighbours' areas apart. */
-  .icon-btn {
-    position: relative;
-    display: grid;
-    flex-shrink: 0;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-  }
-
-  .icon-btn::after {
-    content: '';
-    position: absolute;
-    inset: -5px;
-  }
-
-  .icon-btn:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
-  }
-
-  /* Four narrow fields that still fit one row at 360px. */
+  /* Four narrow fields that still fit one row at 360px; the weight's values run longest. */
   .grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
     gap: 8px;
   }
 
+  /*
+   * No spin buttons: in these narrow fields they cover the value (`122.5`, `507.5`), and a phone
+   * shows its number pad anyway. The arrow keys still step the value.
+   */
   .grid .salo-input {
     padding: 10px 8px;
+    appearance: textfield;
+  }
+
+  .grid .salo-input::-webkit-outer-spin-button,
+  .grid .salo-input::-webkit-inner-spin-button {
+    margin: 0;
+    -webkit-appearance: none;
   }
 
   .pill {

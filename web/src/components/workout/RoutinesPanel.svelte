@@ -8,15 +8,15 @@
   import type { RoutineDto } from '../../lib/types/workouts';
   import {
     clashWeekdays,
-    MONDAY_FIRST,
     toggleWeekday,
     WEEKDAY_LETTER,
     WEEKDAY_NAME,
     weekStrip,
   } from '../../lib/workout';
-  import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
+  import IconButton from './IconButton.svelte';
   import RoutineEditorSheet from './RoutineEditorSheet.svelte';
+  import WeekdayPills from './WeekdayPills.svelte';
 
   const uid = $props.id();
 
@@ -105,47 +105,32 @@
                   <span class="name">{r.name}</span>
                   <span class="meta tabular">{count} {count === 1 ? 'exercise' : 'exercises'}</span>
                 </span>
-                <button
-                  type="button"
-                  class="salo-btn-secondary icon-btn"
-                  aria-label="Move up"
+                <IconButton
+                  icon="chevron-right"
+                  upward
+                  label="Move up"
                   data-move="{r.id}:-1"
                   disabled={i === 0}
                   onclick={() => move(r.id, -1)}
-                >
-                  <span class="up"><Icon name="chevron-right" size={18} /></span>
-                </button>
-                <button
-                  type="button"
-                  class="salo-btn-secondary icon-btn"
-                  aria-label="Move down"
+                />
+                <IconButton
+                  icon="chevron-down"
+                  label="Move down"
                   data-move="{r.id}:1"
                   disabled={i === routines.length - 1}
                   onclick={() => move(r.id, 1)}
-                >
-                  <Icon name="chevron-down" size={18} />
-                </button>
+                />
               </div>
             {:else}
               <button type="button" class="open" onclick={() => (editor = { id: r.id })}>
                 <span class="name">{r.name}</span>
                 <span class="meta tabular">{count} {count === 1 ? 'exercise' : 'exercises'}</span>
               </button>
-              <div class="days" role="group" aria-label="Days for {r.name}">
-                {#each MONDAY_FIRST as d (d)}
-                  {@const on = r.weekdays.includes(d)}
-                  <button
-                    type="button"
-                    class="day"
-                    class:on
-                    aria-pressed={on}
-                    aria-label={WEEKDAY_NAME[d]}
-                    onclick={() => toggle(r, d)}
-                  >
-                    {WEEKDAY_LETTER[d]}
-                  </button>
-                {/each}
-              </div>
+              <WeekdayPills
+                days={r.weekdays}
+                label="Days for {r.name}"
+                onToggle={(d) => toggle(r, d)}
+              />
             {/if}
           </li>
         {/each}
@@ -271,6 +256,8 @@
     gap: 2px;
     width: 100%;
     min-height: 52px;
+    /* The weekday pills sit 6px under it. */
+    margin-bottom: 6px;
     padding: 8px 4px;
     border: none;
     border-radius: var(--r-well);
@@ -314,91 +301,12 @@
     color: var(--muted);
   }
 
-  /* Seven pills that fit 360px: at least 36px each, never wider than a thumb needs. */
-  .days {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(36px, 1fr));
-    gap: 6px;
-    max-width: 400px;
-    margin-top: 6px;
-  }
-
-  .day {
-    position: relative;
-    height: 36px;
-    min-width: 0;
-    padding: 0;
-    border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 800;
-    cursor: pointer;
-    transition:
-      transform var(--ease-snappy),
-      background-color var(--ease-cozy),
-      color var(--ease-cozy);
-  }
-
-  /* A 44px-tall hit area (5px beyond the 34px padding box) that also fills half of the 6px
-     gap on each side, so a tap between two pills still lands on one. */
-  .day::after {
-    content: '';
-    position: absolute;
-    inset: -5px -4px;
-  }
-
-  .day:active {
-    transform: scale(0.97);
-  }
-
-  .day:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
-  }
-
-  /* A chosen day: a raised cream pill, never amber (cleanup 3). */
-  .day.on {
-    background: var(--raised);
-    color: var(--cream);
-    box-shadow: var(--shadow-card);
-  }
-
   .reorder-row {
     display: flex;
     align-items: center;
     gap: 8px;
     min-height: 52px;
     padding: 4px;
-  }
-
-  .up {
-    display: grid;
-    transform: rotate(-90deg);
-  }
-
-  /* 36px round buttons with a 44px hit area; the 8px gap keeps neighbours' areas apart. */
-  .icon-btn {
-    position: relative;
-    display: grid;
-    flex-shrink: 0;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-  }
-
-  .icon-btn::after {
-    content: '';
-    position: absolute;
-    inset: -5px;
-  }
-
-  .icon-btn:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
   }
 
   /* 36px pills with a 44px hit area: 4px beyond the 1px border, measured from the padding box. */
