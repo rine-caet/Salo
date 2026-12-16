@@ -8,12 +8,12 @@ use salo_core::{
     NutrientsPer100,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::routes::foods::find_food_by_id;
+use crate::routes::foods::{find_food_by_id, FoodDto};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -109,12 +109,30 @@ pub async fn list_recipes(
     Ok(Json(out))
 }
 
-/// Creates a custom home-cooked recipe and a linked loggable `foods` entry.
-pub async fn create_recipe(
-    auth: AuthUser,
-    State(state): State<AppState>,
-    Json(req): Json<CreateRecipeRequest>,
-) -> AppResult<Json<RecipeDto>> {
+/// A validated recipe request with its ingredients looked up and the nutrition computed.
+struct ResolvedRecipe<'a> {
+    name: String,
+    servings: f64,
+    cooked_weight_g: f64,
+    per_100: NutrientsPer100,
+    ingredients: Vec<(FoodDto, &'a RecipeIngredientInput, f64)>,
+}
+
+impl ResolvedRecipe<'_> {
+    fn serving_g(&self) -> f64 {
+        self.cooked_weight_g / self.servings
+    }
+
+    fn portion_label(&self) -> String {
+        format!("1 serving ({:.0}g)", self.serving_g())
+    }
+}
+
+async fn resolve_recipe<'a>(
+    pool: &SqlitePool,
+    user_id: &str,
+    req: &'a CreateRecipeRequest,
+) -> AppResult<ResolvedRecipe<'a>> {
     let name = req.name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::BadRequest("recipe name is required".to_string()));
@@ -126,18 +144,18 @@ pub async fn create_recipe(
         ));
     }
 
-    let mut resolved = Vec::with_capacity(req.ingredients.len());
+    let mut ingredients = Vec::with_capacity(req.ingredients.len());
     let mut raw_sum_grams = 0.0;
 
     for ing in &req.ingredients {
-        let food = find_food_by_id(&state.pool, &auth.user_id, &ing.food_id)
+        let food = find_food_by_id(pool, user_id, &ing.food_id)
             .await?
             .ok_or_else(|| {
                 AppError::NotFound(format!("ingredient food '{}' not found", ing.food_id))
             })?;
         let scaled = scale_nutrients(&food.nutrients_per_100, ing.amount, ing.unit)?;
         raw_sum_grams += scaled.canonical_amount;
-        resolved.push((food, ing, scaled.canonical_amount));
+        ingredients.push((food, ing, scaled.canonical_amount));
     }
 
     let cooked_weight_g = match req.total_cooked_weight_g {
@@ -145,17 +163,78 @@ pub async fn create_recipe(
         None => raw_sum_grams,
     };
 
-    let calc_input: Vec<(NutrientsPer100, f64)> = resolved
+    let calc_input: Vec<(NutrientsPer100, f64)> = ingredients
         .iter()
         .map(|(food, _, g)| (food.nutrients_per_100, *g))
         .collect();
     let per_100 = calculate_recipe_per_100(&calc_input, cooked_weight_g)?;
 
+    Ok(ResolvedRecipe {
+        name,
+        servings,
+        cooked_weight_g,
+        per_100,
+        ingredients,
+    })
+}
+
+async fn insert_ingredients(
+    conn: &mut SqliteConnection,
+    recipe_id: &str,
+    resolved: ResolvedRecipe<'_>,
+) -> AppResult<Vec<RecipeIngredientDto>> {
+    let mut dtos = Vec::with_capacity(resolved.ingredients.len());
+    for (food, ing, gram_weight) in resolved.ingredients {
+        let ing_id = Uuid::new_v4().to_string();
+        sqlx::query(
+            r#"
+            INSERT INTO recipe_ingredients (
+                id, recipe_id, ingredient_food_id, ingredient_name, amount, portion_label, gram_weight
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&ing_id)
+        .bind(recipe_id)
+        .bind(&food.id)
+        .bind(&food.name)
+        .bind(ing.amount)
+        .bind(ing.portion_label.trim())
+        .bind(gram_weight)
+        .execute(&mut *conn)
+        .await?;
+
+        dtos.push(RecipeIngredientDto {
+            id: ing_id,
+            ingredient_food_id: Some(food.id),
+            ingredient_name: food.name,
+            amount: ing.amount,
+            portion_label: ing.portion_label.trim().to_string(),
+            gram_weight,
+        });
+    }
+    Ok(dtos)
+}
+
+/// Creates a custom home-cooked recipe and a linked loggable `foods` entry.
+pub async fn create_recipe(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<CreateRecipeRequest>,
+) -> AppResult<Json<RecipeDto>> {
+    let resolved = resolve_recipe(&state.pool, &auth.user_id, &req).await?;
+    let (name, servings, cooked_weight_g, per_100) = (
+        resolved.name.clone(),
+        resolved.servings,
+        resolved.cooked_weight_g,
+        resolved.per_100,
+    );
+    let serving_g = resolved.serving_g();
+    let portion_label = resolved.portion_label();
+
     let recipe_id = format!("rec_{}", Uuid::new_v4().simple());
     let food_id = format!("rfood_{}", Uuid::new_v4().simple());
     let now = Utc::now().to_rfc3339();
-    let serving_g = cooked_weight_g / servings;
-    let portion_label = format!("1 serving ({serving_g:.0}g)");
 
     let mut tx = state.pool.begin().await?;
 
@@ -213,41 +292,97 @@ pub async fn create_recipe(
     .execute(&mut *tx)
     .await?;
 
-    let mut ingredient_dtos = Vec::with_capacity(resolved.len());
-    for (food, ing, gram_weight) in resolved {
-        let ing_id = Uuid::new_v4().to_string();
-        sqlx::query(
-            r#"
-            INSERT INTO recipe_ingredients (
-                id, recipe_id, ingredient_food_id, ingredient_name, amount, portion_label, gram_weight
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&ing_id)
-        .bind(&recipe_id)
-        .bind(&food.id)
-        .bind(&food.name)
-        .bind(ing.amount)
-        .bind(ing.portion_label.trim())
-        .bind(gram_weight)
-        .execute(&mut *tx)
-        .await?;
-
-        ingredient_dtos.push(RecipeIngredientDto {
-            id: ing_id,
-            ingredient_food_id: Some(food.id),
-            ingredient_name: food.name,
-            amount: ing.amount,
-            portion_label: ing.portion_label.trim().to_string(),
-            gram_weight,
-        });
-    }
-
+    let ingredient_dtos = insert_ingredients(&mut tx, &recipe_id, resolved).await?;
     tx.commit().await?;
 
     Ok(Json(RecipeDto {
         id: recipe_id,
+        food_id,
+        name,
+        servings_count: servings,
+        total_cooked_weight_g: cooked_weight_g,
+        notes: req.notes,
+        nutrients_per_100: per_100,
+        nutrients_per_serving: scale_per_serving(&per_100, serving_g),
+        ingredients: ingredient_dtos,
+    }))
+}
+
+/// Replaces a recipe's body and recomputes its backing food and serving portion in one
+/// transaction. Past diary entries keep their snapshots.
+pub async fn update_recipe(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CreateRecipeRequest>,
+) -> AppResult<Json<RecipeDto>> {
+    let resolved = resolve_recipe(&state.pool, &auth.user_id, &req).await?;
+    let (name, servings, cooked_weight_g, per_100) = (
+        resolved.name.clone(),
+        resolved.servings,
+        resolved.cooked_weight_g,
+        resolved.per_100,
+    );
+    let serving_g = resolved.serving_g();
+    let portion_label = resolved.portion_label();
+    let now = Utc::now().to_rfc3339();
+
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let food_id: String = sqlx::query_scalar("SELECT food_id FROM recipes WHERE id = ? AND user_id = ?")
+        .bind(&id)
+        .bind(&auth.user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("recipe not found".to_string()))?;
+
+    sqlx::query(
+        r#"
+        UPDATE foods
+        SET name = ?, kcal_per_100 = ?, protein_per_100 = ?, carbs_per_100 = ?, fat_per_100 = ?,
+            fiber_per_100 = ?, sugar_per_100 = ?, sodium_mg_per_100 = ?, cached_at = ?
+        WHERE id = ?
+        "#,
+    )
+    .bind(&name)
+    .bind(per_100.kcal)
+    .bind(per_100.protein_g)
+    .bind(per_100.carbs_g)
+    .bind(per_100.fat_g)
+    .bind(per_100.fiber_g)
+    .bind(per_100.sugar_g)
+    .bind(per_100.sodium_mg)
+    .bind(&now)
+    .bind(&food_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE food_portions SET label = ?, gram_weight = ? WHERE id = ?")
+        .bind(&portion_label)
+        .bind(serving_g)
+        .bind(format!("{food_id}_p0"))
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "UPDATE recipes SET servings_count = ?, total_cooked_weight_g = ?, notes = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(servings)
+    .bind(cooked_weight_g)
+    .bind(&req.notes)
+    .bind(&now)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DELETE FROM recipe_ingredients WHERE recipe_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    let ingredient_dtos = insert_ingredients(&mut tx, &id, resolved).await?;
+    tx.commit().await?;
+
+    Ok(Json(RecipeDto {
+        id,
         food_id,
         name,
         servings_count: servings,

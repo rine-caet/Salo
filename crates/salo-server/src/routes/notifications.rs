@@ -44,6 +44,8 @@ pub struct UpcomingReminderDto {
     pub days_until_due: i64,
     pub matched_tags: Vec<String>,
     pub trigger_key: String,
+    /// `normal` or `urgent`; urgent to-dos are reminded with or without a matching tag.
+    pub priority: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -124,12 +126,13 @@ pub async fn load_notification_settings(
     })
 }
 
+/// Open, dated to-dos due within the lead window that carry a reminder tag or are urgent.
 pub async fn compute_upcoming_reminders(
     pool: &SqlitePool,
     settings: &NotificationSettingsDto,
     today: NaiveDate,
 ) -> AppResult<Vec<UpcomingReminderDto>> {
-    if !settings.enabled || settings.remind_tags.is_empty() {
+    if !settings.enabled {
         return Ok(Vec::new());
     }
 
@@ -139,16 +142,14 @@ pub async fn compute_upcoming_reminders(
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
         .collect();
-    if wanted_tags.is_empty() {
-        return Ok(Vec::new());
-    }
 
+    // One row per tag (or a single row with no tag), so untagged urgent to-dos are seen too.
     let rows = sqlx::query(
         r#"
-        SELECT t.id AS task_id, t.title, t.notes, t.due_date, ut.name AS tag_name
+        SELECT t.id AS task_id, t.title, t.notes, t.due_date, t.priority, ut.name AS tag_name
         FROM tasks t
-        JOIN task_tags tt ON tt.task_id = t.id
-        JOIN user_tags ut ON ut.id = tt.tag_id
+        LEFT JOIN task_tags tt ON tt.task_id = t.id
+        LEFT JOIN user_tags ut ON ut.id = tt.tag_id
         WHERE t.user_id = ?
           AND t.kind = 'todo'
           AND t.archived = 0
@@ -167,8 +168,11 @@ pub async fn compute_upcoming_reminders(
     for row in rows {
         let task_id: String = row.get("task_id");
         let due_date_str: String = row.get("due_date");
-        let tag_name: String = row.get("tag_name");
-        if !wanted_tags.contains(&tag_name.trim().to_lowercase()) {
+        let priority: String = row.get("priority");
+        let matched_tag = row
+            .get::<Option<String>, _>("tag_name")
+            .filter(|name| wanted_tags.contains(&name.trim().to_lowercase()));
+        if matched_tag.is_none() && priority != "urgent" {
             continue;
         }
 
@@ -189,9 +193,16 @@ pub async fn compute_upcoming_reminders(
             days_until_due: days_until,
             matched_tags: Vec::new(),
             trigger_key,
+            priority,
         });
-        if !entry.matched_tags.iter().any(|t| t.eq_ignore_ascii_case(&tag_name)) {
-            entry.matched_tags.push(tag_name);
+        if let Some(tag_name) = matched_tag {
+            if !entry
+                .matched_tags
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(&tag_name))
+            {
+                entry.matched_tags.push(tag_name);
+            }
         }
     }
 
@@ -416,12 +427,14 @@ async fn run_notification_tick(state: &AppState) -> AppResult<()> {
                 d => format!("due in {d} days"),
             };
             let title = format!("Salo Quest Due: {}", rem.title);
+            let label = if rem.matched_tags.is_empty() {
+                format!("priority: {}", rem.priority)
+            } else {
+                format!("tags: {}", rem.matched_tags.join(", "))
+            };
             let body = format!(
-                "{} is {} ({}) [tags: {}]",
-                rem.title,
-                when_text,
-                rem.due_date,
-                rem.matched_tags.join(", ")
+                "{} is {} ({}) [{}]",
+                rem.title, when_text, rem.due_date, label
             );
 
             if let Err(err) = post_ntfy_message(&state.http, ntfy_url, &title, &body).await {

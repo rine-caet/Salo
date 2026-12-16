@@ -18,6 +18,28 @@ pub const DEFAULT_MAX_HP: i64 = 50;
 pub const MAX_MEAL_REWARDS_PER_DAY: i64 = 4;
 pub const MAX_EXERCISE_REWARDS_PER_DAY: i64 = 2;
 
+pub const FUEL_GOAL_XP: i64 = 15;
+pub const FUEL_GOAL_COINS: i64 = 5;
+pub const SET_XP: i64 = 3;
+pub const SET_COINS: i64 = 1;
+pub const SESSION_XP: i64 = 40;
+pub const SESSION_COINS: i64 = 15;
+pub const WEIGH_IN_XP: i64 = 5;
+pub const WEIGH_IN_COINS: i64 = 2;
+pub const HEARTH_XP: i64 = 20;
+pub const HEARTH_HP: i64 = 4;
+
+pub const HABIT_BOSS_DAMAGE: i64 = 10;
+pub const DAILY_BOSS_DAMAGE: i64 = 12;
+pub const TODO_BOSS_DAMAGE: i64 = 15;
+pub const FUEL_GOAL_BOSS_DAMAGE: i64 = 10;
+pub const SET_BOSS_DAMAGE: i64 = 8;
+pub const SESSION_BOSS_DAMAGE: i64 = 25;
+pub const CARDIO_BOSS_DAMAGE: i64 = 10;
+
+pub const BOSS_MAX_HP: i64 = 500;
+pub const BOSS_REWARD_COINS: i64 = 120;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HabitPolarity {
@@ -77,6 +99,7 @@ pub enum RecurrenceRule {
     Weekdays { days: Vec<u8> },
     Weekly { weekday: u8 },
     Monthly { day_of_month: u8 },
+    IntervalDays { every_n: u16, anchor_date: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,16 +344,25 @@ pub fn apply_hp_damage(
     }
 }
 
-/// Parses `YYYY-MM-DD` and returns `(year, month, day)`.
+/// Parses a date written exactly `YYYY-MM-DD` (zero-padded digits, a real calendar day, a year
+/// in 1900..=2200, which also bounds the day-by-day streak loops) and returns `(year, month, day)`.
 pub fn parse_ymd(date: &str) -> Option<(i32, u8, u8)> {
-    let parts: Vec<&str> = date.split('-').collect();
-    if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+    let bytes = date.as_bytes();
+    let shaped = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    if !shaped {
         return None;
     }
-    let year: i32 = parts[0].parse().ok()?;
-    let month: u8 = parts[1].parse().ok()?;
-    let day: u8 = parts[2].parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let year: i32 = date[0..4].parse().ok()?;
+    let month: u8 = date[5..7].parse().ok()?;
+    let day: u8 = date[8..10].parse().ok()?;
+    if !(1900..=2200).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=crate::schedule::last_day_of_month(year, month)).contains(&day)
+    {
         return None;
     }
     Some((year, month, day))
@@ -358,6 +390,91 @@ pub fn is_due_on_date(rule: &RecurrenceRule, date: &str) -> bool {
         RecurrenceRule::Daily => true,
         RecurrenceRule::Weekdays { days } => days.contains(&dow),
         RecurrenceRule::Weekly { weekday } => dow == *weekday,
-        RecurrenceRule::Monthly { day_of_month } => day == *day_of_month,
+        RecurrenceRule::Monthly { day_of_month } => {
+            day == (*day_of_month).min(crate::schedule::last_day_of_month(year, month))
+        }
+        RecurrenceRule::IntervalDays { every_n, anchor_date } => {
+            let n = i64::from(*every_n);
+            n > 0
+                && crate::schedule::days_between(anchor_date, date)
+                    .is_some_and(|d| d >= 0 && d % n == 0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recurrence_rule_json_shapes() {
+        let r = RecurrenceRule::IntervalDays {
+            every_n: 2,
+            anchor_date: "2026-12-30".into(),
+        };
+        let json = r#"{"type":"interval_days","every_n":2,"anchor_date":"2026-12-30"}"#;
+        assert_eq!(serde_json::to_string(&r).unwrap(), json);
+        assert_eq!(serde_json::from_str::<RecurrenceRule>(json).unwrap(), r);
+        let de = |s: &str| serde_json::from_str::<RecurrenceRule>(s).unwrap();
+        assert_eq!(de(r#"{"type":"daily"}"#), RecurrenceRule::Daily);
+        assert_eq!(
+            de(r#"{"type":"weekdays","days":[1,3,5]}"#),
+            RecurrenceRule::Weekdays { days: vec![1, 3, 5] }
+        );
+        assert_eq!(
+            de(r#"{"type":"weekly","weekday":2}"#),
+            RecurrenceRule::Weekly { weekday: 2 }
+        );
+        assert_eq!(
+            de(r#"{"type":"monthly","day_of_month":15}"#),
+            RecurrenceRule::Monthly { day_of_month: 15 }
+        );
+    }
+
+    #[test]
+    fn monthly_clamps_to_month_end() {
+        let r = RecurrenceRule::Monthly { day_of_month: 31 };
+        assert!(is_due_on_date(&r, "2027-02-28"));
+        assert!(!is_due_on_date(&r, "2027-02-27"));
+        assert!(is_due_on_date(&r, "2026-12-31"));
+        assert!(!is_due_on_date(&r, "2026-12-30"));
+    }
+
+    #[test]
+    fn interval_days_across_month_boundary() {
+        let r = RecurrenceRule::IntervalDays {
+            every_n: 2,
+            anchor_date: "2026-12-30".into(),
+        };
+        assert!(is_due_on_date(&r, "2026-12-30"));
+        assert!(is_due_on_date(&r, "2027-01-01"));
+        assert!(!is_due_on_date(&r, "2026-12-31"));
+        assert!(!is_due_on_date(&r, "2026-12-28"));
+    }
+    #[test]
+    fn parse_ymd_takes_only_exact_dates() {
+        assert_eq!(parse_ymd("2026-12-16"), Some((2026, 12, 16)));
+        assert_eq!(parse_ymd("2028-02-29"), Some((2028, 2, 29)));
+        assert_eq!(parse_ymd("1900-01-01"), Some((1900, 1, 1)));
+        assert_eq!(parse_ymd("2200-12-31"), Some((2200, 12, 31)));
+        for bad in [
+            " 2026-12-16",
+            "2026-12-16 ",
+            "2026-1-5",
+            "+2026-12-16",
+            "+202-12-16",
+            "2026-+1-16",
+            "2026/12/16",
+            "9999-12-31",
+            "1899-12-31",
+            "2201-01-01",
+            "2026-02-30",
+            "2027-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-12-00",
+        ] {
+            assert_eq!(parse_ymd(bad), None, "{bad:?}");
+        }
     }
 }

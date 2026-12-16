@@ -108,6 +108,9 @@ pub struct CustomMacroTargets {
     pub protein_g: f64,
     pub carbs_g: f64,
     pub fat_g: f64,
+    /// Optional custom daily calorie target (kcal); floors still apply.
+    #[serde(default)]
+    pub kcal: Option<f64>,
 }
 
 /// Input parameters required to calculate personalized energy and nutrient goals.

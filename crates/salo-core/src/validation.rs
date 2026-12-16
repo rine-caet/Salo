@@ -40,6 +40,9 @@ pub enum ValidationError {
     #[error("total cooked weight must be a positive finite number in grams (got {0})")]
     InvalidCookedWeight(f64),
 
+    #[error("custom calorie target must be a finite number between 0 and 10000 kcal (got {0})")]
+    InvalidCustomKcal(f64),
+
     #[error("portion weight must be a positive finite number in grams (got {0})")]
     InvalidPortionWeight(f64),
 }
@@ -78,6 +81,11 @@ pub fn validate_biometrics(input: &BiometricsInput) -> Result<(), ValidationErro
         ] {
             if !val.is_finite() || val < 0.0 {
                 return Err(ValidationError::InvalidNutrientValue(name));
+            }
+        }
+        if let Some(k) = custom.kcal {
+            if !k.is_finite() || !(0.0..=10_000.0).contains(&k) {
+                return Err(ValidationError::InvalidCustomKcal(k));
             }
         }
     }
@@ -163,8 +171,19 @@ mod tests {
             protein_g: 150.0,
             carbs_g: 200.0,
             fat_g: 60.0,
+            kcal: None,
         });
         assert!(validate_biometrics(&input).is_ok());
+
+        for bad in [f64::NAN, f64::INFINITY, 10_001.0, -1.0] {
+            let mut c = input.custom_macros.unwrap();
+            c.kcal = Some(bad);
+            input.custom_macros = Some(c);
+            assert!(matches!(
+                validate_biometrics(&input),
+                Err(ValidationError::InvalidCustomKcal(_))
+            ));
+        }
     }
 
     #[test]

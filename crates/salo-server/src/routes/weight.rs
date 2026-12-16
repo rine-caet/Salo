@@ -1,15 +1,17 @@
 //! Weight tracking, automatic target recalculation, and adherence statistics.
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{Duration, Local, Utc};
-use salo_core::calculate_targets;
+use salo_core::{calculate_targets, RewardKind};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::ledger;
 use crate::routes::diary::validate_iso_date;
 use crate::routes::profile::{
     load_profile, profile_to_biometrics, upsert_daily_goal_snapshot,
@@ -137,11 +139,18 @@ pub async fn record_weight_internal(
     }
 
     if let Some(cid) = req.client_uuid.as_deref() {
+        // Stored under this client id, or merged into an entry under it (a replay changes nothing).
         let existing = sqlx::query(
-            "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE client_uuid = ? AND user_id = ?",
+            "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs
+             WHERE user_id = ? AND (client_uuid = ? OR id IN
+               (SELECT weight_log_id FROM weight_log_aliases WHERE user_id = ? AND client_uuid = ?))
+             ORDER BY (client_uuid = ?) DESC LIMIT 1",
         )
+        .bind(user_id)
         .bind(cid)
         .bind(user_id)
+        .bind(cid)
+        .bind(cid)
         .fetch_optional(pool)
         .await?;
 
@@ -150,7 +159,8 @@ pub async fn record_weight_internal(
             return Ok((
                 WeightLogDto {
                     id: r.get("id"),
-                    client_uuid: r.get("client_uuid"),
+                    // Echoed like the merge response does.
+                    client_uuid: Some(cid.to_string()),
                     logged_date: r.get("logged_date"),
                     weight_kg: w,
                     moving_avg_7d: w,
@@ -161,56 +171,81 @@ pub async fn record_weight_internal(
         }
     }
 
-    let max_prev_date: Option<String> = sqlx::query_scalar(
-        "SELECT MAX(logged_date) FROM weight_logs WHERE user_id = ?",
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
-
-    let id = Uuid::new_v4().to_string();
-    let now = Utc::now().to_rfc3339();
     let note = req
         .note
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+    let now = Utc::now().to_rfc3339();
 
-    sqlx::query(
-        "INSERT INTO weight_logs (id, client_uuid, user_id, logged_date, weight_kg, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    // One transaction: the same-date lookup and the write must not interleave with another POST.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let max_prev_date: Option<String> =
+        sqlx::query_scalar("SELECT MAX(logged_date) FROM weight_logs WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+    // The date already has an entry: update the latest one, never add a second.
+    let same_date: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM weight_logs WHERE user_id = ? AND logged_date = ? ORDER BY created_at DESC, id DESC LIMIT 1",
     )
-    .bind(&id)
-    .bind(&req.client_uuid)
     .bind(user_id)
     .bind(&req.logged_date)
-    .bind(req.weight_kg)
-    .bind(&note)
-    .bind(&now)
-    .execute(pool)
+    .fetch_optional(&mut *tx)
     .await?;
+
+    let id = match same_date {
+        Some(existing_id) => {
+            sqlx::query("UPDATE weight_logs SET weight_kg = ?, note = ? WHERE id = ?")
+                .bind(req.weight_kg)
+                .bind(&note)
+                .bind(&existing_id)
+                .execute(&mut *tx)
+                .await?;
+            // The client keeps addressing the entry by its own id: record where it went.
+            if let Some(cid) = req.client_uuid.as_deref() {
+                sqlx::query(
+                    "INSERT INTO weight_log_aliases (user_id, client_uuid, weight_log_id) VALUES (?, ?, ?)
+                     ON CONFLICT(user_id, client_uuid) DO UPDATE SET weight_log_id = excluded.weight_log_id",
+                )
+                .bind(user_id)
+                .bind(cid)
+                .bind(&existing_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            existing_id
+        }
+        None => {
+            let id = Uuid::new_v4().to_string();
+            sqlx::query(
+                "INSERT INTO weight_logs (id, client_uuid, user_id, logged_date, weight_kg, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&id)
+            .bind(&req.client_uuid)
+            .bind(user_id)
+            .bind(&req.logged_date)
+            .bind(req.weight_kg)
+            .bind(&note)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+            id
+        }
+    };
+    tx.commit().await?;
 
     let is_newest = max_prev_date
         .as_deref()
         .map(|prev| req.logged_date.as_str() >= prev)
         .unwrap_or(true);
-
     if is_newest {
-        sqlx::query(
-            "UPDATE user_profiles SET current_weight_kg = ?, updated_at = ? WHERE user_id = ?",
-        )
-        .bind(req.weight_kg)
-        .bind(&now)
-        .bind(user_id)
-        .execute(pool)
-        .await?;
-
-        if let Some(profile) = load_profile(pool, user_id).await? {
-            let targets = calculate_targets(&profile_to_biometrics(&profile))?;
-            let today = Local::now().format("%Y-%m-%d").to_string();
-            upsert_daily_goal_snapshot(pool, user_id, &today, &targets).await?;
-        }
+        refresh_profile_weight(pool, user_id).await?;
     }
+
+    ledger::award(pool, user_id, RewardKind::WeighIn, &req.logged_date, &req.logged_date).await?;
 
     Ok((
         WeightLogDto {
@@ -223,6 +258,225 @@ pub async fn record_weight_internal(
         },
         false,
     ))
+}
+
+/// Sets the profile weight to the newest remaining entry (latest date, then latest `created_at`)
+/// and refreshes today's target snapshot. Leaves the profile alone when no entries remain.
+async fn refresh_profile_weight(pool: &SqlitePool, user_id: &str) -> AppResult<()> {
+    let newest: Option<f64> = sqlx::query_scalar(
+        "SELECT weight_kg FROM weight_logs WHERE user_id = ? ORDER BY logged_date DESC, created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(weight) = newest else {
+        return Ok(());
+    };
+    sqlx::query("UPDATE user_profiles SET current_weight_kg = ?, updated_at = ? WHERE user_id = ?")
+        .bind(weight)
+        .bind(Utc::now().to_rfc3339())
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    if let Some(profile) = load_profile(pool, user_id).await? {
+        let targets = calculate_targets(&profile_to_biometrics(&profile))?;
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        upsert_daily_goal_snapshot(pool, user_id, &today, &targets).await?;
+    }
+    Ok(())
+}
+
+fn validate_weight(kg: f64) -> AppResult<()> {
+    if !kg.is_finite() || !(25.0..=350.0).contains(&kg) {
+        return Err(AppError::BadRequest(
+            "weight_kg must be between 25 and 350 kg".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateWeightRequest {
+    pub weight_kg: Option<f64>,
+    pub logged_date: Option<String>,
+    pub note: Option<String>,
+}
+
+/// `PUT /api/v1/weight/{id}`
+pub async fn put_weight(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateWeightRequest>,
+) -> AppResult<Json<WeightLogDto>> {
+    Ok(Json(update_weight_internal(&state.pool, &auth.user_id, &id, req).await?))
+}
+
+/// `DELETE /api/v1/weight/{id}`
+pub async fn delete_weight(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    delete_weight_internal(&state.pool, &auth.user_id, &id).await?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+/// The entry `id` names: this user's row with that id or `client_uuid`, else the row a same-date
+/// POST under that client id merged into (`weight_log_aliases`). Nothing else: an id whose entry
+/// is gone is not found, so a stale edit or delete never lands on another entry of its date.
+async fn find_entry(conn: &mut SqliteConnection, user_id: &str, id: &str) -> AppResult<SqliteRow> {
+    let by_id = sqlx::query(
+        "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE user_id = ? AND (id = ? OR client_uuid = ?) ORDER BY (id = ?) DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let row = match by_id {
+        Some(row) => Some(row),
+        None => {
+            sqlx::query(
+                "SELECT w.id, w.client_uuid, w.logged_date, w.weight_kg, w.note
+                 FROM weight_log_aliases a JOIN weight_logs w ON w.id = a.weight_log_id
+                 WHERE a.user_id = ? AND a.client_uuid = ? AND w.user_id = ?",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+    };
+    row.ok_or_else(|| AppError::NotFound("weight entry not found".to_string()))
+}
+
+/// Edits one entry (see `find_entry`). Moving it onto a date that already has another entry is
+/// a 409. Rewards follow the dates: a date left empty is reversed, a new date is awarded.
+pub(crate) async fn update_weight_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+    req: UpdateWeightRequest,
+) -> AppResult<WeightLogDto> {
+    if let Some(kg) = req.weight_kg {
+        validate_weight(kg)?;
+    }
+    if let Some(d) = req.logged_date.as_deref() {
+        validate_iso_date(d)?;
+    }
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let row = find_entry(&mut tx, user_id, id).await?;
+    let row_id: String = row.get("id");
+    let old_date: String = row.get("logged_date");
+    let new_date = req.logged_date.clone().unwrap_or_else(|| old_date.clone());
+    let weight = req.weight_kg.unwrap_or_else(|| row.get("weight_kg"));
+    let note: Option<String> = match req.note.as_deref() {
+        Some(n) => Some(n.trim().to_string()).filter(|s| !s.is_empty()),
+        None => row.get("note"),
+    };
+
+    let max_before: Option<String> =
+        sqlx::query_scalar("SELECT MAX(logged_date) FROM weight_logs WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let moved = new_date != old_date;
+    if moved {
+        let taken: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM weight_logs WHERE user_id = ? AND logged_date = ?",
+        )
+        .bind(user_id)
+        .bind(&new_date)
+        .fetch_one(&mut *tx)
+        .await?;
+        if taken > 0 {
+            return Err(AppError::Conflict(format!(
+                "a weigh-in already exists on {new_date}"
+            )));
+        }
+    }
+    sqlx::query("UPDATE weight_logs SET logged_date = ?, weight_kg = ?, note = ? WHERE id = ?")
+        .bind(&new_date)
+        .bind(weight)
+        .bind(&note)
+        .bind(&row_id)
+        .execute(&mut *tx)
+        .await?;
+    let max_after: Option<String> =
+        sqlx::query_scalar("SELECT MAX(logged_date) FROM weight_logs WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let old_date_left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM weight_logs WHERE user_id = ? AND logged_date = ?",
+    )
+    .bind(user_id)
+    .bind(&old_date)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    if max_before.as_deref() == Some(old_date.as_str()) || max_after.as_deref() == Some(new_date.as_str())
+    {
+        refresh_profile_weight(pool, user_id).await?;
+    }
+    if moved {
+        if old_date_left == 0 {
+            ledger::reverse(pool, user_id, RewardKind::WeighIn, &old_date).await?;
+        }
+        ledger::award(pool, user_id, RewardKind::WeighIn, &new_date, &new_date).await?;
+    }
+
+    Ok(WeightLogDto {
+        id: row_id,
+        client_uuid: row.get("client_uuid"),
+        logged_date: new_date,
+        weight_kg: weight,
+        moving_avg_7d: weight,
+        note,
+    })
+}
+
+/// Hard-deletes one entry (see `find_entry`); its aliases go with it. Deleting the last entry of
+/// a date reverses that date's weigh-in reward.
+pub(crate) async fn delete_weight_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+) -> AppResult<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let row = find_entry(&mut tx, user_id, id).await?;
+    let row_id: String = row.get("id");
+    let date: String = row.get("logged_date");
+    let max_before: Option<String> =
+        sqlx::query_scalar("SELECT MAX(logged_date) FROM weight_logs WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query("DELETE FROM weight_logs WHERE id = ?")
+        .bind(&row_id)
+        .execute(&mut *tx)
+        .await?;
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM weight_logs WHERE user_id = ? AND logged_date = ?",
+    )
+    .bind(user_id)
+    .bind(&date)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    if max_before.as_deref() == Some(date.as_str()) {
+        refresh_profile_weight(pool, user_id).await?;
+    }
+    if left == 0 {
+        ledger::reverse(pool, user_id, RewardKind::WeighIn, &date).await?;
+    }
+    Ok(())
 }
 
 /// Computes calorie and macro adherence averages over the past N days.
