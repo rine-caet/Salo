@@ -134,7 +134,10 @@ mod tests {
     fn rejects_invalid_biometrics_ranges() {
         let mut bad_age = sample_biometrics();
         bad_age.age_years = 10;
-        assert_eq!(validate_biometrics(&bad_age), Err(ValidationError::InvalidAge(10)));
+        assert_eq!(
+            validate_biometrics(&bad_age),
+            Err(ValidationError::InvalidAge(10))
+        );
 
         let mut bad_height = sample_biometrics();
         bad_height.height_cm = f64::NAN;

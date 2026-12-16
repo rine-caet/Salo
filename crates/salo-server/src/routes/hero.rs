@@ -217,8 +217,8 @@ pub async fn load_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<Her
         .as_deref()
         .and_then(|s| serde_json::from_str::<Vec<Vec<Option<String>>>>(s).ok());
     let unlocked_raw: String = row.get("unlocked_items_json");
-    let unlocked_items =
-        serde_json::from_str::<Vec<String>>(&unlocked_raw).unwrap_or_else(|_| vec!["adventurer_tunic".to_string()]);
+    let unlocked_items = serde_json::from_str::<Vec<String>>(&unlocked_raw)
+        .unwrap_or_else(|_| vec!["adventurer_tunic".to_string()]);
 
     Ok(HeroProfileDto {
         user_id: row.get("user_id"),
@@ -255,12 +255,11 @@ pub async fn award_rpg_progress(
     coin_gain: i64,
 ) -> AppResult<RpgDeltaResult> {
     ensure_rpg_profile(pool, user_id).await?;
-    let row = sqlx::query(
-        "SELECT level, xp, coins, hp, max_hp FROM rpg_profiles WHERE user_id = ?",
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
+    let row =
+        sqlx::query("SELECT level, xp, coins, hp, max_hp FROM rpg_profiles WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await?;
 
     let delta = apply_reward(
         row.get("level"),

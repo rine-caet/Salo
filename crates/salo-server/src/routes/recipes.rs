@@ -322,15 +322,13 @@ pub(crate) async fn create_recipe_internal(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        "INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)",
-    )
-    .bind(format!("{food_id}_p0"))
-    .bind(&food_id)
-    .bind(&portion_label)
-    .bind(serving_g)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)")
+        .bind(format!("{food_id}_p0"))
+        .bind(&food_id)
+        .bind(&portion_label)
+        .bind(serving_g)
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query(
         r#"
@@ -401,12 +399,13 @@ pub(crate) async fn update_recipe_internal(
     let now = Utc::now().to_rfc3339();
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let food_id: String = sqlx::query_scalar("SELECT food_id FROM recipes WHERE id = ? AND user_id = ?")
-        .bind(id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("recipe not found".to_string()))?;
+    let food_id: String =
+        sqlx::query_scalar("SELECT food_id FROM recipes WHERE id = ? AND user_id = ?")
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("recipe not found".to_string()))?;
 
     sqlx::query(
         r#"

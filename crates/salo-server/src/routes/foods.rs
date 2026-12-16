@@ -131,11 +131,8 @@ pub async fn search_online_foods(
     let mut hydrated = hydrate_food_rows(&state.pool, rows).await?;
 
     // Preserve interleaved provider order where possible
-    let order: HashMap<String, usize> = ids
-        .into_iter()
-        .enumerate()
-        .map(|(i, id)| (id, i))
-        .collect();
+    let order: HashMap<String, usize> =
+        ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
     hydrated.sort_by_key(|f| order.get(&f.id).copied().unwrap_or(usize::MAX));
 
     Ok(Json(hydrated))
@@ -535,13 +532,15 @@ async fn insert_portions(
     portions: &[FoodPortion],
 ) -> AppResult<()> {
     for (idx, p) in portions.iter().enumerate() {
-        sqlx::query("INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)")
-            .bind(format!("{food_id}_p{idx}"))
-            .bind(food_id)
-            .bind(p.label.trim())
-            .bind(p.gram_weight)
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)",
+        )
+        .bind(format!("{food_id}_p{idx}"))
+        .bind(food_id)
+        .bind(p.label.trim())
+        .bind(p.gram_weight)
+        .execute(&mut *conn)
+        .await?;
     }
     Ok(())
 }
@@ -661,7 +660,11 @@ async fn search_local_fts(
     // Build prefix-friendly FTS5 query tokens (e.g., "pork sini" -> "pork* sini*").
     let tokens: Vec<String> = query
         .split_whitespace()
-        .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+        })
         .filter(|t| !t.is_empty())
         .map(|t| format!("{t}*"))
         .collect();

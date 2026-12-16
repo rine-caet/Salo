@@ -185,16 +185,18 @@ pub async fn compute_upcoming_reminders(
         }
 
         let trigger_key = format!("lead_{}_due_{}", settings.lead_days, due_date_str);
-        let entry = grouped.entry(task_id.clone()).or_insert_with(|| UpcomingReminderDto {
-            task_id,
-            title: row.get("title"),
-            notes: row.get("notes"),
-            due_date: due_date_str.clone(),
-            days_until_due: days_until,
-            matched_tags: Vec::new(),
-            trigger_key,
-            priority,
-        });
+        let entry = grouped
+            .entry(task_id.clone())
+            .or_insert_with(|| UpcomingReminderDto {
+                task_id,
+                title: row.get("title"),
+                notes: row.get("notes"),
+                due_date: due_date_str.clone(),
+                days_until_due: days_until,
+                matched_tags: Vec::new(),
+                trigger_key,
+                priority,
+            });
         if let Some(tag_name) = matched_tag {
             if !entry
                 .matched_tags
@@ -268,9 +270,7 @@ pub async fn put_notification_settings(
     };
 
     let ntfy_url = match req.ntfy_url {
-        Some(Some(raw)) if !raw.trim().is_empty() => {
-            Some(validate_ntfy_url(&raw, user.is_admin)?)
-        }
+        Some(Some(raw)) if !raw.trim().is_empty() => Some(validate_ntfy_url(&raw, user.is_admin)?),
         Some(_) => None,
         None => current.ntfy_url,
     };

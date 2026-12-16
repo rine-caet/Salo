@@ -30,7 +30,12 @@ async fn auth_invite_and_refresh_flow() {
 
     // Admin creates invite code
     let (st, invite) = srv
-        .req(Method::POST, "/api/v1/auth/invites", Some(&admin_token), None)
+        .req(
+            Method::POST,
+            "/api/v1/auth/invites",
+            Some(&admin_token),
+            None,
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     let code = invite["code"].as_str().unwrap();
@@ -312,7 +317,12 @@ async fn offline_batch_sync_is_idempotent() {
 
     // First sync processes all 3
     let (st, res1) = srv
-        .req(Method::POST, "/api/v1/sync/batch", Some(&token), Some(batch.clone()))
+        .req(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&token),
+            Some(batch.clone()),
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(res1["processed"], 3);
@@ -320,7 +330,12 @@ async fn offline_batch_sync_is_idempotent() {
 
     // Replaying identical batch skips all 3 without duplicates
     let (st, res2) = srv
-        .req(Method::POST, "/api/v1/sync/batch", Some(&token), Some(batch))
+        .req(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&token),
+            Some(batch),
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(res2["processed"], 0);
@@ -535,13 +550,23 @@ async fn quick_add_diary_and_offline_sync() {
     });
 
     let (st, sync1) = srv
-        .req(Method::POST, "/api/v1/sync/batch", Some(&token), Some(batch.clone()))
+        .req(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&token),
+            Some(batch.clone()),
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(sync1["processed"], 1);
 
     let (st, sync2) = srv
-        .req(Method::POST, "/api/v1/sync/batch", Some(&token), Some(batch))
+        .req(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&token),
+            Some(batch),
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(sync2["skipped_duplicates"], 1);
@@ -561,7 +586,12 @@ async fn admin_settings_and_import_url_ssrf_guard() {
 
     // Create invite and register non-admin user
     let (_, inv) = srv
-        .req(Method::POST, "/api/v1/auth/invites", Some(&admin_token), None)
+        .req(
+            Method::POST,
+            "/api/v1/auth/invites",
+            Some(&admin_token),
+            None,
+        )
         .await;
     let (_, fam) = srv
         .req(

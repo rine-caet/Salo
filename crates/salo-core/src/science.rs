@@ -19,21 +19,96 @@ const DRI_FIBER_PER_1000_KCAL: f64 = 14.0;
 
 /// Built-in physical activities from the Compendium of Physical Activities.
 pub const BUILT_IN_ACTIVITIES: &[MetActivity] = &[
-    MetActivity { id: "walk_casual", name: "Casual Walking (4 km/h)", category: "Cardio", met: 3.0 },
-    MetActivity { id: "walk_brisk", name: "Brisk Walking (5.5 km/h)", category: "Cardio", met: 4.3 },
-    MetActivity { id: "jog_light", name: "Light Jogging (6.5 km/h)", category: "Cardio", met: 6.0 },
-    MetActivity { id: "run_moderate", name: "Running (8 km/h)", category: "Cardio", met: 8.3 },
-    MetActivity { id: "run_fast", name: "Fast Running (10 km/h)", category: "Cardio", met: 9.8 },
-    MetActivity { id: "cycling_leisure", name: "Cycling (Leisure)", category: "Cardio", met: 4.0 },
-    MetActivity { id: "cycling_moderate", name: "Cycling (Moderate, 19–22 km/h)", category: "Cardio", met: 6.8 },
-    MetActivity { id: "cycling_vigorous", name: "Cycling (Vigorous)", category: "Cardio", met: 10.0 },
-    MetActivity { id: "strength_moderate", name: "Strength / Weight Training (Moderate)", category: "Strength", met: 3.5 },
-    MetActivity { id: "strength_vigorous", name: "Weightlifting (Vigorous)", category: "Strength", met: 5.0 },
-    MetActivity { id: "swimming_laps", name: "Swimming Laps (Moderate)", category: "Cardio", met: 5.8 },
-    MetActivity { id: "jump_rope", name: "Jump Rope (Moderate)", category: "Cardio", met: 8.8 },
-    MetActivity { id: "basketball", name: "Basketball (Pickup Game)", category: "Sports", met: 6.5 },
-    MetActivity { id: "badminton", name: "Badminton (Social / Singles)", category: "Sports", met: 5.5 },
-    MetActivity { id: "yoga", name: "Yoga / Mobility Flow", category: "Flexibility", met: 2.5 },
+    MetActivity {
+        id: "walk_casual",
+        name: "Casual Walking (4 km/h)",
+        category: "Cardio",
+        met: 3.0,
+    },
+    MetActivity {
+        id: "walk_brisk",
+        name: "Brisk Walking (5.5 km/h)",
+        category: "Cardio",
+        met: 4.3,
+    },
+    MetActivity {
+        id: "jog_light",
+        name: "Light Jogging (6.5 km/h)",
+        category: "Cardio",
+        met: 6.0,
+    },
+    MetActivity {
+        id: "run_moderate",
+        name: "Running (8 km/h)",
+        category: "Cardio",
+        met: 8.3,
+    },
+    MetActivity {
+        id: "run_fast",
+        name: "Fast Running (10 km/h)",
+        category: "Cardio",
+        met: 9.8,
+    },
+    MetActivity {
+        id: "cycling_leisure",
+        name: "Cycling (Leisure)",
+        category: "Cardio",
+        met: 4.0,
+    },
+    MetActivity {
+        id: "cycling_moderate",
+        name: "Cycling (Moderate, 19–22 km/h)",
+        category: "Cardio",
+        met: 6.8,
+    },
+    MetActivity {
+        id: "cycling_vigorous",
+        name: "Cycling (Vigorous)",
+        category: "Cardio",
+        met: 10.0,
+    },
+    MetActivity {
+        id: "strength_moderate",
+        name: "Strength / Weight Training (Moderate)",
+        category: "Strength",
+        met: 3.5,
+    },
+    MetActivity {
+        id: "strength_vigorous",
+        name: "Weightlifting (Vigorous)",
+        category: "Strength",
+        met: 5.0,
+    },
+    MetActivity {
+        id: "swimming_laps",
+        name: "Swimming Laps (Moderate)",
+        category: "Cardio",
+        met: 5.8,
+    },
+    MetActivity {
+        id: "jump_rope",
+        name: "Jump Rope (Moderate)",
+        category: "Cardio",
+        met: 8.8,
+    },
+    MetActivity {
+        id: "basketball",
+        name: "Basketball (Pickup Game)",
+        category: "Sports",
+        met: 6.5,
+    },
+    MetActivity {
+        id: "badminton",
+        name: "Badminton (Social / Singles)",
+        category: "Sports",
+        met: 5.5,
+    },
+    MetActivity {
+        id: "yoga",
+        name: "Yoga / Mobility Flow",
+        category: "Flexibility",
+        met: 2.5,
+    },
 ];
 
 /// Looks up a built-in MET activity by its stable identifier.
@@ -64,12 +139,8 @@ pub fn calculate_tdee(bmr_kcal: f64, activity: ActivityLevel) -> f64 {
 pub fn calculate_targets(input: &BiometricsInput) -> Result<NutritionTargets, ValidationError> {
     validate_biometrics(input)?;
 
-    let bmr = calculate_bmr_mifflin_st_jeor(
-        input.sex,
-        input.weight_kg,
-        input.height_cm,
-        input.age_years,
-    );
+    let bmr =
+        calculate_bmr_mifflin_st_jeor(input.sex, input.weight_kg, input.height_cm, input.age_years);
     let tdee = calculate_tdee(bmr, input.activity_level);
 
     let daily_delta_mag = (input.weekly_rate_kg.abs() * KCAL_PER_KG_BODY_TISSUE) / DAYS_PER_WEEK;
@@ -105,7 +176,7 @@ pub fn calculate_targets(input: &BiometricsInput) -> Result<NutritionTargets, Va
             (k, false, None)
         }
     } else if input.goal_type == GoalType::Lose && raw_target < safety_floor {
-            (
+        (
                 safety_floor,
                 true,
                 Some(format!(
@@ -114,9 +185,9 @@ pub fn calculate_targets(input: &BiometricsInput) -> Result<NutritionTargets, Va
                     safety_floor
                 )),
             )
-        } else {
-            (raw_target.max(safety_floor), false, None)
-        };
+    } else {
+        (raw_target.max(safety_floor), false, None)
+    };
 
     let (protein_g, carbs_g, fat_g) = compute_macros(input, target_kcal);
 
@@ -152,7 +223,8 @@ fn compute_macros(input: &BiometricsInput, target_kcal: f64) -> (f64, f64, f64) 
             let min_fat_g = input.weight_kg * MIN_FAT_G_PER_KG;
             let pct_fat_g = (target_kcal * 0.28) / 9.0;
             let fat_g = pct_fat_g.max(min_fat_g);
-            let remaining_kcal = (target_kcal - (protein_g * 4.0) - (fat_g * 9.0)).max(MIN_CARBS_G * 4.0);
+            let remaining_kcal =
+                (target_kcal - (protein_g * 4.0) - (fat_g * 9.0)).max(MIN_CARBS_G * 4.0);
             let carbs_g = remaining_kcal / 4.0;
             (protein_g, carbs_g, fat_g)
         }
@@ -442,7 +514,8 @@ mod tests {
 
         // 800g raw chicken + 200g sauce = 1320 + 120 = 1440 kcal total
         // Cooked pot shrinks to 900g -> 160 kcal / 100g cooked
-        let per_100 = calculate_recipe_per_100(&[(chicken, 800.0), (soy_mix, 200.0)], 900.0).unwrap();
+        let per_100 =
+            calculate_recipe_per_100(&[(chicken, 800.0), (soy_mix, 200.0)], 900.0).unwrap();
         assert!((per_100.kcal - 160.0).abs() < 1e-6);
 
         // Logging the whole 900g pot gives exact sum (1440 kcal, 264g protein)

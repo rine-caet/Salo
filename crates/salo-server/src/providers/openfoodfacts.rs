@@ -76,7 +76,10 @@ pub async fn search_products(client: &Client, query: &str, limit: usize) -> Vec<
             ("action", "process"),
             ("json", "1"),
             ("page_size", &limit.to_string()),
-            ("fields", "code,product_name,brands,serving_size,serving_quantity,quantity,nutriments"),
+            (
+                "fields",
+                "code,product_name,brands,serving_size,serving_quantity,quantity,nutriments",
+            ),
         ])
         .send()
         .await
@@ -136,7 +139,9 @@ fn normalize_product(p: OffProduct) -> Option<ExternalFood> {
                 .as_deref()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("1 serving ({sq:.0}{})", if is_liquid { "ml" } else { "g" }));
+                .unwrap_or_else(|| {
+                    format!("1 serving ({sq:.0}{})", if is_liquid { "ml" } else { "g" })
+                });
             portions.push((label, sq));
         }
     }
@@ -147,7 +152,10 @@ fn normalize_product(p: OffProduct) -> Option<ExternalFood> {
         external_id: code.clone(),
         barcode: Some(code),
         name,
-        brand: p.brands.map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
+        brand: p
+            .brands
+            .map(|b| b.trim().to_string())
+            .filter(|b| !b.is_empty()),
         base_unit: if is_liquid { "milliliter" } else { "gram" },
         kcal_per_100: kcal,
         protein_per_100: protein,

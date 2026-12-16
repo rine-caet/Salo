@@ -13,9 +13,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::ledger;
 use crate::routes::diary::validate_iso_date;
-use crate::routes::profile::{
-    load_profile, profile_to_biometrics, upsert_daily_goal_snapshot,
-};
+use crate::routes::profile::{load_profile, profile_to_biometrics, upsert_daily_goal_snapshot};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -95,7 +93,10 @@ pub async fn get_weights(
     for (idx, r) in rows.iter().enumerate() {
         let start = idx.saturating_sub(6);
         let window = &rows[start..=idx];
-        let avg = window.iter().map(|w| w.get::<f64, _>("weight_kg")).sum::<f64>()
+        let avg = window
+            .iter()
+            .map(|w| w.get::<f64, _>("weight_kg"))
+            .sum::<f64>()
             / (window.len() as f64);
 
         logs.push(WeightLogDto {
@@ -245,7 +246,14 @@ pub async fn record_weight_internal(
         refresh_profile_weight(pool, user_id).await?;
     }
 
-    ledger::award(pool, user_id, RewardKind::WeighIn, &req.logged_date, &req.logged_date).await?;
+    ledger::award(
+        pool,
+        user_id,
+        RewardKind::WeighIn,
+        &req.logged_date,
+        &req.logged_date,
+    )
+    .await?;
 
     Ok((
         WeightLogDto {
@@ -309,7 +317,9 @@ pub async fn put_weight(
     Path(id): Path<String>,
     Json(req): Json<UpdateWeightRequest>,
 ) -> AppResult<Json<WeightLogDto>> {
-    Ok(Json(update_weight_internal(&state.pool, &auth.user_id, &id, req).await?))
+    Ok(Json(
+        update_weight_internal(&state.pool, &auth.user_id, &id, req).await?,
+    ))
 }
 
 /// `DELETE /api/v1/weight/{id}`
@@ -420,7 +430,8 @@ pub(crate) async fn update_weight_internal(
     .await?;
     tx.commit().await?;
 
-    if max_before.as_deref() == Some(old_date.as_str()) || max_after.as_deref() == Some(new_date.as_str())
+    if max_before.as_deref() == Some(old_date.as_str())
+        || max_after.as_deref() == Some(new_date.as_str())
     {
         refresh_profile_weight(pool, user_id).await?;
     }

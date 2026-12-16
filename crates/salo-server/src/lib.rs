@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::Request;
-use axum::http::header::{HeaderName, HeaderValue, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
+use axum::http::header::{
+    HeaderName, HeaderValue, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::Response;
@@ -72,7 +74,10 @@ pub fn build_app(state: AppState) -> Router {
             get(routes::profile::get_profile).put(routes::profile::put_profile),
         )
         .route("/foods/search", get(routes::foods::search_foods))
-        .route("/foods/search-online", get(routes::foods::search_online_foods))
+        .route(
+            "/foods/search-online",
+            get(routes::foods::search_online_foods),
+        )
         .route("/foods/import-url", post(routes::foods::import_food_url))
         .route("/foods/barcode/{code}", get(routes::foods::lookup_barcode))
         .route("/foods/recent", get(routes::foods::recent_foods))
@@ -98,7 +103,10 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/diary/{date}", get(routes::diary::get_diary_day))
         .route("/diary/entries", post(routes::diary::create_diary_entry))
-        .route("/diary/quick-add", post(routes::diary::quick_add_diary_entry))
+        .route(
+            "/diary/quick-add",
+            post(routes::diary::quick_add_diary_entry),
+        )
         .route(
             "/diary/entries/{id}",
             patch(routes::diary::patch_diary_entry).delete(routes::diary::delete_diary_entry),
@@ -151,7 +159,10 @@ pub fn build_app(state: AppState) -> Router {
             "/hero/recap/{date}",
             get(routes::recap::get_recap).put(routes::recap::put_recap),
         )
-        .route("/hero/recap/{date}/hearth", post(routes::recap::post_hearth))
+        .route(
+            "/hero/recap/{date}/hearth",
+            post(routes::recap::post_hearth),
+        )
         .route(
             "/tags",
             get(routes::quests::list_tags).post(routes::quests::create_tag),
@@ -188,16 +199,34 @@ pub fn build_app(state: AppState) -> Router {
         .route("/workouts/day/{date}", get(routes::sessions::get_day))
         .route("/workouts/history", get(routes::sessions::get_history))
         .route("/workouts/sessions", post(routes::sessions::start_session))
-        .route("/workouts/sessions/{id}", delete(routes::sessions::delete_session))
-        .route("/workouts/sessions/{id}/done", post(routes::sessions::complete_session))
-        .route("/workouts/sessions/{id}/reopen", post(routes::sessions::reopen_session))
-        .route("/workouts/sessions/{id}/save-weights", post(routes::sessions::save_weights))
-        .route("/workouts/sessions/{id}/exercises", post(routes::sessions::add_exercise))
+        .route(
+            "/workouts/sessions/{id}",
+            delete(routes::sessions::delete_session),
+        )
+        .route(
+            "/workouts/sessions/{id}/done",
+            post(routes::sessions::complete_session),
+        )
+        .route(
+            "/workouts/sessions/{id}/reopen",
+            post(routes::sessions::reopen_session),
+        )
+        .route(
+            "/workouts/sessions/{id}/save-weights",
+            post(routes::sessions::save_weights),
+        )
+        .route(
+            "/workouts/sessions/{id}/exercises",
+            post(routes::sessions::add_exercise),
+        )
         .route(
             "/workouts/session-exercises/{id}",
             put(routes::sessions::update_exercise).delete(routes::sessions::delete_exercise),
         )
-        .route("/workouts/session-exercises/{id}/sets", post(routes::sessions::log_set))
+        .route(
+            "/workouts/session-exercises/{id}/sets",
+            post(routes::sessions::log_set),
+        )
         .route(
             "/workouts/sets/{id}",
             put(routes::sessions::update_set).delete(routes::sessions::delete_set),
@@ -212,7 +241,10 @@ pub fn build_app(state: AppState) -> Router {
             put(routes::quests::update_task).delete(routes::quests::delete_task),
         )
         .route("/tasks/{id}/toggle", post(routes::quests::toggle_task))
-        .route("/calendar/year/{year}", get(routes::consistency::get_calendar_year))
+        .route(
+            "/calendar/year/{year}",
+            get(routes::consistency::get_calendar_year),
+        )
         .route("/consistency", get(routes::consistency::get_consistency))
         .route(
             "/calendar/{year}/{month}",
@@ -222,10 +254,7 @@ pub fn build_app(state: AppState) -> Router {
             "/calendar/day/{date}",
             get(routes::quests::get_calendar_day),
         )
-        .route(
-            "/quests/snapshot",
-            get(routes::quests::get_quests_snapshot),
-        )
+        .route("/quests/snapshot", get(routes::quests::get_quests_snapshot))
         .route(
             "/notifications/settings",
             get(routes::notifications::get_notification_settings)
@@ -271,10 +300,7 @@ pub fn build_app(state: AppState) -> Router {
 async fn add_security_headers(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
-    headers.insert(
-        X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.insert(

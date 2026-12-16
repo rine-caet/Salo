@@ -4,8 +4,9 @@ use axum::extract::{Path, State};
 use axum::Json;
 use chrono::{NaiveDate, Utc};
 use salo_core::{
-    calculate_exercise_kcal, calculate_targets, portion_unit_for, scale_nutrients, PortionUnit, validate_positive_finite,
-    MealSlot, MeasureUnit, MetActivity, RewardKind, BUILT_IN_ACTIVITIES,
+    calculate_exercise_kcal, calculate_targets, portion_unit_for, scale_nutrients,
+    validate_positive_finite, MealSlot, MeasureUnit, MetActivity, PortionUnit, RewardKind,
+    BUILT_IN_ACTIVITIES,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -16,9 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::ledger;
 use crate::routes::foods::find_food_by_id;
 use crate::routes::hero::{award_nutrition_reward, NutritionRewardKind};
-use crate::routes::profile::{
-    ensure_daily_goal_snapshot, load_profile, profile_to_biometrics,
-};
+use crate::routes::profile::{ensure_daily_goal_snapshot, load_profile, profile_to_biometrics};
 use crate::AppState;
 
 /// Column list of `diary_entries` read into a [`DiaryEntryDto`]; `$tail` starts at `FROM`.
@@ -171,23 +170,31 @@ pub async fn get_diary_day(
         .map(|p| p.include_exercise_in_budget)
         .unwrap_or(false);
 
-    let targets = load_targets_for_date(&state.pool, &auth.user_id, &date, profile.as_ref()).await?;
+    let targets =
+        load_targets_for_date(&state.pool, &auth.user_id, &date, profile.as_ref()).await?;
 
-    let entry_rows = sqlx::query(
-        entry_sql!(r#"
+    let entry_rows = sqlx::query(entry_sql!(
+        r#"
         FROM diary_entries
         WHERE user_id = ? AND logged_date = ? AND deleted_at IS NULL
         ORDER BY created_at ASC
-        "#),
-    )
+        "#
+    ))
     .bind(&auth.user_id)
     .bind(&date)
     .fetch_all(&state.pool)
     .await?;
 
     let mut entries = Vec::with_capacity(entry_rows.len());
-    let (mut food_kcal, mut protein_g, mut carbs_g, mut fat_g, mut fiber_g, mut sugar_g, mut sodium_mg) =
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (
+        mut food_kcal,
+        mut protein_g,
+        mut carbs_g,
+        mut fat_g,
+        mut fiber_g,
+        mut sugar_g,
+        mut sodium_mg,
+    ) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     for r in entry_rows {
         let dto = row_to_diary_dto(r);
@@ -363,7 +370,9 @@ pub(crate) async fn patch_diary_entry_internal(
     // Unit change, or an amount change on an entry whose macros were hand-edited, goes back to
     // the food; a plain amount change keeps the 0.1.x proportional scaling.
     let food = match current.food_id.as_deref() {
-        Some(food_id) if req.unit.is_some() || (new_amount.is_some() && current.macros_overridden) => {
+        Some(food_id)
+            if req.unit.is_some() || (new_amount.is_some() && current.macros_overridden) =>
+        {
             find_food_by_id(pool, user_id, food_id).await?
         }
         _ => None,
@@ -386,7 +395,9 @@ pub(crate) async fn patch_diary_entry_internal(
         current.sodium_mg = scaled.sodium_mg;
         current.macros_overridden = false;
         if let Some(unit) = req.unit {
-            current.portion_unit = Some(portion_unit_str(req.portion_unit.unwrap_or_else(|| portion_unit_for(&unit))));
+            current.portion_unit = Some(portion_unit_str(
+                req.portion_unit.unwrap_or_else(|| portion_unit_for(&unit)),
+            ));
         }
     } else if let Some(valid_amount) = new_amount {
         let ratio = valid_amount / current.amount;
@@ -726,7 +737,8 @@ pub async fn evaluate_fuel_goal(pool: &SqlitePool, user_id: &str, date: &str) ->
     let Some(targets) = load_targets_for_date(pool, user_id, date, Some(&profile)).await? else {
         return Ok(());
     };
-    let (food_kcal, goal) = day_food_and_goal(pool, user_id, date, Some(&profile), Some(&targets)).await?;
+    let (food_kcal, goal) =
+        day_food_and_goal(pool, user_id, date, Some(&profile), Some(&targets)).await?;
     if goal > 0.0 && food_kcal >= goal * 0.90 && food_kcal <= goal * 1.05 {
         ledger::award(pool, user_id, RewardKind::FuelGoal, date, date).await?;
     } else {
@@ -743,12 +755,12 @@ pub(crate) async fn insert_diary_entry_internal(
     validate_iso_date(&req.logged_date)?;
 
     if let Some(cid) = req.client_uuid.as_deref() {
-        let existing = sqlx::query(
-            entry_sql!(r#"
+        let existing = sqlx::query(entry_sql!(
+            r#"
             , deleted_at FROM diary_entries
             WHERE client_uuid = ? AND user_id = ?
-            "#),
-        )
+            "#
+        ))
         .bind(cid)
         .bind(user_id)
         .fetch_optional(pool)
@@ -860,12 +872,12 @@ pub(crate) async fn insert_quick_add_internal(
     let fat_g = validate_optional_nonneg(req.fat_g, "fat_g")?;
 
     if let Some(cid) = req.client_uuid.as_deref() {
-        let existing = sqlx::query(
-            entry_sql!(r#"
+        let existing = sqlx::query(entry_sql!(
+            r#"
             , deleted_at FROM diary_entries
             WHERE client_uuid = ? AND user_id = ?
-            "#),
-        )
+            "#
+        ))
         .bind(cid)
         .bind(user_id)
         .fetch_optional(pool)
@@ -987,7 +999,9 @@ pub(crate) async fn insert_exercise_internal(
     validate_iso_date(&req.logged_date)?;
     let activity_name = req.activity_name.trim().to_string();
     if activity_name.is_empty() {
-        return Err(AppError::BadRequest("activity_name is required".to_string()));
+        return Err(AppError::BadRequest(
+            "activity_name is required".to_string(),
+        ));
     }
 
     if let Some(cid) = req.client_uuid.as_deref() {
