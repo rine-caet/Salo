@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfileSaver, customMacrosOf } from './profileSaver.ts';
+import { createSessionEpoch } from './session.ts';
 import type { ProfileDto, ProfileResponse } from './types';
 
 const START: ProfileDto = {
@@ -110,4 +111,97 @@ test('custom_macros_seed_from_targets', () => {
     protein_g: 120, carbs_g: 200, fat_g: 60, kcal: null,
   });
   assert.deepEqual(customMacrosOf(START, targets), START.custom_macros);
+});
+
+/** A saver bound to a session, as the store builds it; `signOut()` ends the session and the profile. */
+function sessionServer(fail = false) {
+  const epoch = createSessionEpoch();
+  let profile: ProfileDto | null = structuredClone(START);
+  const sent: ProfileDto[] = [];
+  const accepted: ProfileDto[] = [];
+  const waiting: (() => void)[] = [];
+  const save = createProfileSaver({
+    current: () => profile,
+    put: (next) => {
+      sent.push(structuredClone(next));
+      return new Promise<ProfileResponse>((resolve, reject) =>
+        waiting.push(() => (fail ? reject(new Error('401')) : resolve({ profile: next, targets: null }))),
+      );
+    },
+    accept: (res) => {
+      if (res.profile) accepted.push(res.profile);
+      profile = res.profile;
+    },
+    session: () => epoch.capture(),
+  });
+  return {
+    save,
+    sent,
+    accepted,
+    profile: () => profile,
+    signOut() {
+      epoch.bump();
+      profile = null;
+    },
+    async answerAll() {
+      await settle();
+      while (waiting.length > 0) {
+        waiting.shift()!();
+        await settle();
+      }
+    },
+  };
+}
+
+test('answer_after_sign_out_is_dropped', async () => {
+  const s = sessionServer();
+  const saving = s.save({ age_years: 40 });
+  await settle();
+  s.signOut();
+  await s.answerAll();
+  await saving;
+  // Account A's profile must not come back after A signed out.
+  assert.deepEqual(s.accepted, []);
+  assert.equal(s.profile(), null);
+});
+
+test('save_queued_before_sign_out_sends_nothing_after_it', async () => {
+  const s = sessionServer();
+  const first = s.save({ age_years: 40 });
+  const second = s.save({ height_cm: 181 });
+  await settle();
+  s.signOut();
+  await s.answerAll();
+  await Promise.all([first, second]);
+  assert.equal(s.sent.length, 1);
+});
+
+test('failed_save_after_sign_out_never_restores', async () => {
+  // Settings › Targets: a failed save snaps the field back from the profile, which sign-out
+  // has nulled (the age/height TypeError). After sign-out the save must neither fail nor restore.
+  const s = sessionServer(true);
+  let restored = 0;
+  const setAge = async () => {
+    try {
+      await s.save({ age_years: 40 });
+    } catch {
+      restored += 1;
+      return String(s.profile()!.age_years);
+    }
+    return 'saved';
+  };
+  const done = setAge();
+  await settle();
+  s.signOut();
+  await s.answerAll();
+  assert.equal(await done, 'saved');
+  assert.equal(restored, 0);
+});
+
+test('failure_in_the_same_session_still_rejects', async () => {
+  const s = sessionServer(true);
+  const saving = s.save({ age_years: 40 });
+  const failure = assert.rejects(saving);
+  await s.answerAll();
+  await failure;
 });

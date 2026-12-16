@@ -18,18 +18,34 @@ export function applyProfilePatch(current: ProfileDto, patch: ProfilePatch): Pro
  * Returns `save(patch)`. Saves run in order; each one sends the latest profile with its patch
  * applied and hands the server's answer to `accept`. A failed save rejects its own promise and
  * does not stop the ones after it.
+ *
+ * With `session`, each save belongs to the session it was asked in. Once that session ends
+ * (sign-out, another account), the save sends nothing more, drops the server's answer and does
+ * not fail, so nothing written for the old account lands and no caller restores a field from a
+ * profile that is gone.
  */
 export function createProfileSaver(deps: {
   current: () => ProfileDto | null;
   put: (next: ProfileDto) => Promise<ProfileResponse>;
   accept: (res: ProfileResponse) => void;
+  /** Called when a save is asked for; the check it returns is true while that session lasts. */
+  session?: () => () => boolean;
 }): (patch: ProfilePatch) => Promise<void> {
   let tail: Promise<unknown> = Promise.resolve();
   return (patch) => {
+    const live = deps.session?.() ?? (() => true);
     const run = async () => {
+      if (!live()) return;
       const cur = deps.current();
       if (!cur) return;
-      deps.accept(await deps.put(applyProfilePatch(cur, patch)));
+      let res: ProfileResponse;
+      try {
+        res = await deps.put(applyProfilePatch(cur, patch));
+      } catch (err) {
+        if (live()) throw err;
+        return;
+      }
+      if (live()) deps.accept(res);
     };
     const next = tail.then(run);
     tail = next.catch(() => {});
