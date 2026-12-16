@@ -1037,6 +1037,115 @@ async fn archiving_a_daily_keeps_past_squares() {
     );
 }
 
+async fn month_dec_2026(srv: &TestServer, tok: &str) -> Value {
+    srv.json(
+        Method::GET,
+        "/api/v1/calendar/2026/12?today=2026-12-17",
+        Some(tok),
+        None,
+    )
+    .await
+}
+
+fn daily_counts(month: &Value, date: &str) -> (i64, i64) {
+    let day = calendar_day(month, date);
+    (
+        day["daily_due_count"].as_i64().unwrap(),
+        day["daily_completed_count"].as_i64().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn archiving_a_daily_ticked_today_keeps_today() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Water the herbs",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+    complete(&srv, &tok, id, "2026-12-17").await;
+
+    update_task(
+        &srv,
+        &tok,
+        id,
+        json!({ "archived": true, "today": "2026-12-17" }),
+    )
+    .await;
+    let month = month_dec_2026(&srv, &tok).await;
+    assert_eq!(
+        daily_counts(&month, "2026-12-17"),
+        (1, 1),
+        "today's tick keeps today's square"
+    );
+    assert_eq!(
+        daily_counts(&month, "2026-12-18").0,
+        0,
+        "the never-due rule starts tomorrow"
+    );
+    // 2026-12-17 is a Thursday.
+    assert_eq!(
+        levels(&consistency(&srv, &tok, "2026-12-17").await)[3],
+        json!(4)
+    );
+
+    // Undo on the same day brings tomorrow's schedule back and leaves today's tick alone.
+    update_task(
+        &srv,
+        &tok,
+        id,
+        json!({ "archived": false, "today": "2026-12-17" }),
+    )
+    .await;
+    let month = month_dec_2026(&srv, &tok).await;
+    assert_eq!(daily_counts(&month, "2026-12-18").0, 1);
+    assert_eq!(daily_counts(&month, "2026-12-17").1, 1);
+}
+
+#[tokio::test]
+async fn archiving_an_unticked_daily_hides_today() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Water the herbs",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+    complete(&srv, &tok, id, "2026-12-16").await;
+
+    // Through the offline sync path, as the app archives.
+    let res = srv
+        .json(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&tok),
+            Some(json!({ "operations": [{
+                "op": "update_task", "id": id, "archived": true, "today": "2026-12-17"
+            }]})),
+        )
+        .await;
+    assert!(res["errors"].as_array().unwrap().is_empty(), "{res}");
+
+    let month = month_dec_2026(&srv, &tok).await;
+    assert_eq!(daily_counts(&month, "2026-12-16"), (1, 1));
+    assert_eq!(
+        daily_counts(&month, "2026-12-17").0,
+        0,
+        "an unticked daily is not due from the archive date on"
+    );
+}
+
 #[tokio::test]
 async fn archived_habit_logs_still_count() {
     let srv = TestServer::new().await;

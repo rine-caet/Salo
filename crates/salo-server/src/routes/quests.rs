@@ -141,8 +141,8 @@ pub struct TaskDto {
     /// A daily's streak over its scheduled days up to the requested date; 0 for to-dos.
     pub streak: i64,
     /// A daily's rules by the date each took effect (empty for to-dos). The never-due rule
-    /// `{"type":"weekdays","days":[]}` marks an archived daily from its archive date onward;
-    /// days before it keep the rule they had.
+    /// `{"type":"weekdays","days":[]}` marks an archived daily from the archive date, or the next
+    /// day when it was completed on the archive date; days before it keep the rule they had.
     pub recurrence_history: Vec<Dated<RecurrenceRule>>,
 }
 
@@ -1534,11 +1534,25 @@ pub(crate) async fn update_task_internal(
         Some(a) => if a { 1_i64 } else { 0_i64 },
         None => existing.get("archived"),
     };
-    // Archiving freezes the past: a never-due row from `today` on, so earlier days keep the rule
-    // they had. Unarchiving makes the daily's current rule apply again from `today`.
+    // Archiving freezes the past: a never-due row from the archive date, or from the next day when
+    // the daily was completed on the archive date (so today's square stays), so earlier days keep
+    // the rule they had. Unarchiving makes the daily's current rule apply again from `today`.
     if is_daily && archived != existing.get::<i64, _>("archived") {
         if archived == 1 {
-            record_recurrence(&mut tx, id, &today, NEVER_DUE_RULE).await?;
+            let ticked_today: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM task_completions WHERE task_id = ? AND completed_date = ?",
+            )
+            .bind(id)
+            .bind(&today)
+            .fetch_one(&mut *tx)
+            .await?;
+            let effective_from = if ticked_today > 0 {
+                salo_core::add_days(&today, 1)
+                    .ok_or_else(|| AppError::BadRequest("invalid today".to_string()))?
+            } else {
+                today.clone()
+            };
+            record_recurrence(&mut tx, id, &effective_from, NEVER_DUE_RULE).await?;
         } else if let Some(json) = &recurrence_json {
             record_recurrence(&mut tx, id, &today, json).await?;
         }
