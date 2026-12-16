@@ -335,7 +335,10 @@ async fn merged_offline_session_follows_its_client_id() {
         )
         .await;
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
-    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_sessions").await, 1);
+    assert_eq!(
+        srv.sql_i64("SELECT COUNT(*) FROM workout_sessions").await,
+        1
+    );
     assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM workout_sets").await, 1);
     assert_eq!(day(&srv, &tok, DATE).await["status"], "done");
 
