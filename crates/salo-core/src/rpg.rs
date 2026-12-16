@@ -375,8 +375,8 @@ pub fn weekday_from_ymd(year: i32, month: u8, day: u8) -> u8 {
     if month < 3 {
         y -= 1;
     }
-    let dow = (y + y / 4 - y / 100 + y / 400 + OFFSETS[(month - 1) as usize] + day as i32)
-        .rem_euclid(7);
+    let dow =
+        (y + y / 4 - y / 100 + y / 400 + OFFSETS[(month - 1) as usize] + day as i32).rem_euclid(7);
     dow as u8
 }
 
@@ -393,7 +393,10 @@ pub fn is_due_on_date(rule: &RecurrenceRule, date: &str) -> bool {
         RecurrenceRule::Monthly { day_of_month } => {
             day == (*day_of_month).min(crate::schedule::last_day_of_month(year, month))
         }
-        RecurrenceRule::IntervalDays { every_n, anchor_date } => {
+        RecurrenceRule::IntervalDays {
+            every_n,
+            anchor_date,
+        } => {
             let n = i64::from(*every_n);
             n > 0
                 && crate::schedule::days_between(anchor_date, date)
@@ -419,7 +422,9 @@ mod tests {
         assert_eq!(de(r#"{"type":"daily"}"#), RecurrenceRule::Daily);
         assert_eq!(
             de(r#"{"type":"weekdays","days":[1,3,5]}"#),
-            RecurrenceRule::Weekdays { days: vec![1, 3, 5] }
+            RecurrenceRule::Weekdays {
+                days: vec![1, 3, 5]
+            }
         );
         assert_eq!(
             de(r#"{"type":"weekly","weekday":2}"#),

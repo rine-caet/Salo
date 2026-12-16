@@ -28,7 +28,10 @@ pub struct ExternalFood {
 }
 
 /// Caches a batch of externally resolved foods into SQLite idempotently.
-pub async fn cache_external_foods(pool: &SqlitePool, items: &[ExternalFood]) -> Result<(), sqlx::Error> {
+pub async fn cache_external_foods(
+    pool: &SqlitePool,
+    items: &[ExternalFood],
+) -> Result<(), sqlx::Error> {
     if items.is_empty() {
         return Ok(());
     }

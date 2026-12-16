@@ -9,8 +9,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::auth::{
-    generate_refresh_token, hash_password, hash_token, sign_access_token, verify_password,
-    AuthUser,
+    generate_refresh_token, hash_password, hash_token, sign_access_token, verify_password, AuthUser,
 };
 use crate::error::{AppError, AppResult};
 use crate::AppState;
@@ -98,20 +97,22 @@ pub async fn register(
             .as_deref()
             .map(str::trim)
             .filter(|c| !c.is_empty())
-            .ok_or_else(|| AppError::Forbidden("an invite code is required to register".to_string()))?
+            .ok_or_else(|| {
+                AppError::Forbidden("an invite code is required to register".to_string())
+            })?
             .to_uppercase();
 
-        let invite_row = sqlx::query(
-            "SELECT used_by, expires_at FROM invite_codes WHERE code = ?",
-        )
-        .bind(&code)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Forbidden("invalid invite code".to_string()))?;
+        let invite_row = sqlx::query("SELECT used_by, expires_at FROM invite_codes WHERE code = ?")
+            .bind(&code)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Forbidden("invalid invite code".to_string()))?;
 
         let used_by: Option<String> = invite_row.get("used_by");
         if used_by.is_some() {
-            return Err(AppError::Forbidden("invite code has already been used".to_string()));
+            return Err(AppError::Forbidden(
+                "invite code has already been used".to_string(),
+            ));
         }
 
         let expires_at: String = invite_row.get("expires_at");
@@ -124,11 +125,10 @@ pub async fn register(
         Some(code)
     };
 
-    let duplicate: Option<String> =
-        sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
-            .bind(&username)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let duplicate: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(&username)
+        .fetch_optional(&mut *tx)
+        .await?;
     if duplicate.is_some() {
         return Err(AppError::Conflict("username is already taken".to_string()));
     }
@@ -170,13 +170,12 @@ pub async fn login(
     let username = req.username.trim();
     state.login_limiter.check_and_record(username)?;
 
-    let row = sqlx::query(
-        "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?",
-    )
-    .bind(username)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::Unauthorized("invalid username or password".to_string()))?;
+    let row =
+        sqlx::query("SELECT id, username, password_hash, is_admin FROM users WHERE username = ?")
+            .bind(username)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("invalid username or password".to_string()))?;
 
     let stored_hash: String = row.get("password_hash");
     if !verify_password(&req.password, &stored_hash) {
@@ -218,7 +217,9 @@ pub async fn refresh(
 
     let revoked: Option<String> = row.get("revoked_at");
     if revoked.is_some() {
-        return Err(AppError::Unauthorized("refresh token has been revoked".to_string()));
+        return Err(AppError::Unauthorized(
+            "refresh token has been revoked".to_string(),
+        ));
     }
 
     let expires_at: String = row.get("expires_at");
@@ -250,11 +251,13 @@ pub async fn logout(
     Json(req): Json<RefreshRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
     let token_hash = hash_token(req.refresh_token.trim());
-    sqlx::query("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL")
-        .bind(Utc::now().to_rfc3339())
-        .bind(&token_hash)
-        .execute(&state.pool)
-        .await?;
+    sqlx::query(
+        "UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .bind(&token_hash)
+    .execute(&state.pool)
+    .await?;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -326,8 +329,7 @@ async fn issue_auth_tokens(
     username: &str,
     is_admin: bool,
 ) -> AppResult<Json<AuthResponse>> {
-    let access_token =
-        sign_access_token(&state.config.jwt_secret, user_id, username, is_admin)?;
+    let access_token = sign_access_token(&state.config.jwt_secret, user_id, username, is_admin)?;
     let (refresh_raw, refresh_hash) = generate_refresh_token();
     let rt_id = Uuid::new_v4().to_string();
     let expires_at = (Utc::now() + Duration::days(30)).to_rfc3339();
