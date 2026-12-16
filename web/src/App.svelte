@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import AddSheet, { type AddKind } from './components/AddSheet.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
-  import CalendarView from './components/CalendarView.svelte';
   import DiaryView from './components/DiaryView.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
   import FoodPickerModal from './components/FoodPickerModal.svelte';
@@ -10,11 +9,11 @@
   import OnboardingWizard from './components/OnboardingWizard.svelte';
   import ProfileView from './components/ProfileView.svelte';
   import ProgressView from './components/ProgressView.svelte';
-  import QuestEditorModal from './components/QuestEditorModal.svelte';
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
-  import TasksView from './components/TasksView.svelte';
   import WorkoutInterim from './components/WorkoutInterim.svelte';
+  import PlanTab from './components/plan/PlanTab.svelte';
+  import QuestSheet from './components/plan/QuestSheet.svelte';
   import DateSwitcher from './components/ui/DateSwitcher.svelte';
   import Icon from './components/ui/Icon.svelte';
   import Segmented from './components/ui/Segmented.svelte';
@@ -23,33 +22,22 @@
   import WindowLight from './components/ui/WindowLight.svelte';
   import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
+  import { openQuestSheet, planUi } from './lib/stores/planUi.svelte';
   import type { HabitDto, MealSlot, TaskDto } from './lib/types';
   import { todayIsoDate } from './lib/units';
 
   // Sub-views inside a tab: session-only, not saved.
   type DietView = 'diary' | 'recipes';
-  type PlanView = 'quests' | 'calendar';
   const DIET_VIEWS = [
     { value: 'diary', label: 'Diary' },
     { value: 'recipes', label: 'Recipes' },
   ];
-  const PLAN_VIEWS = [
-    { value: 'quests', label: 'Quests' },
-    { value: 'calendar', label: 'Calendar' },
-  ];
   let dietView = $state<DietView>('diary');
-  let planView = $state<PlanView>('quests');
 
   let addSheetOpen = $state(false);
   let foodModalOpen = $state(false);
   let foodModalMeal = $state<MealSlot>('lunch');
   let exerciseModalOpen = $state(false);
-  let questModalOpen = $state(false);
-  let questModalDate = $state<string | null>(null);
-  let questModalKind = $state<'todo' | 'daily' | 'habit'>('todo');
-  let editingHabit = $state<HabitDto | null>(null);
-  let editingTask = $state<TaskDto | null>(null);
-  let calendarZoomDate = $state<string | null>(null);
 
   let mainEl = $state<HTMLElement | null>(null);
   let pulling = $state(false);
@@ -79,7 +67,7 @@
       addSheetOpen ||
       foodModalOpen ||
       exerciseModalOpen ||
-      questModalOpen
+      planUi.sheet !== null
     ) {
       return;
     }
@@ -135,37 +123,10 @@
     } else if (kind === 'exercise') {
       logCardio();
     } else if (kind === 'quest') {
-      openAddQuest();
+      openQuestSheet({ mode: 'new', kind: 'todo', date: null });
     } else {
       salo.setTab('weight');
     }
-  }
-
-  function openAddQuest(presetDate?: string | null, presetKind: 'todo' | 'daily' | 'habit' = 'todo') {
-    editingHabit = null;
-    editingTask = null;
-    questModalDate =
-      presetDate !== undefined
-        ? presetDate
-        : salo.activeTab === 'plan' && planView === 'calendar'
-          ? calendarZoomDate
-          : null;
-    questModalKind = presetKind;
-    questModalOpen = true;
-  }
-
-  function openEditHabit(habit: HabitDto) {
-    editingHabit = habit;
-    editingTask = null;
-    questModalDate = null;
-    questModalOpen = true;
-  }
-
-  function openEditTask(task: TaskDto) {
-    editingHabit = null;
-    editingTask = task;
-    questModalDate = task.due_date;
-    questModalOpen = true;
   }
 </script>
 
@@ -254,27 +215,7 @@
       {:else if salo.activeTab === 'weight'}
         <ProgressView />
       {:else if salo.activeTab === 'plan'}
-        <div class="tab-head">
-          <Segmented
-            options={PLAN_VIEWS}
-            value={planView}
-            onChange={(v) => (planView = v as PlanView)}
-            ariaLabel="Plan view"
-          />
-        </div>
-        {#if planView === 'quests'}
-          <TasksView
-            onAddQuest={(k) => openAddQuest(null, k)}
-            onEditHabit={openEditHabit}
-            onEditTask={openEditTask}
-          />
-        {:else}
-          <CalendarView
-            onAddForDate={(d) => openAddQuest(d, 'todo')}
-            onEditTask={openEditTask}
-            onDateContextChange={(d) => (calendarZoomDate = d)}
-          />
-        {/if}
+        <PlanTab onSwapWorkout={(d) => salo.setTab('workout') /* PLAN-5: open the day-override sheet for d */} />
       {:else if salo.activeTab === 'hero'}
         <HeroStudioView />
       {:else}
@@ -294,18 +235,7 @@
       onClose={() => (foodModalOpen = false)}
     />
     <ExerciseModal open={exerciseModalOpen} onClose={() => (exerciseModalOpen = false)} />
-    <QuestEditorModal
-      open={questModalOpen}
-      initialDate={questModalDate}
-      initialKind={questModalKind}
-      editHabit={editingHabit}
-      editTask={editingTask}
-      onClose={() => {
-        questModalOpen = false;
-        editingHabit = null;
-        editingTask = null;
-      }}
-    />
+    <QuestSheet />
   {/if}
 
   <Toast />

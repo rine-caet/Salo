@@ -3,8 +3,8 @@
 
 import { addDays, compareText, daysBetween, ruleFromEditor, sameSchedule, weekdayOf } from './recurrence.ts';
 import type { RepeatEditor } from './recurrence.ts';
-import type { HabitDto, HabitPolarity, TaskDto } from './types.ts';
-import type { ResetFrequency, TaskPriority } from './types/quests.ts';
+import type { HabitDto, HabitPolarity, TagDto, TaskDto } from './types.ts';
+import type { QuestKind, ResetFrequency, TaskPriority } from './types/quests.ts';
 
 /** The server's default tag colour. Tags render neutral, so it is never shown. */
 export const DEFAULT_TAG_COLOR = '#38bdf8';
@@ -219,4 +219,32 @@ export function habitCounts(h: HabitDto): string {
   if (h.polarity === 'positive') return up;
   if (h.polarity === 'negative') return down;
   return `${up} / ${down}`;
+}
+
+/** The kind a new quest starts as from the Plan filter: the filtered kind, else a to-do. */
+export function newKindForFilter(f: 'all' | 'habits' | 'dailies' | 'todos'): QuestKind {
+  if (f === 'habits') return 'habit';
+  if (f === 'dailies') return 'daily';
+  return 'todo';
+}
+
+const TITLE_MAX_BYTES = 200;
+
+/** Whether the server accepts a title: trimmed, 1..=200 UTF-8 bytes (it counts bytes). */
+export function titleFits(raw: string): boolean {
+  const bytes = new TextEncoder().encode(raw.trim()).length;
+  return bytes >= 1 && bytes <= TITLE_MAX_BYTES;
+}
+
+/** Whether the server accepts a due date: none, or a real day in 1900..=2200. */
+export function dueFits(raw: string | null): boolean {
+  const due = raw?.trim() ?? '';
+  // `daysBetween` is `null` exactly when a date fails salo-core's `parse_ymd`.
+  return due === '' || daysBetween(due, due) !== null;
+}
+
+/** A row's tag text: the first two names, then `+n` for the rest. Tags are never coloured. */
+export function tagSummary(tags: TagDto[]): string {
+  const shown = tags.slice(0, 2).map((t) => t.name).join(', ');
+  return tags.length > 2 ? `${shown} +${tags.length - 2}` : shown;
 }

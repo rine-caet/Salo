@@ -5,13 +5,17 @@ import {
   dailyCreatePayload,
   dailyToggleLocal,
   dailyUpdatePayload,
+  dueFits,
   dueLabel,
   dueSoon,
   habitCounts,
   habitPayload,
   habitScoreLocal,
+  newKindForFilter,
   quickDue,
   sortTodos,
+  tagSummary,
+  titleFits,
   todoPayload,
   type DailyInput,
   type HabitInput,
@@ -227,4 +231,42 @@ test('clean_tag_name', () => {
   assert.equal(cleanTagName('   '), null);
   assert.equal(cleanTagName('a'.repeat(32)), 'a'.repeat(32));
   assert.equal(cleanTagName('a'.repeat(33)), null);
+});
+
+test('filter_kind', () => {
+  assert.equal(newKindForFilter('habits'), 'habit');
+  assert.equal(newKindForFilter('dailies'), 'daily');
+  assert.equal(newKindForFilter('todos'), 'todo');
+  assert.equal(newKindForFilter('all'), 'todo');
+});
+
+test('title_fits', () => {
+  assert.equal(titleFits('Read'), true);
+  assert.equal(titleFits(''), false);
+  assert.equal(titleFits('   '), false);
+  // The server trims, then counts UTF-8 bytes (1..=200).
+  assert.equal(titleFits(`  ${'a'.repeat(200)}  `), true);
+  assert.equal(titleFits('a'.repeat(201)), false);
+  assert.equal(titleFits('é'.repeat(100)), true);
+  assert.equal(titleFits('é'.repeat(101)), false);
+});
+
+test('due_fits', () => {
+  assert.equal(dueFits(''), true);
+  assert.equal(dueFits(null), true);
+  assert.equal(dueFits('2026-12-16'), true);
+  assert.equal(dueFits('2028-02-29'), true);
+  // The server takes only real days in 1900..=2200; anything else is a 400 the sync would drop.
+  assert.equal(dueFits('0026-12-16'), false);
+  assert.equal(dueFits('2201-01-01'), false);
+  assert.equal(dueFits('2027-02-29'), false);
+  assert.equal(dueFits('2026-1-5'), false);
+});
+
+test('tag_summary', () => {
+  const t = (name: string): TagDto => ({ id: name, name, color_hex: '#000000', created_at: '' });
+  assert.equal(tagSummary([]), '');
+  assert.equal(tagSummary([t('health')]), 'health');
+  assert.equal(tagSummary([t('health'), t('focus')]), 'health, focus');
+  assert.equal(tagSummary([t('health'), t('focus'), t('home'), t('work')]), 'health, focus +2');
 });
