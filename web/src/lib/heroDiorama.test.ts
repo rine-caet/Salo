@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DIORAMA_H, DIORAMA_W, dioramaBackground, drawDiorama, type DioramaCtx } from './heroDiorama.ts';
+import {
+  DIORAMA_H,
+  DIORAMA_W,
+  ORB_RADIUS,
+  TAPESTRY_FRAME,
+  dioramaBackground,
+  drawDiorama,
+  orbCentre,
+  type DioramaCtx,
+} from './heroDiorama.ts';
 import { skyFor } from './light.ts';
 
 type Rect = [string, number, number, number, number];
@@ -107,4 +116,33 @@ test('background_layers', () => {
   assert.ok(css.includes('rgb(143, 179, 196) 0%'), css);
   assert.ok(css.includes('#6d462b 100%'), css);
   assert.ok(css.indexOf('radial-gradient') < css.indexOf('linear-gradient'), 'orb sits over the sky');
+});
+
+test('background_orb_anchored_to_the_scene_box', () => {
+  // The window is wider than the 300px scene on desktop and the canvas is centred, so the orb
+  // layer is sized and centred like the canvas: --ox/--oy then mean the same scene point everywhere.
+  const css = dioramaBackground(skyFor('day', 0));
+  assert.ok(css.includes('transparent 7px) center / min(100%, 300px) 100% no-repeat'), css);
+  assert.ok(css.indexOf('no-repeat') < css.indexOf('linear-gradient'), 'only the orb layer is sized');
+});
+
+test('orb_geometry_matches_the_gradient', () => {
+  const c = orbCentre(skyFor('day', 0));
+  assert.equal(c.x, 150); // 50% of 300
+  assert.ok(Math.abs(c.y - 0.144 * DIORAMA_H) < 1e-9); // 14.4% of 158
+  assert.equal(ORB_RADIUS, 7);
+});
+
+test('orb_never_hidden_behind_the_tapestry', () => {
+  // Every keyframe hour and every 15 minutes of the day (the keyframes are 4:30, 6:30, 8:30,
+  // 10:30, 16:00, 18:00, 20:00, 22:00 and midnight).
+  const minutes = new Set([270, 390, 510, 630, 960, 1080, 1200, 1320, 0]);
+  for (let m = 0; m < 1440; m += 15) minutes.add(m);
+  const f = TAPESTRY_FRAME;
+  for (const m of [...minutes].sort((a, b) => a - b)) {
+    const { x, y } = orbCentre(skyFor('auto', m));
+    const inside =
+      x - ORB_RADIUS >= f.x && x + ORB_RADIUS <= f.x + f.w && y - ORB_RADIUS >= f.y && y + ORB_RADIUS <= f.y + f.h;
+    assert.ok(!inside, `the orb is wholly behind the tapestry frame at minute ${m} (centre ${x.toFixed(1)}, ${y.toFixed(1)})`);
+  }
 });

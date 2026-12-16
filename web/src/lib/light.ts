@@ -82,9 +82,10 @@ interface Sky {
   oy: number; // %
 }
 
-// Light-and-polish mockup: the `--sky` stops and the orb of each `.t-*` rule.
+// Light-and-polish mockup: the `--sky` stops and the orb of each `.t-*` rule. The dawn orb sits
+// at 29% rather than the reference's 14%: in the window it would be hidden behind the tapestry.
 const SKIES: Record<Phase, Sky> = {
-  dawn: { top: [74, 58, 82], low: [201, 138, 115], orb: [246, 201, 160], ox: 14, oy: 66 },
+  dawn: { top: [74, 58, 82], low: [201, 138, 115], orb: [246, 201, 160], ox: 29, oy: 66 },
   day: { top: [143, 179, 196], low: [233, 216, 184], orb: [255, 241, 201], ox: 50, oy: 30 },
   dusk: { top: [90, 64, 104], low: [224, 144, 90], orb: [255, 196, 107], ox: 84, oy: 72 },
   night: { top: [15, 26, 38], low: [38, 58, 74], orb: [232, 228, 208], ox: 72, oy: 34 },

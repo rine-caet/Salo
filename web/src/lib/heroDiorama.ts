@@ -30,6 +30,19 @@ const TAPESTRY = { size: 12, cell: 4, x: 18, y: 18 };
 const FRAME_PAD = 3;
 const LIGHT_COUNT = 11;
 
+/** The dark frame behind the tapestry, in scene (canvas) pixels. */
+export const TAPESTRY_FRAME = {
+  x: TAPESTRY.x - FRAME_PAD,
+  y: TAPESTRY.y - FRAME_PAD,
+  w: TAPESTRY.size * TAPESTRY.cell + FRAME_PAD * 2,
+  h: TAPESTRY.size * TAPESTRY.cell + FRAME_PAD * 2,
+};
+
+/** The sky fills the top 48% of the window; the orb's `--oy` is a share of that band. */
+const SKY_BAND = 0.48;
+/** Outer radius of the drawn orb: a 6px disc with a 1px soft edge. */
+export const ORB_RADIUS = 7;
+
 // Scene colours are data (the mockup's study window), not theme styling.
 const SILL = '#3b2b20';
 const SILL_LIP = '#523c2e';
@@ -75,8 +88,7 @@ export function drawDiorama(ctx: DioramaCtx, scene: DioramaScene): void {
     rect(ctx, LIGHTS[i % 2], 12 + i * 26, 6 + (i % 2) * 3, 3, 3);
   }
 
-  const frame = TAPESTRY.size * TAPESTRY.cell + FRAME_PAD * 2;
-  rect(ctx, FRAME, TAPESTRY.x - FRAME_PAD, TAPESTRY.y - FRAME_PAD, frame, frame);
+  rect(ctx, FRAME, TAPESTRY_FRAME.x, TAPESTRY_FRAME.y, TAPESTRY_FRAME.w, TAPESTRY_FRAME.h);
   paintGrid(ctx, scene.tapestry, TAPESTRY, TAPESTRY.x, TAPESTRY.y);
 
   paintGrid(ctx, scene.hero, HERO, HERO.x, HERO.y + scene.bob);
@@ -85,11 +97,24 @@ export function drawDiorama(ctx: DioramaCtx, scene: DioramaScene): void {
 
 const round = (v: number) => Number(v.toFixed(2));
 
-/** CSS `background` for the window: the orb over the sky, over the mockup's wall stops. */
+/** Where the orb is drawn, in scene (canvas) pixels. */
+export function orbCentre(sky: SkyVars): { x: number; y: number } {
+  return {
+    x: (parseFloat(sky['--ox']) / 100) * DIORAMA_W,
+    y: ((parseFloat(sky['--oy']) * SKY_BAND) / 100) * DIORAMA_H,
+  };
+}
+
+/**
+ * CSS `background` for the window: the orb over the sky, over the mockup's wall stops.
+ * The window can be wider than the scene (the canvas is centred), so the orb layer is sized and
+ * centred like the canvas, and `--ox`/`--oy` are shares of the scene at every window width.
+ */
 export function dioramaBackground(sky: SkyVars): string {
-  // The orb lives in the sky, which fills the top 48% of the window.
-  const orbY = round(parseFloat(sky['--oy']) * 0.48);
-  const orb = `radial-gradient(circle at ${sky['--ox']} ${orbY}%, ${sky['--orb']} 0 6px, transparent 7px)`;
+  const orbY = round(parseFloat(sky['--oy']) * SKY_BAND);
+  const orb =
+    `radial-gradient(circle at ${sky['--ox']} ${orbY}%, ${sky['--orb']} 0 ${ORB_RADIUS - 1}px, ` +
+    `transparent ${ORB_RADIUS}px) center / min(100%, ${DIORAMA_W}px) 100% no-repeat`;
   const wall =
     `linear-gradient(180deg, ${sky['--sky-top']} 0%, ${sky['--sky-low']} 48%, ` +
     `${WALL_LOW} 84%, ${WALL_FLOOR} 100%)`;
