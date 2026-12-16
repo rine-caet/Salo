@@ -5,6 +5,7 @@
   import { kgToLb, lbToKg } from '../../lib/units';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import Segmented from '../ui/Segmented.svelte';
+  import MilestoneRows from '../weight/MilestoneRows.svelte';
   import SettingRow from './SettingRow.svelte';
 
   const GOAL_MIN_KG = 25;
@@ -91,6 +92,8 @@
     />
     <span class="unit">{unit}</span>
   </SettingRow>
+
+  <MilestoneRows />
 
   <SettingRow label="Default rest timer" hint="Between sets">
     <div class="stepper">

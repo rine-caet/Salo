@@ -867,3 +867,263 @@ async fn offline_session_on_routine_archived_elsewhere_keeps_its_sets() {
     assert!(quick["session"]["routine_id"].is_null(), "{quick}");
     assert_eq!(quick["session"]["routine_name"], "Quick workout");
 }
+
+/// Whole numbers, as the web client's `JSON.stringify` sends them.
+fn nutrients(kcal: u32) -> Value {
+    json!({ "kcal": kcal, "protein_g": 5, "carbs_g": 20, "fat_g": 3,
+            "fiber_g": 1, "sugar_g": 1, "sodium_mg": 10 })
+}
+
+fn create_food_op(id: &str) -> Value {
+    json!({ "op": "create_custom_food", "id": id, "name": "Lola's Adobo", "base_unit": "gram",
+            "nutrients_per_100": nutrients(200),
+            "portions": [{ "label": "1 bowl (300g)", "gram_weight": 300 }] })
+}
+
+/// `create_recipe` (with its food id) or `update_recipe` of the rice bowl made from `cust_bbbbbbbb2222`.
+fn recipe_op(op: &str, servings: u32) -> Value {
+    let mut body = json!({
+        "op": op, "id": "rec_cccccccc3333", "name": "Rice bowl", "servings_count": servings,
+        "total_cooked_weight_g": null, "notes": null,
+        "ingredients": [{ "food_id": "cust_bbbbbbbb2222", "amount": 200,
+                          "portion_label": "200g", "unit": { "type": "gram" } }]
+    });
+    if op == "create_recipe" {
+        body["food_id"] = json!("rfood_cccccccc3333");
+    }
+    body
+}
+
+async fn diet_counts(srv: &TestServer) -> [i64; 3] {
+    [
+        srv.sql_i64("SELECT COUNT(*) FROM foods").await,
+        srv.sql_i64("SELECT COUNT(*) FROM recipes").await,
+        srv.sql_i64("SELECT COUNT(*) FROM diary_entries").await,
+    ]
+}
+
+#[tokio::test]
+async fn diet_ops_apply_and_replay_cleanly() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    // Made offline: a new food logged before it ever synced, a copy edited, a recipe edited.
+    let batch = json!({ "operations": [
+        create_food_op("cust_aaaaaaaa1111"),
+        { "op": "upsert_diary", "client_uuid": "d-1", "logged_date": DATE, "meal_slot": "lunch",
+          "food_id": "cust_aaaaaaaa1111", "portion_label": "1 bowl (300g)", "amount": 1,
+          "unit": { "type": "portion", "gram_weight": 300 }, "portion_unit": "serv" },
+        { "op": "copy_food", "id": "seed_ph_white_rice", "new_id": "cust_bbbbbbbb2222" },
+        { "op": "update_custom_food", "id": "cust_bbbbbbbb2222", "name": "My rice",
+          "base_unit": "gram", "nutrients_per_100": nutrients(120), "portions": [] },
+        recipe_op("create_recipe", 2),
+        recipe_op("update_recipe", 4)
+    ]});
+
+    let res = sync(&srv, &tok, &batch).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 6, "{res}");
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT CAST(ROUND(snapshot_kcal) AS INTEGER) FROM diary_entries WHERE client_uuid = 'd-1'"
+        )
+        .await,
+        600
+    );
+    assert_eq!(
+        srv.sql_text("SELECT name FROM foods WHERE id = 'cust_bbbbbbbb2222'")
+            .await,
+        "My rice"
+    );
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT CAST(servings_count AS INTEGER) FROM recipes WHERE id = 'rec_cccccccc3333'"
+        )
+        .await,
+        4
+    );
+    let counts = diet_counts(&srv).await;
+
+    assert_clean(&sync(&srv, &tok, &batch).await, 6);
+    assert_eq!(diet_counts(&srv).await, counts);
+}
+
+#[tokio::test]
+async fn diet_deletes_are_idempotent() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            create_food_op("cust_bbbbbbbb2222"),
+            recipe_op("create_recipe", 2)
+        ]}),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+
+    let deletes = json!({ "operations": [
+        { "op": "delete_recipe", "id": "rec_cccccccc3333" },
+        { "op": "delete_custom_food", "id": "cust_bbbbbbbb2222" }
+    ]});
+    let res = sync(&srv, &tok, &deletes).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 2, "{res}");
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM recipes").await, 0);
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT COUNT(*) FROM foods WHERE id IN ('cust_bbbbbbbb2222', 'rfood_cccccccc3333')"
+        )
+        .await,
+        0
+    );
+
+    let res = sync(&srv, &tok, &deletes).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["skipped_duplicates"], 2, "{res}");
+}
+
+#[tokio::test]
+async fn foreign_client_id_conflicts() {
+    let srv = TestServer::new().await;
+    let (alice, _) = srv.register_admin("alice", "password123").await;
+    let res = sync(
+        &srv,
+        &alice,
+        &json!({ "operations": [create_food_op("cust_aaaaaaaa1111")] }),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+
+    let invite = srv
+        .json(Method::POST, "/api/v1/auth/invites", Some(&alice), None)
+        .await;
+    let bob = srv
+        .json(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({ "username": "bob", "password": "password123",
+                         "invite_code": invite["code"] })),
+        )
+        .await;
+    let bob = bob["access_token"].as_str().unwrap();
+    let mut op = create_food_op("cust_aaaaaaaa1111");
+    op["name"] = json!("Bob's Adobo");
+    op["nutrients_per_100"] = nutrients(90);
+    let res = sync(&srv, bob, &json!({ "operations": [op] })).await;
+    assert_eq!(res["errors"].as_array().unwrap().len(), 1, "{res}");
+
+    let alice_id = srv.user_id("alice").await;
+    assert_eq!(
+        srv.sql_text(
+            "SELECT name || '|' || owner_user_id || '|' || CAST(kcal_per_100 AS INTEGER) \
+             FROM foods WHERE id = 'cust_aaaaaaaa1111'"
+        )
+        .await,
+        format!("Lola's Adobo|{alice_id}|200")
+    );
+}
+
+#[tokio::test]
+async fn bad_client_id_rejected() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [create_food_op("cust_!!")] }),
+    )
+    .await;
+    let errors = res["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{res}");
+    assert!(
+        errors[0].as_str().unwrap().contains("invalid client id"),
+        "{res}"
+    );
+    assert_eq!(
+        srv.sql_i64("SELECT COUNT(*) FROM foods WHERE owner_user_id IS NOT NULL")
+            .await,
+        0
+    );
+}
+
+/// Registers `name` through an invite from the admin `admin_tok`; returns their access token.
+async fn register_invited(srv: &TestServer, admin_tok: &str, name: &str) -> String {
+    let invite = srv
+        .json(Method::POST, "/api/v1/auth/invites", Some(admin_tok), None)
+        .await;
+    let user = srv
+        .json(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({ "username": name, "password": "password123",
+                         "invite_code": invite["code"] })),
+        )
+        .await;
+    user["access_token"].as_str().unwrap().to_string()
+}
+
+/// Barcodes are unique across users, but a lookup only shows a user their own foods, so a second
+/// user can scan a taken code. Their synced food lands without it, and so does what they logged on it.
+#[tokio::test]
+async fn synced_food_with_a_taken_barcode_lands_without_it() {
+    const CODE: &str = "4800016000017";
+    let srv = TestServer::new().await;
+    let (alice, _) = srv.register_admin("alice", "password123").await;
+    let mut op = create_food_op("cust_aaaaaaaa1111");
+    op["barcode"] = json!(CODE);
+    let res = sync(&srv, &alice, &json!({ "operations": [op] })).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+
+    let bob = register_invited(&srv, &alice, "bob").await;
+    // The REST route stays strict: the person creating the food is there to see the 409.
+    let body = json!({ "name": "Bob's Adobo", "barcode": CODE, "base_unit": "gram",
+                       "nutrients_per_100": nutrients(90), "portions": [] });
+    let (status, res) = srv
+        .req(Method::POST, "/api/v1/foods/custom", Some(&bob), Some(body))
+        .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{res}");
+
+    let mut op = create_food_op("cust_bbbbbbbb2222");
+    op["name"] = json!("Bob's Adobo");
+    op["barcode"] = json!(CODE);
+    let batch = json!({ "operations": [
+        op,
+        { "op": "upsert_diary", "client_uuid": "d-bob", "logged_date": DATE, "meal_slot": "dinner",
+          "food_id": "cust_bbbbbbbb2222", "portion_label": "1 bowl (300g)", "amount": 1,
+          "unit": { "type": "portion", "gram_weight": 300 }, "portion_unit": "serv" }
+    ]});
+    let res = sync(&srv, &bob, &batch).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 2, "{res}");
+
+    let bob_id = srv.user_id("bob").await;
+    assert_eq!(
+        srv.sql_text(
+            "SELECT name || '|' || owner_user_id || '|' || IFNULL(barcode, 'null') \
+             FROM foods WHERE id = 'cust_bbbbbbbb2222'"
+        )
+        .await,
+        format!("Bob's Adobo|{bob_id}|null")
+    );
+    assert_eq!(
+        srv.sql_text("SELECT barcode FROM foods WHERE id = 'cust_aaaaaaaa1111'")
+            .await,
+        CODE
+    );
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT COUNT(*) FROM diary_entries \
+             WHERE client_uuid = 'd-bob' AND food_id = 'cust_bbbbbbbb2222'"
+        )
+        .await,
+        1
+    );
+
+    // A replay finds bob's food by its id: still one food, one entry.
+    let counts = diet_counts(&srv).await;
+    assert_clean(&sync(&srv, &bob, &batch).await, 2);
+    assert_eq!(diet_counts(&srv).await, counts);
+}

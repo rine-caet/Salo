@@ -142,6 +142,10 @@ class SaloStore {
   // Ends at sign-out and account switches, so answers for the old user are dropped.
   private session = createSessionEpoch();
   private resetHooks = createResetHooks();
+  /** Store reloads to run after the server refused ops (`onRefused`). */
+  private refusalReloads = new Set<() => Promise<void>>();
+  /** A flush had refusals that the `onRefused` stores have not reloaded over yet. */
+  private refusalsToReconcile = false;
   // A notice waiting for an Undo toast to close, rather than replacing it.
   private pendingNotice: string | null = null;
 
@@ -712,6 +716,7 @@ class SaloStore {
           this.loadDiary(this.activeDate),
           this.loadQuestsSnapshot(),
           this.loadProgressData(),
+          this.reloadAfterRefusals(),
         ]);
         this.syncVersion += 1;
       }
@@ -738,12 +743,24 @@ class SaloStore {
     const result = await flushSyncQueue(userId);
     if (!live()) return result;
     this.queuedCount = result.remaining;
+    if (result.rejected > 0) this.refusalsToReconcile = true;
     if (result.rejected > 0 && announce) {
       this.syncRejectedCount = (await getSyncRejected(userId)).length;
       const n = result.rejected;
       this.notify(`${n} change${n === 1 ? '' : 's'} couldn’t sync`);
     }
     return result;
+  }
+
+  /**
+   * Runs the `onRefused` reloads once the outbox is empty, if a flush had refusals since they
+   * last ran; with ops still waiting, the next drained sync runs them.
+   */
+  private async reloadAfterRefusals() {
+    if (!this.refusalsToReconcile || this.refusalReloads.size === 0) return;
+    if ((await getQueueCount()) > 0) return;
+    this.refusalsToReconcile = false;
+    await Promise.allSettled([...this.refusalReloads].map(async (reload) => reload()));
   }
 
   /** Forgets the record of changes the server refused (Settings › Server & sync). */
@@ -773,6 +790,7 @@ class SaloStore {
         this.loadProgressData(),
         this.loadNotificationPrefs(),
         this.loadPreferences(),
+        this.reloadAfterRefusals(),
       ]);
       if (!live()) return;
       this.refreshVersion += 1;
@@ -1073,6 +1091,7 @@ class SaloStore {
     this.syncing = false;
     this.syncFailed = false;
     this.syncRejectedCount = 0;
+    this.refusalsToReconcile = false;
     this.backoffMs = 5000;
     this.setTab('diet');
   }
@@ -1089,6 +1108,19 @@ class SaloStore {
    */
   onUserReset(fn: ResetHook): () => void {
     return this.resetHooks.add(fn);
+  }
+
+  /**
+   * For per-domain stores whose writes go through the outbox (pantry, weight): `reload` reads the
+   * store's server copy again after the server refused queued ops, once the outbox has drained,
+   * so a refused change leaves the screen. The diary, quests and progress reload on their own.
+   * Returns a function that removes it.
+   */
+  onRefused(reload: () => Promise<void>): () => void {
+    this.refusalReloads.add(reload);
+    return () => {
+      this.refusalReloads.delete(reload);
+    };
   }
 
   /**

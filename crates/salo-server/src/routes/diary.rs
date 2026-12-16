@@ -333,7 +333,13 @@ pub(crate) async fn patch_diary_entry_internal(
             "changing the unit needs an entry linked to a food".to_string(),
         ));
     }
-    let new_amount = req.amount.map(validate_positive_finite).transpose()?;
+    // An amount equal to the stored one is no change: resending it (another field edited, an
+    // offline replay) must not send a hand-edited entry back to the food.
+    let new_amount = req
+        .amount
+        .map(validate_positive_finite)
+        .transpose()?
+        .filter(|a| (a - current.amount).abs() > 1e-9);
     let macro_fields = [
         ("kcal", req.kcal),
         ("protein_g", req.protein_g),

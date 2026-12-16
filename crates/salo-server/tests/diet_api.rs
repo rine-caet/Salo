@@ -161,6 +161,40 @@ async fn patch_macros_override_entry_only() {
 }
 
 #[tokio::test]
+async fn patch_with_unchanged_amount_keeps_overrides() {
+    let (srv, token, _) = setup().await;
+    let entry = log_rice(&srv, &token).await;
+    let id = entry["id"].as_str().unwrap();
+
+    let (st, body) = patch(&srv, &token, id, json!({ "kcal": 300.0 })).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["macros_overridden"], true);
+
+    // Moving the entry to another meal resends the same amount: the hand-edited macros stay.
+    let (st, body) = patch(
+        &srv,
+        &token,
+        id,
+        json!({ "amount": 1.0, "meal_slot": "dinner" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["macros_overridden"], true, "{body}");
+    assert_eq!(body["kcal"].as_f64().unwrap(), 300.0);
+    assert_eq!(body["meal_slot"], "dinner");
+
+    // A real amount change still goes back to the food.
+    let (st, body) = patch(&srv, &token, id, json!({ "amount": 2.0 })).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["macros_overridden"], false);
+    let expected = RICE_KCAL_PER_100 * 158.0 * 2.0 / 100.0;
+    assert!(
+        (body["kcal"].as_f64().unwrap() - expected).abs() < 0.01,
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn old_client_amount_only_patch_still_scales() {
     let (srv, token, _) = setup().await;
     let entry = log_rice(&srv, &token).await;
