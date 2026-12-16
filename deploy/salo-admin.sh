@@ -53,6 +53,16 @@ create_safety_backup() {
   echo "$bak_dir"
 }
 
+# Output of the last db_integrity_ok run, for error messages.
+DB_INTEGRITY_RESULT=""
+
+# Returns 0 iff SQLite's integrity check of the database file "$1" prints exactly "ok".
+# -init /dev/null keeps a ~/.sqliterc from changing the output format.
+db_integrity_ok() {
+  DB_INTEGRITY_RESULT="$(sqlite3 -init /dev/null "$1" 'PRAGMA integrity_check;' 2>/dev/null)" || return 1
+  [[ "$DB_INTEGRITY_RESULT" == "ok" ]]
+}
+
 cmd="${1:-}"
 shift || true
 
@@ -137,6 +147,13 @@ case "$cmd" in
       tmp_db="${BACKUP_DIR}/salo-${stamp}.db"
       out_gz="${tmp_db}.gz"
       sqlite3 "$DB_PATH" ".backup '$tmp_db'"
+      if ! db_integrity_ok "$tmp_db"; then
+        rm -f "$tmp_db" "${tmp_db}-wal" "${tmp_db}-shm"
+        echo "Backup copy failed its integrity check; no backup was written." >&2
+        first_line="$(grep -v -m1 '^\*\*\* in database ' <<<"$DB_INTEGRITY_RESULT" || true)"
+        echo "${first_line:-sqlite3 could not read the copy.}" >&2
+        exit 1
+      fi
       gzip -f "$tmp_db"
       ensure_salo_owner "$BACKUP_DIR"
       echo "Backup created: ${out_gz}"
@@ -173,41 +190,75 @@ case "$cmd" in
       echo "Backup not found: ${target}" >&2
       exit 1
     fi
-
-    was_active=0
-    if systemctl is-active --quiet salo.service 2>/dev/null; then
-      was_active=1
+    if ! command -v sqlite3 >/dev/null 2>&1; then
+      echo "sqlite3 is required to verify a backup before restoring." >&2
+      exit 1
     fi
-    systemctl stop salo.service 2>/dev/null || true
-
-    safety_dir="$(create_safety_backup "pre-restore")"
-
-    if [[ -f "$target" && "$name" == *.db.gz ]]; then
-      tmp_restore="${DATA_DIR}/.restore-tmp.db"
-      gzip -dc "$target" >"$tmp_restore"
-      mv -f "$tmp_restore" "$DB_PATH"
-      rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
-    elif [[ -d "$target" ]]; then
+    if [[ -d "$target" ]]; then
       if [[ ! -f "${target}/salo.db" ]]; then
         echo "Backup directory does not contain salo.db: ${target}" >&2
-        [[ $was_active -eq 1 ]] && systemctl start salo.service 2>/dev/null || true
         exit 1
       fi
-      rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
-      cp -a "${target}/salo.db" "$DB_PATH"
-      [[ -f "${target}/salo.db-wal" ]] && cp -a "${target}/salo.db-wal" "${DB_PATH}-wal" || true
-      [[ -f "${target}/salo.db-shm" ]] && cp -a "${target}/salo.db-shm" "${DB_PATH}-shm" || true
-      [[ -f "${target}/.jwt_secret" ]] && cp -a "${target}/.jwt_secret" "${DATA_DIR}/.jwt_secret" || true
-    else
+    elif [[ ! -f "$target" || "$name" != *.db.gz ]]; then
       echo "Unsupported backup format: ${name}" >&2
-      [[ $was_active -eq 1 ]] && systemctl start salo.service 2>/dev/null || true
       exit 1
+    fi
+
+    # Stage and verify the copy before the service or the live database is touched.
+    # The trap also clears the staging directory if a command fails unexpectedly.
+    staging="${DATA_DIR}/.restore-staging"
+    rm -rf "$staging"
+    mkdir -m 0700 "$staging"
+    trap 'rm -rf "$staging"' EXIT
+    staged=1
+    if [[ -d "$target" ]]; then
+      cp "${target}/salo.db" "${staging}/salo.db"
+      if [[ -f "${target}/salo.db-wal" ]]; then
+        cp "${target}/salo.db-wal" "${staging}/salo.db-wal"
+      fi
+    else
+      gzip -dc "$target" >"${staging}/salo.db" || staged=0
+    fi
+    # The integrity check reads the staged WAL; the checkpoint then folds the WAL's
+    # committed rows into salo.db, which is the only file moved into place.
+    checkpoint=""
+    if [[ $staged -eq 1 ]] && db_integrity_ok "${staging}/salo.db"; then
+      checkpoint="$(sqlite3 -init /dev/null "${staging}/salo.db" 'PRAGMA wal_checkpoint(TRUNCATE);' 2>/dev/null)" ||
+        checkpoint=""
+    fi
+    if [[ "${checkpoint%%|*}" != "0" ]]; then
+      rm -rf "$staging"
+      echo "Backup ${name} failed its integrity check; nothing was changed." >&2
+      exit 1
+    fi
+
+    systemctl stop salo.service 2>/dev/null || true
+    safety_dir="$(create_safety_backup "pre-restore")"
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
+    mv -f "${staging}/salo.db" "$DB_PATH"
+    rm -rf "$staging"
+    if [[ -d "$target" ]]; then
+      [[ -f "${target}/.jwt_secret" ]] && cp -a "${target}/.jwt_secret" "${DATA_DIR}/.jwt_secret" || true
     fi
 
     ensure_salo_owner "$DATA_DIR"
     chmod 0750 "$DATA_DIR"
     systemctl start salo.service
     echo "Restored ${name} (safety backup at ${safety_dir}) and started salo.service."
+    ;;
+
+  db-check)
+    server_bin="/usr/local/bin/salo-server"
+    if [[ ! -x "$server_bin" ]]; then
+      echo "salo-server is not installed at ${server_bin}." >&2
+      exit 1
+    fi
+    # On a dedicated install, read the database as salo so no root-owned -shm file is left.
+    if id -u salo >/dev/null 2>&1; then
+      runuser -u salo -- "$server_bin" db-check --db "$DB_PATH"
+    else
+      "$server_bin" db-check --db "$DB_PATH"
+    fi
     ;;
 
   update)
@@ -257,7 +308,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "Usage: salo-admin {start|stop|restart|enable-boot|disable-boot|tailscale-up|tailscale-down|tailscale-mode <lan|serve|funnel>|backup|list-backups|restore <name>|update <bundle.tar.gz>|factory-reset|logs [lines]}" >&2
+    echo "Usage: salo-admin {start|stop|restart|enable-boot|disable-boot|tailscale-up|tailscale-down|tailscale-mode <lan|serve|funnel>|backup|list-backups|restore <name>|db-check|update <bundle.tar.gz>|factory-reset|logs [lines]}" >&2
     exit 1
     ;;
 esac
