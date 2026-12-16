@@ -48,11 +48,11 @@
     onClose();
   }
 
+  /** The store shows `Set removed` with Undo, and queues the delete once that closes. */
   function undoSet() {
     if (!set) return;
     workouts.deleteSet(set.id);
     onClose();
-    salo.toast('Set removed');
   }
 </script>
 

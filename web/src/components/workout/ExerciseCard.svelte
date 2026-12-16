@@ -368,13 +368,16 @@
     color: var(--cream);
   }
 
-  /* As wide as its text, so the unit sits right beside it (`size` is the fallback). */
+  /*
+   * As wide as its text, so the unit sits right beside it (`size` is the fallback), and never
+   * under the 44x44 touch target: the well's inner height is 44px.
+   */
   .weight {
     field-sizing: content;
     width: auto;
-    min-width: 2ch;
+    min-width: 44px;
     max-width: 100%;
-    height: 40px;
+    height: 44px;
     padding: 0 2px;
     border: none;
     border-bottom: 1px dashed var(--hair-strong);

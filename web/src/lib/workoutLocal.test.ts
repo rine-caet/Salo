@@ -14,6 +14,7 @@ import {
   reopen,
   reorderRoutines,
   replanDay,
+  restoreSet,
   saveWeights,
   startSession,
   swapLocalOverrides,
@@ -224,6 +225,30 @@ test('set_edit_and_undo', () => {
   const deleted = deleteSet(edited.day, logged.setId);
   assert.deepEqual(deleted.ops, [{ op: 'delete_set', payload: { id: logged.setId } }]);
   assert.equal(deleted.day.session?.exercises[0].sets.length, 0);
+});
+
+test('delete_set_undo', () => {
+  // Three sets, the middle one deleted and then put back by Undo.
+  let day = scheduledDay();
+  const ids = counter();
+  for (const [w, r] of [[100, 5], [102.5, 5], [105, 4]] as const) day = logSet(day, 0, w, r, ids, NOW).day;
+  const exercise = day.session!.exercises[0];
+  const middle = exercise.sets[1];
+
+  const deleted = deleteSet(day, middle.id);
+  assert.deepEqual(deleted.ops, [{ op: 'delete_set', payload: { id: middle.id } }]);
+  assert.deepEqual(deleted.day.session?.exercises[0].sets.map((s) => s.id), [exercise.sets[0].id, exercise.sets[2].id]);
+
+  // Undo: the identical day, the set at its place with its values. It makes no op of its own:
+  // the store drops the deferred delete instead, so nothing reaches the server.
+  const restored = restoreSet(deleted.day, exercise.id, 1, middle);
+  assert.deepEqual(restored, day);
+
+  // Idempotent, and a no-op once the exercise is gone.
+  assert.equal(restoreSet(restored, exercise.id, 1, middle), restored);
+  const gone = removeExercise(deleted.day, 0, counter(), NOW).day;
+  assert.equal(restoreSet(gone, exercise.id, 1, middle), gone);
+  assert.equal(restoreSet(scheduledDay(), exercise.id, 1, middle).session, null);
 });
 
 test('delete_session_restores_preview', () => {

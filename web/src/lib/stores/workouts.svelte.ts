@@ -285,9 +285,28 @@ class WorkoutStore {
     this.commitDay(reduce.updateSet(day, setId, changed));
   }
 
+  /**
+   * Removed at once; the delete is queued after the Undo window. Undo puts the same set back in
+   * its place and queues nothing, so no reward is reversed or granted again.
+   */
   deleteSet(setId: string): void {
+    const date = this.date;
     const day = this.current();
-    if (day) this.commitDay(reduce.deleteSet(day, setId));
+    const session = day?.session;
+    const exercise = session?.exercises.find((e) => e.sets.some((s) => s.id === setId));
+    if (!day || !session || !exercise) return;
+    const position = exercise.sets.findIndex((s) => s.id === setId);
+    const removed = exercise.sets[position];
+    const change = reduce.deleteSet(day, setId);
+    if (change.ops.length === 0) return;
+    this.edits += 1;
+    this.putDay(change.day);
+    this.defer('Set removed', change.ops, () => {
+      const now = this.days.get(date);
+      if (!now?.session || now.session.id !== session.id) return;
+      this.edits += 1;
+      this.putDay(reduce.restoreSet(now, exercise.id, position, removed));
+    });
   }
 
   markDone(): void {

@@ -20,6 +20,7 @@ import type {
   SessionExerciseInput,
   WeightChangeDto,
   WorkoutDayResponse,
+  WorkoutSetDto,
 } from './types/workouts.ts';
 
 export type IdGen = () => string;
@@ -159,6 +160,34 @@ export function deleteSet(day: WorkoutDayResponse, setId: string): DayChange {
     day: withExercises(day, exercises),
     ops: [{ op: 'delete_set', payload: { id: setId } }],
   };
+}
+
+/**
+ * Undo of `deleteSet`, whose op is held back and then dropped: the set goes back to `position` in
+ * its exercise, unchanged. Local only, so no op and no reward. The day is returned as it is when
+ * the exercise is gone or the set is already there.
+ */
+export function restoreSet(
+  day: WorkoutDayResponse,
+  exerciseId: string,
+  position: number,
+  set: WorkoutSetDto,
+): WorkoutDayResponse {
+  const session = day.session;
+  if (
+    !session ||
+    !session.exercises.some((e) => e.id === exerciseId) ||
+    session.exercises.some((e) => e.sets.some((s) => s.id === set.id))
+  ) {
+    return day;
+  }
+  const exercises = session.exercises.map((e) => {
+    if (e.id !== exerciseId) return e;
+    const sets = [...e.sets];
+    sets.splice(Math.min(Math.max(0, position), sets.length), 0, set);
+    return { ...e, sets };
+  });
+  return withExercises(day, exercises);
 }
 
 export function markDone(day: WorkoutDayResponse, newId: IdGen, nowIso: string): DayChange {
