@@ -2,16 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::rpg::{BOSS_MAX_HP, BOSS_REWARD_COINS};
+use crate::rpg::parse_ymd;
 use crate::rpg::{
     apply_hp_damage, apply_reward, xp_for_next_level, RpgDeltaResult, CARDIO_BOSS_DAMAGE,
     DAILY_BOSS_DAMAGE, DAILY_COINS, DAILY_XP, EXERCISE_COINS, EXERCISE_XP, FUEL_GOAL_BOSS_DAMAGE,
     FUEL_GOAL_COINS, FUEL_GOAL_XP, HABIT_BOSS_DAMAGE, HABIT_COINS, HABIT_XP, HEARTH_HP, HEARTH_XP,
     MAX_EXERCISE_REWARDS_PER_DAY, MAX_MEAL_REWARDS_PER_DAY, MEAL_COINS, MEAL_XP,
-    NEGATIVE_HP_DAMAGE, SESSION_BOSS_DAMAGE, SESSION_COINS, SESSION_XP, SET_BOSS_DAMAGE,
-    SET_COINS, SET_XP, TODO_BOSS_DAMAGE, TODO_COINS, TODO_XP, WEIGH_IN_COINS, WEIGH_IN_XP,
+    NEGATIVE_HP_DAMAGE, SESSION_BOSS_DAMAGE, SESSION_COINS, SESSION_XP, SET_BOSS_DAMAGE, SET_COINS,
+    SET_XP, TODO_BOSS_DAMAGE, TODO_COINS, TODO_XP, WEIGH_IN_COINS, WEIGH_IN_XP,
 };
-use crate::rpg::parse_ymd;
+pub use crate::rpg::{BOSS_MAX_HP, BOSS_REWARD_COINS};
 use crate::schedule::days_from_civil;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +47,11 @@ pub fn reward_values(kind: RewardKind, hp_penalty_enabled: bool) -> RewardValues
         RewardKind::HabitDown => (
             0,
             0,
-            if hp_penalty_enabled { -NEGATIVE_HP_DAMAGE } else { 0 },
+            if hp_penalty_enabled {
+                -NEGATIVE_HP_DAMAGE
+            } else {
+                0
+            },
             0,
         ),
         RewardKind::Daily => (DAILY_XP, DAILY_COINS, 0, DAILY_BOSS_DAMAGE),
@@ -135,14 +139,54 @@ pub struct BossDef {
 }
 
 pub const BOSS_ROSTER: &[BossDef] = &[
-    BossDef { key: "procrastination_golem", name: "The Procrastination Golem", badge_key: "cozy_lantern", badge_name: "Cozy Lantern" },
-    BossDef { key: "snooze_slime", name: "The Snooze Slime", badge_key: "sunrise_mug", badge_name: "Sunrise Mug" },
-    BossDef { key: "couch_goblin", name: "The Couch Goblin", badge_key: "patchwork_quilt", badge_name: "Patchwork Quilt" },
-    BossDef { key: "midnight_snacker", name: "The Midnight Snacker", badge_key: "kitchen_whisk", badge_name: "Kitchen Whisk" },
-    BossDef { key: "clutter_gremlin", name: "The Clutter Gremlin", badge_key: "tidy_broom", badge_name: "Tidy Broom" },
-    BossDef { key: "doomscroll_wisp", name: "The Doomscroll Wisp", badge_key: "paper_crane", badge_name: "Paper Crane" },
-    BossDef { key: "excuse_dragon", name: "The Excuse Dragon", badge_key: "ember_kettle", badge_name: "Ember Kettle" },
-    BossDef { key: "monday_troll", name: "The Monday Troll", badge_key: "mossy_stone", badge_name: "Mossy Stone" },
+    BossDef {
+        key: "procrastination_golem",
+        name: "The Procrastination Golem",
+        badge_key: "cozy_lantern",
+        badge_name: "Cozy Lantern",
+    },
+    BossDef {
+        key: "snooze_slime",
+        name: "The Snooze Slime",
+        badge_key: "sunrise_mug",
+        badge_name: "Sunrise Mug",
+    },
+    BossDef {
+        key: "couch_goblin",
+        name: "The Couch Goblin",
+        badge_key: "patchwork_quilt",
+        badge_name: "Patchwork Quilt",
+    },
+    BossDef {
+        key: "midnight_snacker",
+        name: "The Midnight Snacker",
+        badge_key: "kitchen_whisk",
+        badge_name: "Kitchen Whisk",
+    },
+    BossDef {
+        key: "clutter_gremlin",
+        name: "The Clutter Gremlin",
+        badge_key: "tidy_broom",
+        badge_name: "Tidy Broom",
+    },
+    BossDef {
+        key: "doomscroll_wisp",
+        name: "The Doomscroll Wisp",
+        badge_key: "paper_crane",
+        badge_name: "Paper Crane",
+    },
+    BossDef {
+        key: "excuse_dragon",
+        name: "The Excuse Dragon",
+        badge_key: "ember_kettle",
+        badge_name: "Ember Kettle",
+    },
+    BossDef {
+        key: "monday_troll",
+        name: "The Monday Troll",
+        badge_key: "mossy_stone",
+        badge_name: "Mossy Stone",
+    },
 ];
 
 /// Boss for the Monday-start week beginning `week_start` (`YYYY-MM-DD`); stable across calls.
@@ -220,8 +264,14 @@ mod tests {
         assert_eq!(BOSS_ROSTER[0].badge_key, "cozy_lantern");
         assert!(BOSS_ROSTER.len() >= 8);
         assert!(BOSS_ROSTER.iter().all(|b| b.name.chars().count() <= 28));
-        assert_eq!(boss_for_week("2026-12-14").key, boss_for_week("2026-12-14").key);
-        assert_ne!(boss_for_week("2026-12-14").key, boss_for_week("2026-12-21").key);
+        assert_eq!(
+            boss_for_week("2026-12-14").key,
+            boss_for_week("2026-12-14").key
+        );
+        assert_ne!(
+            boss_for_week("2026-12-14").key,
+            boss_for_week("2026-12-21").key
+        );
         assert_eq!(BOSS_MAX_HP, 500);
     }
 }

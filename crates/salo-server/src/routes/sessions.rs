@@ -13,11 +13,11 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::ledger;
 use crate::routes::diary::{validate_iso_date, ExerciseEntryDto};
+use crate::routes::quests::today_iso;
 use crate::routes::workouts::{
     fetch_active_routine_row, fetch_routine_row, load_exercises, resolve_day_plan, resolve_today,
     validate_exercise_fields, DayPlanDto, RoutineExerciseDto,
 };
-use crate::routes::quests::today_iso;
 use crate::AppState;
 
 const BEGIN_WRITE: &str = "BEGIN IMMEDIATE";
@@ -173,7 +173,9 @@ pub struct HistoryQuery {
 }
 
 fn clean_id(id: Option<&str>) -> Option<String> {
-    id.map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned)
+    id.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 fn new_id(id: Option<&str>) -> String {
@@ -182,7 +184,9 @@ fn new_id(id: Option<&str>) -> String {
 
 fn validate_set_fields(weight_kg: f64, reps: i64) -> AppResult<()> {
     if !weight_kg.is_finite() || !(0.0..=1000.0).contains(&weight_kg) {
-        return Err(AppError::BadRequest("weight_kg must be 0..=1000".to_string()));
+        return Err(AppError::BadRequest(
+            "weight_kg must be 0..=1000".to_string(),
+        ));
     }
     if !(1..=1000).contains(&reps) {
         return Err(AppError::BadRequest("reps must be 1..=1000".to_string()));
@@ -392,7 +396,12 @@ pub async fn load_workout_day(
             other => other,
         }
         .to_string();
-        return Ok(WorkoutDayResponse { plan, status, session: Some(session), preview: Vec::new() });
+        return Ok(WorkoutDayResponse {
+            plan,
+            status,
+            session: Some(session),
+            preview: Vec::new(),
+        });
     }
     let (status, preview) = match (plan.kind.as_str(), plan.routine_id.as_deref()) {
         ("routine", Some(rid)) => {
@@ -416,7 +425,12 @@ pub async fn load_workout_day(
         ("rest", _) => ("rest", Vec::new()),
         _ => ("none", Vec::new()),
     };
-    Ok(WorkoutDayResponse { plan, status: status.to_string(), session: None, preview })
+    Ok(WorkoutDayResponse {
+        plan,
+        status: status.to_string(),
+        session: None,
+        preview,
+    })
 }
 
 /// `GET /api/v1/workouts/day/{date}`
@@ -425,7 +439,9 @@ pub async fn get_day(
     user: AuthUser,
     Path(date): Path<String>,
 ) -> AppResult<Json<WorkoutDayResponse>> {
-    Ok(Json(load_workout_day(&state.pool, &user.user_id, &date).await?))
+    Ok(Json(
+        load_workout_day(&state.pool, &user.user_id, &date).await?,
+    ))
 }
 
 /// `POST /api/v1/workouts/sessions`
@@ -434,7 +450,9 @@ pub async fn start_session(
     user: AuthUser,
     Json(req): Json<StartSessionRequest>,
 ) -> AppResult<Json<SessionDto>> {
-    Ok(Json(start_session_internal(&state.pool, &user.user_id, req).await?))
+    Ok(Json(
+        start_session_internal(&state.pool, &user.user_id, req).await?,
+    ))
 }
 
 pub(crate) async fn start_session_internal(
@@ -449,7 +467,9 @@ pub(crate) async fn start_session_internal(
         for e in list {
             let id = e.id.trim();
             if id.is_empty() || !seen.insert(id.to_string()) {
-                return Err(AppError::BadRequest("exercise ids must be unique and non-empty".to_string()));
+                return Err(AppError::BadRequest(
+                    "exercise ids must be unique and non-empty".to_string(),
+                ));
             }
             supplied_names.push(validate_exercise_fields(
                 &e.name,
@@ -465,18 +485,24 @@ pub(crate) async fn start_session_internal(
         // A client snapshot needs the routine only for its name, so one archived meanwhile (an
         // offline workout whose routine another device deleted) still names the session, and
         // one that does not exist leaves it a quick workout.
-        Some(rid) if req.exercises.is_some() => match fetch_routine_row(pool, user_id, &rid).await {
-            Ok(_) => Some(rid),
-            Err(AppError::NotFound(_)) => None,
-            Err(e) => return Err(e),
-        },
+        Some(rid) if req.exercises.is_some() => {
+            match fetch_routine_row(pool, user_id, &rid).await {
+                Ok(_) => Some(rid),
+                Err(AppError::NotFound(_)) => None,
+                Err(e) => return Err(e),
+            }
+        }
         Some(rid) => {
             fetch_active_routine_row(pool, user_id, &rid).await?;
             Some(rid)
         }
         None => {
             let plan = resolve_day_plan(pool, user_id, &req.date).await?;
-            if plan.kind == "routine" { plan.routine_id } else { None }
+            if plan.kind == "routine" {
+                plan.routine_id
+            } else {
+                None
+            }
         }
     };
     let (routine_name, snapshot) = match &routine_id {
@@ -510,10 +536,11 @@ pub(crate) async fn start_session_internal(
         tx.commit().await?;
         return Ok(dto);
     }
-    let taken: Option<String> = sqlx::query_scalar("SELECT user_id FROM workout_sessions WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let taken: Option<String> =
+        sqlx::query_scalar("SELECT user_id FROM workout_sessions WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if taken.is_some() {
         return Err(AppError::Conflict("session id already exists".to_string()));
     }
@@ -659,7 +686,10 @@ async fn collect_set_ids(
          JOIN workout_session_exercises e ON e.id = w.session_exercise_id
          WHERE {column} = ?"
     );
-    Ok(sqlx::query_scalar(&sql).bind(id).fetch_all(&mut *conn).await?)
+    Ok(sqlx::query_scalar(&sql)
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?)
 }
 
 async fn reverse_sets(pool: &SqlitePool, user_id: &str, set_ids: &[String]) -> AppResult<()> {
@@ -749,7 +779,9 @@ pub async fn complete_session(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<CompleteSessionResponse>> {
-    Ok(Json(complete_session_internal(&state.pool, &user.user_id, &id).await?))
+    Ok(Json(
+        complete_session_internal(&state.pool, &user.user_id, &id).await?,
+    ))
 }
 
 pub(crate) async fn complete_session_internal(
@@ -781,7 +813,11 @@ pub(crate) async fn complete_session_internal(
     let mut conn = pool.acquire().await?;
     let session = load_session(&mut conn, user_id, id).await?;
     let weight_changes = weight_changes(&mut conn, user_id, &session).await?;
-    Ok(CompleteSessionResponse { session, rpg, weight_changes })
+    Ok(CompleteSessionResponse {
+        session,
+        rpg,
+        weight_changes,
+    })
 }
 
 /// `POST /api/v1/workouts/sessions/{id}/reopen`
@@ -790,7 +826,9 @@ pub async fn reopen_session(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<SessionDto>> {
-    Ok(Json(reopen_session_internal(&state.pool, &user.user_id, &id).await?))
+    Ok(Json(
+        reopen_session_internal(&state.pool, &user.user_id, &id).await?,
+    ))
 }
 
 pub(crate) async fn reopen_session_internal(
@@ -836,7 +874,9 @@ pub(crate) async fn save_weights_internal(
 ) -> AppResult<()> {
     for c in &req.changes {
         if !c.weight_kg.is_finite() || !(0.0..=1000.0).contains(&c.weight_kg) {
-            return Err(AppError::BadRequest("weight_kg must be 0..=1000".to_string()));
+            return Err(AppError::BadRequest(
+                "weight_kg must be 0..=1000".to_string(),
+            ));
         }
     }
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
@@ -868,7 +908,9 @@ pub async fn add_exercise(
     Path(id): Path<String>,
     Json(req): Json<AddSessionExerciseRequest>,
 ) -> AppResult<Json<SessionExerciseDto>> {
-    Ok(Json(add_exercise_internal(&state.pool, &user.user_id, &id, req).await?))
+    Ok(Json(
+        add_exercise_internal(&state.pool, &user.user_id, &id, req).await?,
+    ))
 }
 
 pub(crate) async fn add_exercise_internal(
@@ -910,7 +952,12 @@ pub(crate) async fn add_exercise_internal(
         &id,
         position,
         &name,
-        (req.target_sets, req.target_reps, req.weight_kg, req.rest_sec),
+        (
+            req.target_sets,
+            req.target_reps,
+            req.weight_kg,
+            req.rest_sec,
+        ),
         None,
     )
     .await?;
@@ -944,7 +991,9 @@ pub async fn update_exercise(
     Path(id): Path<String>,
     Json(req): Json<UpdateSessionExerciseRequest>,
 ) -> AppResult<Json<SessionExerciseDto>> {
-    Ok(Json(update_exercise_internal(&state.pool, &user.user_id, &id, req).await?))
+    Ok(Json(
+        update_exercise_internal(&state.pool, &user.user_id, &id, req).await?,
+    ))
 }
 
 pub(crate) async fn update_exercise_internal(
@@ -1020,7 +1069,9 @@ pub async fn log_set(
     Path(id): Path<String>,
     Json(req): Json<LogSetRequest>,
 ) -> AppResult<Json<LogSetResponse>> {
-    Ok(Json(log_set_internal(&state.pool, &user.user_id, &id, req).await?))
+    Ok(Json(
+        log_set_internal(&state.pool, &user.user_id, &id, req).await?,
+    ))
 }
 
 pub(crate) async fn log_set_internal(
@@ -1043,7 +1094,10 @@ pub(crate) async fn log_set_internal(
         let row = fetch_set_ctx(&mut tx, user_id, &id)
             .await?
             .ok_or_else(|| AppError::Conflict("set id already exists".to_string()))?;
-        return Ok(LogSetResponse { set: set_from_row(&row), rpg: None });
+        return Ok(LogSetResponse {
+            set: set_from_row(&row),
+            rpg: None,
+        });
     }
     let set_index: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(set_index) + 1, 0) FROM workout_sets WHERE session_exercise_id = ?",
@@ -1085,7 +1139,9 @@ pub async fn update_set(
     Path(id): Path<String>,
     Json(req): Json<UpdateSetRequest>,
 ) -> AppResult<Json<WorkoutSetDto>> {
-    Ok(Json(update_set_internal(&state.pool, &user.user_id, &id, req).await?))
+    Ok(Json(
+        update_set_internal(&state.pool, &user.user_id, &id, req).await?,
+    ))
 }
 
 pub(crate) async fn update_set_internal(

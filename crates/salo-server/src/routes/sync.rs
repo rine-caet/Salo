@@ -33,8 +33,7 @@ use crate::routes::quests::{
     create_habit_internal, create_tag_internal, create_task_internal, delete_habit_internal,
     delete_tag_internal, delete_task_internal, score_habit_internal, toggle_task_internal,
     update_habit_internal, update_task_internal, CreateHabitRequest, CreateTagRequest,
-    CreateTaskRequest, ScoreHabitRequest, ToggleTaskRequest, UpdateHabitRequest,
-    UpdateTaskRequest,
+    CreateTaskRequest, ScoreHabitRequest, ToggleTaskRequest, UpdateHabitRequest, UpdateTaskRequest,
 };
 use crate::routes::recap::{
     claim_hearth_internal, put_recap_note_internal, resolve_today, HearthRequest,
@@ -53,9 +52,9 @@ use crate::routes::weight::{
 };
 use crate::routes::workouts::{
     create_routine_internal, delete_override_internal, delete_routine_internal,
-    put_override_internal, reorder_routines_internal, swap_days_internal,
-    update_routine_internal, CreateRoutineRequest, DayOverrideRequest, ReorderRoutinesRequest,
-    SwapDaysRequest, UpdateRoutineRequest,
+    put_override_internal, reorder_routines_internal, swap_days_internal, update_routine_internal,
+    CreateRoutineRequest, DayOverrideRequest, ReorderRoutinesRequest, SwapDaysRequest,
+    UpdateRoutineRequest,
 };
 use crate::AppState;
 
@@ -69,19 +68,27 @@ pub enum SyncOperation {
         #[serde(flatten)]
         req: PatchDiaryEntryRequest,
     },
-    DeleteDiary { id: String },
+    DeleteDiary {
+        id: String,
+    },
     UpsertExercise(CreateExerciseRequest),
-    DeleteExercise { id: String },
+    DeleteExercise {
+        id: String,
+    },
     LogWeight(LogWeightRequest),
     CreateTag(CreateTagRequest),
-    DeleteTag { id: String },
+    DeleteTag {
+        id: String,
+    },
     CreateHabit(CreateHabitRequest),
     UpdateHabit {
         id: String,
         #[serde(flatten)]
         req: UpdateHabitRequest,
     },
-    DeleteHabit { id: String },
+    DeleteHabit {
+        id: String,
+    },
     ScoreHabit {
         id: String,
         #[serde(flatten)]
@@ -93,7 +100,9 @@ pub enum SyncOperation {
         #[serde(flatten)]
         req: UpdateTaskRequest,
     },
-    DeleteTask { id: String },
+    DeleteTask {
+        id: String,
+    },
     ToggleTask {
         id: String,
         #[serde(flatten)]
@@ -119,11 +128,19 @@ pub enum SyncOperation {
     },
     /// Skipped on replay: the two dates already point at each other.
     SwapDays(SwapDaysRequest),
-    ResetDayOverride { date: String },
+    ResetDayOverride {
+        date: String,
+    },
     StartSession(StartSessionRequest),
-    CompleteSession { id: String },
-    ReopenSession { id: String },
-    DeleteSession { id: String },
+    CompleteSession {
+        id: String,
+    },
+    ReopenSession {
+        id: String,
+    },
+    DeleteSession {
+        id: String,
+    },
     /// `id` is the session's.
     SaveRoutineWeights {
         id: String,
@@ -140,7 +157,9 @@ pub enum SyncOperation {
         #[serde(flatten)]
         req: UpdateSessionExerciseRequest,
     },
-    DeleteSessionExercise { id: String },
+    DeleteSessionExercise {
+        id: String,
+    },
     LogSet {
         session_exercise_id: String,
         #[serde(flatten)]
@@ -151,7 +170,9 @@ pub enum SyncOperation {
         #[serde(flatten)]
         req: UpdateSetRequest,
     },
-    DeleteSet { id: String },
+    DeleteSet {
+        id: String,
+    },
     /// `original_date`: the entry's date as the client last saw it, used when `id` is unknown.
     UpdateWeight {
         id: String,
@@ -169,9 +190,13 @@ pub enum SyncOperation {
         #[serde(flatten)]
         req: UpdateMilestoneRequest,
     },
-    DeleteMilestone { id: String },
+    DeleteMilestone {
+        id: String,
+    },
     SavePantryItem(SavePantryItemRequest),
-    UnsavePantryItem { food_id: String },
+    UnsavePantryItem {
+        food_id: String,
+    },
     UpdateCustomFood {
         id: String,
         #[serde(flatten)]
@@ -332,11 +357,9 @@ pub async fn sync_batch(
                     .await
                     .map(|_| false)
             }
-            SyncOperation::LogWeight(w) => {
-                record_weight_internal(&state.pool, &auth.user_id, w)
-                    .await
-                    .map(|(_, dup)| dup)
-            }
+            SyncOperation::LogWeight(w) => record_weight_internal(&state.pool, &auth.user_id, w)
+                .await
+                .map(|(_, dup)| dup),
             SyncOperation::CreateTag(tag_req) => {
                 create_tag_internal(&state.pool, &auth.user_id, tag_req, true)
                     .await
@@ -350,9 +373,9 @@ pub async fn sync_batch(
                     .await
                     .map(|(_, dup)| dup)
             }
-            SyncOperation::UpdateHabit { id, req } => ignore_not_found(
-                update_habit_internal(&state.pool, &auth.user_id, &id, req).await,
-            ),
+            SyncOperation::UpdateHabit { id, req } => {
+                ignore_not_found(update_habit_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
             SyncOperation::DeleteHabit { id } => {
                 ignore_not_found(delete_habit_internal(&state.pool, &auth.user_id, &id).await)
             }
@@ -366,15 +389,15 @@ pub async fn sync_batch(
                     .await
                     .map(|(_, dup)| dup)
             }
-            SyncOperation::UpdateTask { id, req } => ignore_not_found(
-                update_task_internal(&state.pool, &auth.user_id, &id, req).await,
-            ),
+            SyncOperation::UpdateTask { id, req } => {
+                ignore_not_found(update_task_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
             SyncOperation::DeleteTask { id } => {
                 ignore_not_found(delete_task_internal(&state.pool, &auth.user_id, &id).await)
             }
-            SyncOperation::ToggleTask { id, req } => ignore_not_found(
-                toggle_task_internal(&state.pool, &auth.user_id, &id, req).await,
-            ),
+            SyncOperation::ToggleTask { id, req } => {
+                ignore_not_found(toggle_task_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
             SyncOperation::UpdateHeroAvatar(avatar_req) => {
                 update_avatar_internal(&state.pool, &auth.user_id, avatar_req)
                     .await
@@ -405,43 +428,50 @@ pub async fn sync_batch(
                     .await
                     .map(|(_, skipped)| skipped)
             }
-            SyncOperation::ResetDayOverride { date } => ignore_not_found(
-                delete_override_internal(&state.pool, &auth.user_id, &date).await,
-            ),
+            SyncOperation::ResetDayOverride { date } => {
+                ignore_not_found(delete_override_internal(&state.pool, &auth.user_id, &date).await)
+            }
             SyncOperation::StartSession(req) => {
                 ignore_not_found(start_session_internal(&state.pool, &auth.user_id, req).await)
             }
-            SyncOperation::CompleteSession { id } => ignore_not_found(
-                complete_session_internal(&state.pool, &auth.user_id, &id).await,
-            ),
-            SyncOperation::ReopenSession { id } => ignore_not_found(
-                reopen_session_internal(&state.pool, &auth.user_id, &id).await,
-            ),
-            SyncOperation::DeleteSession { id } => ignore_not_found(
-                delete_session_internal(&state.pool, &auth.user_id, &id).await,
-            ),
-            SyncOperation::SaveRoutineWeights { id, req } => ignore_not_found(
-                save_weights_internal(&state.pool, &auth.user_id, &id, req).await,
-            ),
+            SyncOperation::CompleteSession { id } => {
+                ignore_not_found(complete_session_internal(&state.pool, &auth.user_id, &id).await)
+            }
+            SyncOperation::ReopenSession { id } => {
+                ignore_not_found(reopen_session_internal(&state.pool, &auth.user_id, &id).await)
+            }
+            SyncOperation::DeleteSession { id } => {
+                ignore_not_found(delete_session_internal(&state.pool, &auth.user_id, &id).await)
+            }
+            SyncOperation::SaveRoutineWeights { id, req } => {
+                ignore_not_found(save_weights_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
             SyncOperation::AddSessionExercise { session_id, req } => ignore_not_found(
                 add_exercise_internal(&state.pool, &auth.user_id, &session_id, req).await,
             ),
             SyncOperation::UpdateSessionExercise { id, req } => ignore_not_found(
                 update_exercise_internal(&state.pool, &auth.user_id, &id, req).await,
             ),
-            SyncOperation::DeleteSessionExercise { id } => ignore_not_found(
-                delete_exercise_internal(&state.pool, &auth.user_id, &id).await,
-            ),
-            SyncOperation::LogSet { session_exercise_id, req } => ignore_not_found(
+            SyncOperation::DeleteSessionExercise { id } => {
+                ignore_not_found(delete_exercise_internal(&state.pool, &auth.user_id, &id).await)
+            }
+            SyncOperation::LogSet {
+                session_exercise_id,
+                req,
+            } => ignore_not_found(
                 log_set_internal(&state.pool, &auth.user_id, &session_exercise_id, req).await,
             ),
-            SyncOperation::UpdateSet { id, req } => ignore_not_found(
-                update_set_internal(&state.pool, &auth.user_id, &id, req).await,
-            ),
+            SyncOperation::UpdateSet { id, req } => {
+                ignore_not_found(update_set_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
             SyncOperation::DeleteSet { id } => {
                 ignore_not_found(delete_set_internal(&state.pool, &auth.user_id, &id).await)
             }
-            SyncOperation::UpdateWeight { id, original_date, req } => ignore_not_found(
+            SyncOperation::UpdateWeight {
+                id,
+                original_date,
+                req,
+            } => ignore_not_found(
                 update_weight_internal(
                     &state.pool,
                     &auth.user_id,
@@ -455,15 +485,15 @@ pub async fn sync_batch(
                 delete_weight_internal(&state.pool, &auth.user_id, &id, original_date.as_deref())
                     .await,
             ),
-            SyncOperation::CreateMilestone(req) => ignore_not_found(
-                create_milestone_internal(&state.pool, &auth.user_id, req).await,
-            ),
+            SyncOperation::CreateMilestone(req) => {
+                ignore_not_found(create_milestone_internal(&state.pool, &auth.user_id, req).await)
+            }
             SyncOperation::UpdateMilestone { id, req } => ignore_not_found(
                 update_milestone_internal(&state.pool, &auth.user_id, &id, req).await,
             ),
-            SyncOperation::DeleteMilestone { id } => ignore_not_found(
-                delete_milestone_internal(&state.pool, &auth.user_id, &id).await,
-            ),
+            SyncOperation::DeleteMilestone { id } => {
+                ignore_not_found(delete_milestone_internal(&state.pool, &auth.user_id, &id).await)
+            }
             SyncOperation::SavePantryItem(req) => ignore_not_found(
                 save_pantry_item_internal(&state.pool, &auth.user_id, &req.food_id).await,
             ),
@@ -482,12 +512,12 @@ pub async fn sync_batch(
                 ),
                 Err(e) => Err(e),
             },
-            SyncOperation::PutPreferences(req) => ignore_not_found(
-                update_preferences_internal(&state.pool, &auth.user_id, req).await,
-            ),
-            SyncOperation::UpdateTapestry(req) => ignore_not_found(
-                update_tapestry_internal(&state.pool, &auth.user_id, req).await,
-            ),
+            SyncOperation::PutPreferences(req) => {
+                ignore_not_found(update_preferences_internal(&state.pool, &auth.user_id, req).await)
+            }
+            SyncOperation::UpdateTapestry(req) => {
+                ignore_not_found(update_tapestry_internal(&state.pool, &auth.user_id, req).await)
+            }
         };
 
         let result = match result {

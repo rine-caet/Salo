@@ -32,7 +32,10 @@ async fn open(path: &Path) -> SqlitePool {
         .unwrap()
         .create_if_missing(true)
         .foreign_keys(true);
-    SqlitePoolOptions::new().connect_with(options).await.unwrap()
+    SqlitePoolOptions::new()
+        .connect_with(options)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -73,7 +76,11 @@ async fn upgrade_from_v01_keeps_rows() {
         exec(&pool, "INSERT INTO tasks (id, user_id, kind, title, recurrence_json, archived, created_at, updated_at) VALUES ('t3','u1','daily','Old habit','{\"type\":\"daily\"}',1,'2026-12-01T08:00:00+00:00','2026-12-10T09:00:00+00:00')").await;
         exec(&pool, &format!("INSERT INTO tasks (id, user_id, kind, title, created_at, updated_at) VALUES ('t2','u1','todo','Pay rent','{now}','{now}')")).await;
         exec(&pool, &format!("INSERT INTO user_tags (id, user_id, name, created_at) VALUES ('g1','u1','Urgent','{now}')")).await;
-        exec(&pool, "INSERT INTO task_tags (task_id, tag_id) VALUES ('t2','g1')").await;
+        exec(
+            &pool,
+            "INSERT INTO task_tags (task_id, tag_id) VALUES ('t2','g1')",
+        )
+        .await;
         pool.close().await;
     }
 
@@ -81,18 +88,38 @@ async fn upgrade_from_v01_keeps_rows() {
 
     assert_eq!(count(&pool, "weight_logs").await, 3);
     assert_eq!(count(&pool, "diary_entries").await, 2);
-    assert_eq!(scalar(&pool, "SELECT priority FROM tasks WHERE kind='todo'").await, "urgent");
-    assert_eq!(scalar(&pool, "SELECT priority FROM tasks WHERE kind='daily'").await, "normal");
+    assert_eq!(
+        scalar(&pool, "SELECT priority FROM tasks WHERE kind='todo'").await,
+        "urgent"
+    );
+    assert_eq!(
+        scalar(&pool, "SELECT priority FROM tasks WHERE kind='daily'").await,
+        "normal"
+    );
     assert_eq!(count(&pool, "task_recurrence_history").await, 3);
     assert_eq!(
-        scalar(&pool, "SELECT effective_from FROM task_recurrence_history WHERE task_id='t1'").await,
+        scalar(
+            &pool,
+            "SELECT effective_from FROM task_recurrence_history WHERE task_id='t1'"
+        )
+        .await,
         "2026-12-01"
     );
     assert_eq!(
         scalar(&pool, "SELECT effective_from || ' ' || recurrence_json FROM task_recurrence_history WHERE task_id='t3' AND effective_from > '2026-12-01'").await,
         "2026-12-10 {\"type\":\"weekdays\",\"days\":[]}"
     );
-    assert_eq!(count(&pool, "task_tags").await, 1, "urgent tag stays linked");
-    assert_eq!(scalar_i64(&pool, "SELECT macros_overridden FROM diary_entries LIMIT 1").await, 0);
-    assert_eq!(scalar_i64(&pool, "SELECT MAX(version) FROM _sqlx_migrations").await, 4);
+    assert_eq!(
+        count(&pool, "task_tags").await,
+        1,
+        "urgent tag stays linked"
+    );
+    assert_eq!(
+        scalar_i64(&pool, "SELECT macros_overridden FROM diary_entries LIMIT 1").await,
+        0
+    );
+    assert_eq!(
+        scalar_i64(&pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
+        4
+    );
 }

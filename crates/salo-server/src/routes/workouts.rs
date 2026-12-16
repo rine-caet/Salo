@@ -6,7 +6,9 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::Utc;
 use salo_core::rpg::{parse_ymd, weekday_from_ymd};
-use salo_core::schedule::{add_days, days_between, in_effect, mask_from_weekdays, weekdays_from_mask, Dated};
+use salo_core::schedule::{
+    add_days, days_between, in_effect, mask_from_weekdays, weekdays_from_mask, Dated,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
@@ -135,13 +137,19 @@ pub(crate) fn validate_exercise_fields(
 ) -> AppResult<String> {
     let name = validate_name(name)?;
     if !(1..=20).contains(&target_sets) {
-        return Err(AppError::BadRequest("target_sets must be 1..=20".to_string()));
+        return Err(AppError::BadRequest(
+            "target_sets must be 1..=20".to_string(),
+        ));
     }
     if !(1..=100).contains(&target_reps) {
-        return Err(AppError::BadRequest("target_reps must be 1..=100".to_string()));
+        return Err(AppError::BadRequest(
+            "target_reps must be 1..=100".to_string(),
+        ));
     }
     if !weight_kg.is_finite() || !(0.0..=1000.0).contains(&weight_kg) {
-        return Err(AppError::BadRequest("weight_kg must be 0..=1000".to_string()));
+        return Err(AppError::BadRequest(
+            "weight_kg must be 0..=1000".to_string(),
+        ));
     }
     if !(0..=900).contains(&rest_sec) {
         return Err(AppError::BadRequest("rest_sec must be 0..=900".to_string()));
@@ -152,7 +160,13 @@ pub(crate) fn validate_exercise_fields(
 fn validate_exercises(list: &[RoutineExerciseInput]) -> AppResult<()> {
     let mut seen = std::collections::HashSet::new();
     for e in list {
-        validate_exercise_fields(&e.name, e.target_sets, e.target_reps, e.weight_kg, e.rest_sec)?;
+        validate_exercise_fields(
+            &e.name,
+            e.target_sets,
+            e.target_reps,
+            e.weight_kg,
+            e.rest_sec,
+        )?;
         if let Some(id) = e.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if !seen.insert(id.to_string()) {
                 return Err(AppError::BadRequest("duplicate exercise id".to_string()));
@@ -199,11 +213,13 @@ async fn drop_later_schedules(
     routine_id: &str,
     from: &str,
 ) -> AppResult<()> {
-    sqlx::query("DELETE FROM workout_routine_schedules WHERE routine_id = ? AND effective_from > ?")
-        .bind(routine_id)
-        .bind(from)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "DELETE FROM workout_routine_schedules WHERE routine_id = ? AND effective_from > ?",
+    )
+    .bind(routine_id)
+    .bind(from)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -224,7 +240,10 @@ async fn load_history(conn: &mut SqliteConnection, routine_id: &str) -> AppResul
         .collect())
 }
 
-pub(crate) async fn load_exercises(pool: &SqlitePool, routine_id: &str) -> AppResult<Vec<RoutineExerciseDto>> {
+pub(crate) async fn load_exercises(
+    pool: &SqlitePool,
+    routine_id: &str,
+) -> AppResult<Vec<RoutineExerciseDto>> {
     let rows = sqlx::query(
         "SELECT id, position, name, target_sets, target_reps, weight_kg, rest_sec
          FROM workout_routine_exercises WHERE routine_id = ? ORDER BY position",
@@ -381,7 +400,9 @@ pub async fn list_routines(
     user: AuthUser,
     Query(q): Query<TodayQuery>,
 ) -> AppResult<Json<Vec<RoutineDto>>> {
-    Ok(Json(list_routines_internal(&state.pool, &user.user_id, q.today.as_deref()).await?))
+    Ok(Json(
+        list_routines_internal(&state.pool, &user.user_id, q.today.as_deref()).await?,
+    ))
 }
 
 pub(crate) async fn list_routines_internal(
@@ -410,7 +431,9 @@ pub async fn create_routine(
     user: AuthUser,
     Json(req): Json<CreateRoutineRequest>,
 ) -> AppResult<Json<RoutineDto>> {
-    Ok(Json(create_routine_internal(&state.pool, &user.user_id, req).await?))
+    Ok(Json(
+        create_routine_internal(&state.pool, &user.user_id, req).await?,
+    ))
 }
 
 pub(crate) async fn create_routine_internal(
@@ -477,7 +500,9 @@ pub async fn update_routine(
     Path(id): Path<String>,
     Json(req): Json<UpdateRoutineRequest>,
 ) -> AppResult<Json<RoutineDto>> {
-    Ok(Json(update_routine_internal(&state.pool, &user.user_id, &id, req).await?))
+    Ok(Json(
+        update_routine_internal(&state.pool, &user.user_id, &id, req).await?,
+    ))
 }
 
 pub(crate) async fn update_routine_internal(
@@ -505,12 +530,14 @@ pub(crate) async fn update_routine_internal(
     if let Some(list) = &req.exercises {
         replace_exercises(&mut tx, id, list).await?;
     }
-    sqlx::query("UPDATE workout_routines SET name = COALESCE(?, name), updated_at = ? WHERE id = ?")
-        .bind(name)
-        .bind(Utc::now().to_rfc3339())
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE workout_routines SET name = COALESCE(?, name), updated_at = ? WHERE id = ?",
+    )
+    .bind(name)
+    .bind(Utc::now().to_rfc3339())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let row = fetch_routine_row(pool, user_id, id).await?;
     build_routine_dto(pool, &row, &today).await
@@ -554,7 +581,9 @@ pub async fn reorder_routines(
     Json(req): Json<ReorderRoutinesRequest>,
 ) -> AppResult<Json<Vec<RoutineDto>>> {
     reorder_routines_internal(&state.pool, &user.user_id, &req.ids).await?;
-    Ok(Json(list_routines_internal(&state.pool, &user.user_id, None).await?))
+    Ok(Json(
+        list_routines_internal(&state.pool, &user.user_id, None).await?,
+    ))
 }
 
 pub(crate) async fn reorder_routines_internal(
@@ -644,9 +673,9 @@ fn plan_for_date(
         plan.swapped_with_date = ov.swapped_with_date.clone();
         return plan;
     }
-    let mut matches = routines.iter().filter(|r| {
-        in_effect(&r.history, date).is_some_and(|mask| mask & (1 << weekday) != 0)
-    });
+    let mut matches = routines
+        .iter()
+        .filter(|r| in_effect(&r.history, date).is_some_and(|mask| mask & (1 << weekday) != 0));
     let first = matches.next();
     plan.clash = first.is_some() && matches.next().is_some();
     if let Some(r) = first {
@@ -659,8 +688,8 @@ fn plan_for_date(
 }
 
 fn weekday_of(date: &str) -> AppResult<u8> {
-    let (y, m, d) = parse_ymd(date)
-        .ok_or_else(|| AppError::BadRequest(format!("invalid date '{date}'")))?;
+    let (y, m, d) =
+        parse_ymd(date).ok_or_else(|| AppError::BadRequest(format!("invalid date '{date}'")))?;
     Ok(weekday_from_ymd(y, m, d))
 }
 
@@ -676,12 +705,14 @@ pub(crate) async fn resolve_day_plan_conn(
 ) -> AppResult<DayPlanDto> {
     validate_iso_date(date)?;
     let weekday = weekday_of(date)?;
-    let ov = sqlx::query(&format!("{OVERRIDE_SELECT} WHERE o.user_id = ? AND o.date = ?"))
-        .bind(user_id)
-        .bind(date)
-        .fetch_optional(&mut *conn)
-        .await?
-        .map(|row| PlanOverride::from_row(&row));
+    let ov = sqlx::query(&format!(
+        "{OVERRIDE_SELECT} WHERE o.user_id = ? AND o.date = ?"
+    ))
+    .bind(user_id)
+    .bind(date)
+    .fetch_optional(&mut *conn)
+    .await?
+    .map(|row| PlanOverride::from_row(&row));
     let mut routines = Vec::new();
     if ov.is_none() {
         let rows = sqlx::query(
@@ -733,10 +764,13 @@ pub async fn resolve_day_plans(
     .fetch_all(pool)
     .await?
     {
-        histories.entry(row.get("routine_id")).or_default().push(Dated {
-            effective_from: row.get("effective_from"),
-            value: row.get::<i64, _>("weekday_mask") as u8,
-        });
+        histories
+            .entry(row.get("routine_id"))
+            .or_default()
+            .push(Dated {
+                effective_from: row.get("effective_from"),
+                value: row.get::<i64, _>("weekday_mask") as u8,
+            });
     }
     let routines: Vec<PlanRoutine> = rows
         .iter()
@@ -766,7 +800,12 @@ pub async fn resolve_day_plans(
         let date = add_days(from, offset)
             .ok_or_else(|| AppError::BadRequest("invalid date range".to_string()))?;
         let weekday = weekday_of(&date)?;
-        plans.push(plan_for_date(&date, weekday, overrides.get(&date), &routines));
+        plans.push(plan_for_date(
+            &date,
+            weekday,
+            overrides.get(&date),
+            &routines,
+        ));
     }
     Ok(plans)
 }
@@ -778,7 +817,9 @@ pub async fn put_override(
     Path(date): Path<String>,
     Json(req): Json<DayOverrideRequest>,
 ) -> AppResult<Json<DayPlanDto>> {
-    Ok(Json(put_override_internal(&state.pool, &user.user_id, &date, req).await?))
+    Ok(Json(
+        put_override_internal(&state.pool, &user.user_id, &date, req).await?,
+    ))
 }
 
 pub(crate) async fn put_override_internal(
@@ -807,7 +848,15 @@ pub(crate) async fn put_override_internal(
             )))
         }
     };
-    write_override(&mut tx, user_id, date, &req.kind, routine_id.as_deref(), None).await?;
+    write_override(
+        &mut tx,
+        user_id,
+        date,
+        &req.kind,
+        routine_id.as_deref(),
+        None,
+    )
+    .await?;
     tx.commit().await?;
     resolve_day_plan(pool, user_id, date).await
 }
@@ -844,7 +893,9 @@ pub async fn delete_override(
     user: AuthUser,
     Path(date): Path<String>,
 ) -> AppResult<Json<DayPlanDto>> {
-    Ok(Json(delete_override_internal(&state.pool, &user.user_id, &date).await?))
+    Ok(Json(
+        delete_override_internal(&state.pool, &user.user_id, &date).await?,
+    ))
 }
 
 pub(crate) async fn delete_override_internal(
@@ -883,7 +934,9 @@ pub(crate) async fn swap_days_internal(
     validate_iso_date(&req.date_a)?;
     validate_iso_date(&req.date_b)?;
     if req.date_a == req.date_b {
-        return Err(AppError::BadRequest("cannot swap a day with itself".to_string()));
+        return Err(AppError::BadRequest(
+            "cannot swap a day with itself".to_string(),
+        ));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if skip_if_swapped && swapped_with_each_other(&mut tx, user_id, req).await? {
@@ -898,7 +951,15 @@ pub(crate) async fn swap_days_internal(
     ] {
         match (other.kind.as_str(), other.routine_id.as_deref()) {
             ("routine", Some(rid)) => {
-                write_override(&mut tx, user_id, date, "routine", Some(rid), Some(other_date)).await?
+                write_override(
+                    &mut tx,
+                    user_id,
+                    date,
+                    "routine",
+                    Some(rid),
+                    Some(other_date),
+                )
+                .await?
             }
             _ => write_override(&mut tx, user_id, date, "rest", None, Some(other_date)).await?,
         }

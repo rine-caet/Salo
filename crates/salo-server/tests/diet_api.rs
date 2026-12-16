@@ -55,8 +55,13 @@ async fn log_rice(srv: &TestServer, token: &str) -> Value {
 }
 
 async fn patch(srv: &TestServer, token: &str, id: &str, body: Value) -> (StatusCode, Value) {
-    srv.req(Method::PATCH, &format!("/api/v1/diary/entries/{id}"), Some(token), Some(body))
-        .await
+    srv.req(
+        Method::PATCH,
+        &format!("/api/v1/diary/entries/{id}"),
+        Some(token),
+        Some(body),
+    )
+    .await
 }
 
 async fn quick_add(srv: &TestServer, token: &str, kcal: f64) -> String {
@@ -144,7 +149,9 @@ async fn patch_macros_override_entry_only() {
     assert_eq!(body["protein_g"].as_f64().unwrap(), protein_before);
     assert_eq!(body["macros_overridden"], true);
 
-    let food = srv.sql_text("SELECT CAST(kcal_per_100 AS TEXT) FROM foods WHERE id = 'seed_ph_white_rice'").await;
+    let food = srv
+        .sql_text("SELECT CAST(kcal_per_100 AS TEXT) FROM foods WHERE id = 'seed_ph_white_rice'")
+        .await;
     assert_eq!(food.parse::<f64>().unwrap(), RICE_KCAL_PER_100);
 
     // An amount change on an overridden entry recomputes from the food and clears the flag.
@@ -158,7 +165,13 @@ async fn old_client_amount_only_patch_still_scales() {
     let (srv, token, _) = setup().await;
     let entry = log_rice(&srv, &token).await;
     let kcal = entry["kcal"].as_f64().unwrap();
-    let (st, body) = patch(&srv, &token, entry["id"].as_str().unwrap(), json!({ "amount": 2.0 })).await;
+    let (st, body) = patch(
+        &srv,
+        &token,
+        entry["id"].as_str().unwrap(),
+        json!({ "amount": 2.0 }),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     assert!((body["kcal"].as_f64().unwrap() - 2.0 * kcal).abs() < 1e-9);
 
@@ -167,7 +180,14 @@ async fn old_client_amount_only_patch_still_scales() {
     let (_, body) = patch(&srv, &token, &id, json!({ "amount": 2.0 })).await;
     assert_eq!(body["kcal"].as_f64().unwrap(), 600.0);
     assert!(body["portion_unit"].is_null());
-    let day = srv.json(Method::GET, &format!("/api/v1/diary/{DATE}"), Some(&token), None).await;
+    let day = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/diary/{DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
     assert_eq!(day["entries"].as_array().unwrap().len(), 2);
 }
 
@@ -180,11 +200,19 @@ async fn fuel_goal_awarded_and_reversed() {
     let second = quick_add(&srv, &token, 0.2 * target).await;
     assert_eq!(fuel_active(&srv).await, 0);
 
-    srv.json(Method::DELETE, &format!("/api/v1/diary/entries/{second}"), Some(&token), None).await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/diary/entries/{second}"),
+        Some(&token),
+        None,
+    )
+    .await;
     assert_eq!(fuel_active(&srv).await, 1);
 
     // Patching the entry out of the band reverses it again.
-    let first = srv.sql_text("SELECT id FROM diary_entries WHERE deleted_at IS NULL").await;
+    let first = srv
+        .sql_text("SELECT id FROM diary_entries WHERE deleted_at IS NULL")
+        .await;
     patch(&srv, &token, &first, json!({ "kcal": 0.5 * target })).await;
     assert_eq!(fuel_active(&srv).await, 0);
 }
@@ -201,7 +229,12 @@ async fn fuel_goal_without_profile_does_nothing() {
 async fn deleting_custom_food_keeps_diary_entries() {
     let (srv, token, _) = setup().await;
     let food = srv
-        .json(Method::POST, "/api/v1/foods/custom", Some(&token), Some(custom_food_body("Adobo Mix", 150.0)))
+        .json(
+            Method::POST,
+            "/api/v1/foods/custom",
+            Some(&token),
+            Some(custom_food_body("Adobo Mix", 150.0)),
+        )
         .await;
     let food_id = food["id"].as_str().unwrap();
     srv.json(
@@ -215,8 +248,21 @@ async fn deleting_custom_food_keeps_diary_entries() {
         })),
     )
     .await;
-    srv.json(Method::DELETE, &format!("/api/v1/foods/custom/{food_id}"), Some(&token), None).await;
-    let day = srv.json(Method::GET, &format!("/api/v1/diary/{DATE}"), Some(&token), None).await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/foods/custom/{food_id}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    let day = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/diary/{DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
     let entries = day["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["food_name"], "Adobo Mix");
@@ -227,13 +273,35 @@ async fn deleting_custom_food_keeps_diary_entries() {
 async fn pantry_saves_custom_and_recipes() {
     let (srv, token, _) = setup().await;
     let food = srv
-        .json(Method::POST, "/api/v1/foods/custom", Some(&token), Some(custom_food_body("Adobo Sauce", 80.0)))
+        .json(
+            Method::POST,
+            "/api/v1/foods/custom",
+            Some(&token),
+            Some(custom_food_body("Adobo Sauce", 80.0)),
+        )
         .await;
-    srv.json(Method::POST, "/api/v1/pantry/items", Some(&token), Some(json!({ "food_id": RICE }))).await;
+    srv.json(
+        Method::POST,
+        "/api/v1/pantry/items",
+        Some(&token),
+        Some(json!({ "food_id": RICE })),
+    )
+    .await;
     // Saving twice is a no-op.
-    srv.json(Method::POST, "/api/v1/pantry/items", Some(&token), Some(json!({ "food_id": RICE }))).await;
+    srv.json(
+        Method::POST,
+        "/api/v1/pantry/items",
+        Some(&token),
+        Some(json!({ "food_id": RICE })),
+    )
+    .await;
     let (st, _) = srv
-        .req(Method::POST, "/api/v1/pantry/items", Some(&token), Some(json!({ "food_id": "nope" })))
+        .req(
+            Method::POST,
+            "/api/v1/pantry/items",
+            Some(&token),
+            Some(json!({ "food_id": "nope" })),
+        )
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     let recipe = srv
@@ -248,37 +316,84 @@ async fn pantry_saves_custom_and_recipes() {
         )
         .await;
 
-    let all = srv.json(Method::GET, "/api/v1/pantry", Some(&token), None).await;
-    let kinds: Vec<&str> = all.as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap()).collect();
+    let all = srv
+        .json(Method::GET, "/api/v1/pantry", Some(&token), None)
+        .await;
+    let kinds: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
     assert_eq!(kinds, ["custom", "recipe", "saved"]);
     assert_eq!(all[1]["recipe_id"], recipe["id"]);
     assert_eq!(all[1]["food"]["id"], recipe["food_id"]);
 
-    let q = srv.json(Method::GET, "/api/v1/pantry?q=ADOBO", Some(&token), None).await;
-    let names: Vec<&str> = q.as_array().unwrap().iter().map(|i| i["food"]["name"].as_str().unwrap()).collect();
+    let q = srv
+        .json(Method::GET, "/api/v1/pantry?q=ADOBO", Some(&token), None)
+        .await;
+    let names: Vec<&str> = q
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["food"]["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["Adobo Sauce", "Chicken Adobo"]);
 
-    srv.json(Method::DELETE, &format!("/api/v1/pantry/items/{RICE}"), Some(&token), None).await;
-    srv.json(Method::DELETE, &format!("/api/v1/pantry/items/{RICE}"), Some(&token), None).await;
-    let after = srv.json(Method::GET, "/api/v1/pantry", Some(&token), None).await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/pantry/items/{RICE}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/pantry/items/{RICE}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    let after = srv
+        .json(Method::GET, "/api/v1/pantry", Some(&token), None)
+        .await;
     assert_eq!(after.as_array().unwrap().len(), 2);
-    assert_eq!(srv.sql_i64(&format!("SELECT COUNT(*) FROM foods WHERE id = '{RICE}'")).await, 1);
+    assert_eq!(
+        srv.sql_i64(&format!("SELECT COUNT(*) FROM foods WHERE id = '{RICE}'"))
+            .await,
+        1
+    );
 }
 
 #[tokio::test]
 async fn edit_shared_food_requires_copy() {
     let (srv, token, _) = setup().await;
     let (st, _) = srv
-        .req(Method::PUT, &format!("/api/v1/foods/custom/{RICE}"), Some(&token), Some(custom_food_body("Rice", 1.0)))
+        .req(
+            Method::PUT,
+            &format!("/api/v1/foods/custom/{RICE}"),
+            Some(&token),
+            Some(custom_food_body("Rice", 1.0)),
+        )
         .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     let (st, _) = srv
-        .req(Method::PUT, "/api/v1/foods/custom/missing", Some(&token), Some(custom_food_body("Rice", 1.0)))
+        .req(
+            Method::PUT,
+            "/api/v1/foods/custom/missing",
+            Some(&token),
+            Some(custom_food_body("Rice", 1.0)),
+        )
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
     let copy = srv
-        .json(Method::POST, &format!("/api/v1/foods/{RICE}/copy"), Some(&token), None)
+        .json(
+            Method::POST,
+            &format!("/api/v1/foods/{RICE}/copy"),
+            Some(&token),
+            None,
+        )
         .await;
     let uid = srv.user_id("rine").await;
     assert_eq!(copy["owner_user_id"], uid);
@@ -294,7 +409,10 @@ async fn edit_shared_food_requires_copy() {
             Some(custom_food_body("Garlic Rice", 175.0)),
         )
         .await;
-    assert_eq!(updated["nutrients_per_100"]["kcal"].as_f64().unwrap(), 175.0);
+    assert_eq!(
+        updated["nutrients_per_100"]["kcal"].as_f64().unwrap(),
+        175.0
+    );
     assert_eq!(updated["name"], "Garlic Rice");
     assert_eq!(updated["portions"].as_array().unwrap().len(), 1);
 }
@@ -308,7 +426,14 @@ async fn recipe_update_changes_food_nutrients() {
             "ingredients": [{ "food_id": RICE, "amount": 200.0, "portion_label": "g", "unit": { "type": "gram" } }]
         })
     };
-    let recipe = srv.json(Method::POST, "/api/v1/recipes", Some(&token), Some(body(2.0))).await;
+    let recipe = srv
+        .json(
+            Method::POST,
+            "/api/v1/recipes",
+            Some(&token),
+            Some(body(2.0)),
+        )
+        .await;
     let food_id = recipe["food_id"].as_str().unwrap();
     let entry = srv
         .json(
@@ -327,21 +452,56 @@ async fn recipe_update_changes_food_nutrients() {
     let mut update = body(4.0);
     update["total_cooked_weight_g"] = json!(400.0);
     let rid = recipe["id"].as_str().unwrap();
-    let updated = srv.json(Method::PUT, &format!("/api/v1/recipes/{rid}"), Some(&token), Some(update)).await;
+    let updated = srv
+        .json(
+            Method::PUT,
+            &format!("/api/v1/recipes/{rid}"),
+            Some(&token),
+            Some(update),
+        )
+        .await;
     assert_eq!(updated["servings_count"].as_f64().unwrap(), 4.0);
     let per_100 = updated["nutrients_per_100"]["kcal"].as_f64().unwrap();
     assert!((per_100 - 65.0).abs() < 1e-6, "{per_100}");
 
-    let food = srv.json(Method::GET, &format!("/api/v1/foods/search?q=Rice%20Bowl"), Some(&token), None).await;
-    assert_eq!(food[0]["nutrients_per_100"]["kcal"].as_f64().unwrap(), per_100);
-    assert_eq!(food[0]["portions"][0]["gram_weight"].as_f64().unwrap(), 100.0);
-    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM recipe_ingredients").await, 1);
+    let food = srv
+        .json(
+            Method::GET,
+            "/api/v1/foods/search?q=Rice%20Bowl",
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(
+        food[0]["nutrients_per_100"]["kcal"].as_f64().unwrap(),
+        per_100
+    );
+    assert_eq!(
+        food[0]["portions"][0]["gram_weight"].as_f64().unwrap(),
+        100.0
+    );
+    assert_eq!(
+        srv.sql_i64("SELECT COUNT(*) FROM recipe_ingredients").await,
+        1
+    );
 
-    let day = srv.json(Method::GET, &format!("/api/v1/diary/{DATE}"), Some(&token), None).await;
+    let day = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/diary/{DATE}"),
+            Some(&token),
+            None,
+        )
+        .await;
     assert_eq!(day["entries"][0]["kcal"], entry["kcal"]);
 
     let (st, _) = srv
-        .req(Method::PUT, "/api/v1/recipes/missing", Some(&token), Some(body(1.0)))
+        .req(
+            Method::PUT,
+            "/api/v1/recipes/missing",
+            Some(&token),
+            Some(body(1.0)),
+        )
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }

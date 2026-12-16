@@ -648,7 +648,10 @@ async fn month_shows_workout_and_urgent() {
         )
         .await;
     assert_eq!(calendar_day(&month, "2026-12-07")["workout_status"], "done");
-    assert_eq!(calendar_day(&month, "2026-12-14")["workout_status"], "missed");
+    assert_eq!(
+        calendar_day(&month, "2026-12-14")["workout_status"],
+        "missed"
+    );
     assert_eq!(
         calendar_day(&month, "2026-12-21")["workout_status"],
         "scheduled"
@@ -729,7 +732,10 @@ async fn month_status_agrees_with_resolve_day_plan() {
     }
     assert_eq!(calendar_day(&month, "2026-12-14")["workout_status"], "rest");
     assert_eq!(calendar_day(&month, "2026-12-21")["workout_status"], "rest");
-    assert_eq!(calendar_day(&month, "2026-12-23")["workout_status"], "scheduled");
+    assert_eq!(
+        calendar_day(&month, "2026-12-23")["workout_status"],
+        "scheduled"
+    );
 }
 
 #[tokio::test]
@@ -858,7 +864,15 @@ async fn archiving_a_daily_keeps_past_squares() {
     let before = consistency(&srv, &tok, "2026-12-20").await;
     assert_eq!(
         levels(&before),
-        vec![json!(4), json!(4), json!(4), json!(0), json!(0), json!(0), json!(0)]
+        vec![
+            json!(4),
+            json!(4),
+            json!(4),
+            json!(0),
+            json!(0),
+            json!(0),
+            json!(0)
+        ]
     );
 
     let archived = update_task(
@@ -872,7 +886,15 @@ async fn archiving_a_daily_keeps_past_squares() {
     let after = consistency(&srv, &tok, "2026-12-20").await;
     assert_eq!(
         levels(&after),
-        vec![json!(4), json!(4), json!(4), n.clone(), n.clone(), n.clone(), n.clone()]
+        vec![
+            json!(4),
+            json!(4),
+            json!(4),
+            n.clone(),
+            n.clone(),
+            n.clone(),
+            n.clone()
+        ]
     );
     assert_eq!(after["summary"]["best_streak"], 3);
 
@@ -886,7 +908,15 @@ async fn archiving_a_daily_keeps_past_squares() {
     let back = consistency(&srv, &tok, "2026-12-20").await;
     assert_eq!(
         levels(&back),
-        vec![json!(4), json!(4), json!(4), n.clone(), n, json!(0), json!(0)]
+        vec![
+            json!(4),
+            json!(4),
+            json!(4),
+            n.clone(),
+            n,
+            json!(0),
+            json!(0)
+        ]
     );
 }
 
@@ -963,7 +993,13 @@ async fn rule_edit_on_archived_daily_stays_hidden() {
     )
     .await;
     let id = daily["id"].as_str().unwrap();
-    update_task(&srv, &tok, id, json!({ "archived": true, "today": "2026-12-10" })).await;
+    update_task(
+        &srv,
+        &tok,
+        id,
+        json!({ "archived": true, "today": "2026-12-10" }),
+    )
+    .await;
 
     let weekly = json!({ "type": "weekly", "weekday": 1 });
     for body in [
@@ -972,21 +1008,44 @@ async fn rule_edit_on_archived_daily_stays_hidden() {
     ] {
         let edited = update_task(&srv, &tok, id, body).await;
         assert_eq!(edited["recurrence"], weekly);
-        let last = edited["recurrence_history"].as_array().unwrap().last().unwrap().clone();
+        let last = edited["recurrence_history"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
         assert_eq!(last["value"], json!({ "type": "weekdays", "days": [] }));
         assert_eq!(last["effective_from"], "2026-12-10");
     }
     let day = srv
-        .json(Method::GET, "/api/v1/tasks?date=2026-12-14", Some(&tok), None)
+        .json(
+            Method::GET,
+            "/api/v1/tasks?date=2026-12-14",
+            Some(&tok),
+            None,
+        )
         .await;
-    let task = day.as_array().and_then(|l| l.iter().find(|t| t["id"] == id));
+    let task = day
+        .as_array()
+        .and_then(|l| l.iter().find(|t| t["id"] == id));
     assert!(task.is_none_or(|t| t["due_on_date"] == false), "{day}");
     let res = consistency(&srv, &tok, "2026-12-16").await;
     assert_eq!(res["days"][0]["level"], Value::Null);
 
-    let back = update_task(&srv, &tok, id, json!({ "archived": false, "today": "2026-12-15" })).await;
+    let back = update_task(
+        &srv,
+        &tok,
+        id,
+        json!({ "archived": false, "today": "2026-12-15" }),
+    )
+    .await;
     assert_eq!(back["recurrence"], weekly);
-    let last = back["recurrence_history"].as_array().unwrap().last().unwrap().clone();
+    let last = back["recurrence_history"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
     assert_eq!(last["value"], weekly);
     assert_eq!(last["effective_from"], "2026-12-15");
 }

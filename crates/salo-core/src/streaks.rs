@@ -111,13 +111,22 @@ mod tests {
 
     #[test]
     fn streak_counts_successes_without_protection() {
-        assert_eq!(streak_from_outcomes(&[Success, Success, Miss, Success], false), 1);
+        assert_eq!(
+            streak_from_outcomes(&[Success, Success, Miss, Success], false),
+            1
+        );
     }
 
     #[test]
     fn streak_protection_keeps_streak_through_one_miss() {
-        assert_eq!(streak_from_outcomes(&[Success, Success, Miss, Success], true), 3);
-        assert_eq!(streak_from_outcomes(&[Success, Miss, Miss, Success], true), 1);
+        assert_eq!(
+            streak_from_outcomes(&[Success, Success, Miss, Success], true),
+            3
+        );
+        assert_eq!(
+            streak_from_outcomes(&[Success, Miss, Miss, Success], true),
+            1
+        );
     }
 
     #[test]
@@ -145,9 +154,18 @@ mod tests {
 
     #[test]
     fn period_start_for_each_frequency() {
-        assert_eq!(period_start("2026-12-20", ResetFrequency::Daily).unwrap(), "2026-12-20");
-        assert_eq!(period_start("2026-12-20", ResetFrequency::Weekly).unwrap(), "2026-12-14");
-        assert_eq!(period_start("2026-12-20", ResetFrequency::Monthly).unwrap(), "2026-12-01");
+        assert_eq!(
+            period_start("2026-12-20", ResetFrequency::Daily).unwrap(),
+            "2026-12-20"
+        );
+        assert_eq!(
+            period_start("2026-12-20", ResetFrequency::Weekly).unwrap(),
+            "2026-12-14"
+        );
+        assert_eq!(
+            period_start("2026-12-20", ResetFrequency::Monthly).unwrap(),
+            "2026-12-01"
+        );
         assert_eq!(period_start("2026-02-30", ResetFrequency::Daily), None);
         assert_eq!(period_start("not-a-date", ResetFrequency::Monthly), None);
     }

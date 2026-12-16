@@ -37,14 +37,24 @@ impl TestServer {
         let pool = init_db(&db_path).await.expect("init_db");
         let state = AppState::new(pool.clone(), config);
         let app = build_app(state);
-        Self { _dir: dir, app, pool, db_path }
+        Self {
+            _dir: dir,
+            app,
+            pool,
+            db_path,
+        }
     }
 
-    pub async fn req(&self, method: Method, uri: &str, token: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn req(
+        &self,
+        method: Method,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let (status, bytes) = self.req_raw(method, uri, token, body).await;
-        let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-            json!({ "_raw": String::from_utf8_lossy(&bytes).to_string() })
-        });
+        let json: Value = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!({ "_raw": String::from_utf8_lossy(&bytes).to_string() }));
         (status, json)
     }
 
@@ -70,14 +80,29 @@ impl TestServer {
 
         let resp = self.app.clone().oneshot(req).await.unwrap();
         let status = resp.status();
-        let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+        let bytes = resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
         (status, bytes)
     }
 
     /// Sends a request and asserts a 2xx status, returning the JSON body.
-    pub async fn json(&self, method: Method, uri: &str, token: Option<&str>, body: Option<Value>) -> Value {
+    pub async fn json(
+        &self,
+        method: Method,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Value {
         let (status, value) = self.req(method.clone(), uri, token, body).await;
-        assert!(status.is_success(), "{method} {uri} failed with {status}: {value}");
+        assert!(
+            status.is_success(),
+            "{method} {uri} failed with {status}: {value}"
+        );
         value
     }
 
@@ -98,11 +123,17 @@ impl TestServer {
     }
 
     pub async fn sql_i64(&self, query: &str) -> i64 {
-        sqlx::query_scalar(query).fetch_one(&self.pool).await.expect(query)
+        sqlx::query_scalar(query)
+            .fetch_one(&self.pool)
+            .await
+            .expect(query)
     }
 
     pub async fn sql_text(&self, query: &str) -> String {
-        sqlx::query_scalar(query).fetch_one(&self.pool).await.expect(query)
+        sqlx::query_scalar(query)
+            .fetch_one(&self.pool)
+            .await
+            .expect(query)
     }
 
     pub async fn sql_exec(&self, query: &str) {

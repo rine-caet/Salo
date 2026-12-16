@@ -363,6 +363,103 @@ async fn export_json_and_csv() {
     assert_eq!(exported["app"], "Salo");
     assert_eq!(exported["diary_entries"].as_array().unwrap().len(), 1);
 
+    // v0.2 data: one of each.
+    let (st, routine) = srv
+        .req(
+            Method::POST,
+            "/api/v1/workouts/routines",
+            Some(&token),
+            Some(json!({
+                "name": "Push Day", "weekdays": [1], "today": "2026-12-01",
+                "exercises": [{ "name": "Bench", "target_sets": 3, "target_reps": 8, "weight_kg": 40.0, "rest_sec": 90 }]
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{routine}");
+    let (st, session) = srv
+        .req(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(&token),
+            Some(json!({ "date": "2026-12-07" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{session}");
+    let ex_id = session["exercises"][0]["id"].as_str().unwrap().to_string();
+    let (st, set) = srv
+        .req(
+            Method::POST,
+            &format!("/api/v1/workouts/session-exercises/{ex_id}/sets"),
+            Some(&token),
+            Some(json!({ "weight_kg": 40.0, "reps": 8 })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{set}");
+    let (st, w) = srv
+        .req(
+            Method::POST,
+            "/api/v1/weight",
+            Some(&token),
+            Some(json!({ "logged_date": "2026-12-15", "weight_kg": 77.0 })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{w}");
+    let (st, m) = srv
+        .req(
+            Method::POST,
+            "/api/v1/weight/milestones",
+            Some(&token),
+            Some(json!({ "label": "First flag", "target_kg": 76.0, "today": "2026-12-15" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let (st, p) = srv
+        .req(
+            Method::POST,
+            "/api/v1/pantry/items",
+            Some(&token),
+            Some(json!({ "food_id": "seed_ph_white_rice" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    let (st, r) = srv
+        .req(
+            Method::PUT,
+            "/api/v1/hero/recap/2026-12-07",
+            Some(&token),
+            Some(json!({ "note": "A good day." })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, pr) = srv
+        .req(
+            Method::PUT,
+            "/api/v1/preferences",
+            Some(&token),
+            Some(json!({ "light_mode": "dusk", "window_light": false, "default_rest_sec": 120 })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{pr}");
+
+    let (st, exported) = srv
+        .req(Method::GET, "/api/v1/export/json", Some(&token), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let routines = exported["workout_routines"].as_array().unwrap();
+    assert_eq!(routines.len(), 1);
+    assert_eq!(routines[0]["exercises"].as_array().unwrap().len(), 1);
+    assert_eq!(routines[0]["schedule_history"].as_array().unwrap().len(), 1);
+    let sessions = exported["workout_sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    let sess_ex = sessions[0]["exercises"].as_array().unwrap();
+    assert_eq!(sess_ex.len(), 1);
+    assert_eq!(sess_ex[0]["sets"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["weight_milestones"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["pantry_items"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["daily_recaps"].as_array().unwrap().len(), 1);
+    assert!(exported["preferences"].is_object());
+    assert_eq!(exported["preferences"]["light_mode"], "dusk");
+
     let (st, csv_bytes) = srv
         .req_raw(Method::GET, "/api/v1/export/csv", Some(&token), None)
         .await;

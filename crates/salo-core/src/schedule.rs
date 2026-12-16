@@ -77,7 +77,9 @@ pub fn last_day_of_month(y: i32, m: u8) -> u8 {
 
 /// Builds a weekday bitmask (bit `d` = weekday `d`); values above 6 are ignored.
 pub fn mask_from_weekdays(days: &[u8]) -> u8 {
-    days.iter().filter(|d| **d <= 6).fold(0, |m, d| m | (1 << d))
+    days.iter()
+        .filter(|d| **d <= 6)
+        .fold(0, |m, d| m | (1 << d))
 }
 
 /// Expands a weekday bitmask into ascending weekdays `0..=6`.
@@ -128,15 +130,24 @@ mod tests {
 
     #[test]
     fn masks() {
-        assert_eq!(weekdays_from_mask(mask_from_weekdays(&[1, 4, 9])), vec![1, 4]);
+        assert_eq!(
+            weekdays_from_mask(mask_from_weekdays(&[1, 4, 9])),
+            vec![1, 4]
+        );
         assert_eq!(mask_from_weekdays(&[0, 6]), 0b100_0001);
     }
 
     #[test]
     fn effective_history() {
         let h = vec![
-            Dated { effective_from: "2026-12-01".into(), value: 0b0000_0010u8 },
-            Dated { effective_from: "2026-12-16".into(), value: 0b0000_0100u8 },
+            Dated {
+                effective_from: "2026-12-01".into(),
+                value: 0b0000_0010u8,
+            },
+            Dated {
+                effective_from: "2026-12-16".into(),
+                value: 0b0000_0100u8,
+            },
         ];
         assert_eq!(in_effect(&h, "2026-11-30"), None);
         assert_eq!(in_effect(&h, "2026-12-15"), Some(&0b10));
@@ -146,7 +157,10 @@ mod tests {
     #[test]
     fn due_with_history() {
         let h = vec![
-            Dated { effective_from: "2026-12-01".into(), value: RecurrenceRule::Daily },
+            Dated {
+                effective_from: "2026-12-01".into(),
+                value: RecurrenceRule::Daily,
+            },
             Dated {
                 effective_from: "2026-12-16".into(),
                 value: RecurrenceRule::Weekly { weekday: 1 },

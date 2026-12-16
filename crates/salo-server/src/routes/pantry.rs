@@ -29,12 +29,14 @@ pub struct PantryItemDto {
     pub recipe_id: Option<String>,
 }
 
-const FOOD_COLUMNS: &str = "f.id, f.source, f.barcode, f.name, f.brand, f.base_unit, f.owner_user_id, \
+const FOOD_COLUMNS: &str =
+    "f.id, f.source, f.barcode, f.name, f.brand, f.base_unit, f.owner_user_id, \
     f.kcal_per_100, f.protein_per_100, f.carbs_per_100, f.fat_per_100, \
     f.fiber_per_100, f.sugar_per_100, f.sodium_mg_per_100";
 
 /// Case-insensitive name/brand match; an empty needle matches everything.
-const MATCH: &str = "(instr(lower(f.name), lower(?)) > 0 OR instr(lower(COALESCE(f.brand, '')), lower(?)) > 0)";
+const MATCH: &str =
+    "(instr(lower(f.name), lower(?)) > 0 OR instr(lower(COALESCE(f.brand, '')), lower(?)) > 0)";
 
 /// Lists the pantry ordered by kind (custom, recipe, saved) then name, optionally filtered by `q`.
 pub async fn list_pantry(
@@ -56,7 +58,11 @@ pub async fn list_pantry(
         .fetch_all(&state.pool)
         .await?;
     for food in hydrate_food_rows(&state.pool, rows).await? {
-        items.push(PantryItemDto { kind: "custom".to_string(), food, recipe_id: None });
+        items.push(PantryItemDto {
+            kind: "custom".to_string(),
+            food,
+            recipe_id: None,
+        });
     }
 
     let recipe_sql = format!(
@@ -70,7 +76,11 @@ pub async fn list_pantry(
         .fetch_all(&state.pool)
         .await?;
     let recipe_ids: Vec<String> = rows.iter().map(|r| r.get("recipe_id")).collect();
-    for (food, recipe_id) in hydrate_food_rows(&state.pool, rows).await?.into_iter().zip(recipe_ids) {
+    for (food, recipe_id) in hydrate_food_rows(&state.pool, rows)
+        .await?
+        .into_iter()
+        .zip(recipe_ids)
+    {
         items.push(PantryItemDto {
             kind: "recipe".to_string(),
             food,
@@ -89,7 +99,11 @@ pub async fn list_pantry(
         .fetch_all(&state.pool)
         .await?;
     for food in hydrate_food_rows(&state.pool, rows).await? {
-        items.push(PantryItemDto { kind: "saved".to_string(), food, recipe_id: None });
+        items.push(PantryItemDto {
+            kind: "saved".to_string(),
+            food,
+            recipe_id: None,
+        });
     }
 
     Ok(Json(items))
@@ -120,7 +134,11 @@ pub(crate) async fn save_pantry_item_internal(
         .bind(Utc::now().to_rfc3339())
         .execute(pool)
         .await?;
-    Ok(PantryItemDto { kind: "saved".to_string(), food, recipe_id: None })
+    Ok(PantryItemDto {
+        kind: "saved".to_string(),
+        food,
+        recipe_id: None,
+    })
 }
 
 /// Removes a saved food from the pantry (never the food itself); missing items are fine.
