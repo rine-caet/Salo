@@ -431,9 +431,17 @@ pub(crate) async fn update_weight_internal(
         ledger::award(pool, user_id, RewardKind::WeighIn, &new_date, &new_date).await?;
     }
 
+    // Matched through an alias (`id` is neither the row's id nor its client id): echo the
+    // caller's id, as the merging POST does.
+    let stored_cuid: Option<String> = row.get("client_uuid");
+    let client_uuid = if row_id != id && stored_cuid.as_deref() != Some(id) {
+        Some(id.to_string())
+    } else {
+        stored_cuid
+    };
     Ok(WeightLogDto {
         id: row_id,
-        client_uuid: row.get("client_uuid"),
+        client_uuid,
         logged_date: new_date,
         weight_kg: weight,
         moving_avg_7d: weight,

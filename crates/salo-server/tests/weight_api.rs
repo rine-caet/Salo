@@ -314,6 +314,38 @@ async fn merged_client_id_reaches_its_row() {
 }
 
 #[tokio::test]
+async fn put_through_alias_echoes_callers_id() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "password123").await;
+    setup_profile(&srv, &token).await;
+
+    let first = post_weight(&srv, &token, DATE, 75.0, "w-a").await;
+    // Merges into the first entry: `w-b` is now an alias of that row.
+    post_weight(&srv, &token, DATE, 74.0, "w-b").await;
+
+    let through_alias = srv
+        .json(
+            Method::PUT,
+            "/api/v1/weight/w-b",
+            Some(&token),
+            Some(json!({ "weight_kg": 73.5 })),
+        )
+        .await;
+    assert_eq!(through_alias["client_uuid"], "w-b", "{through_alias}");
+    assert_eq!(through_alias["id"], first["id"]);
+
+    let own = srv
+        .json(
+            Method::PUT,
+            "/api/v1/weight/w-a",
+            Some(&token),
+            Some(json!({ "weight_kg": 73.4 })),
+        )
+        .await;
+    assert_eq!(own["client_uuid"], "w-a", "{own}");
+}
+
+#[tokio::test]
 async fn dates_must_be_exact() {
     let srv = TestServer::new().await;
     let (token, _) = srv.register_admin("rine", "password123").await;

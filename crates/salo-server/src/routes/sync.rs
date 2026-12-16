@@ -14,7 +14,10 @@ use crate::routes::diary::{
     patch_diary_entry_internal, CreateDiaryEntryRequest, CreateExerciseRequest,
     PatchDiaryEntryRequest, QuickAddDiaryRequest,
 };
-use crate::routes::foods::{update_custom_food_internal, CreateCustomFoodRequest};
+use crate::routes::foods::{
+    copy_food_internal, create_custom_food_internal, delete_custom_food_internal,
+    update_custom_food_internal, CreateCustomFoodRequest,
+};
 use crate::routes::hero::{
     award_nutrition_reward, update_avatar_internal, update_hero_settings_internal,
     update_tapestry_internal, NutritionRewardKind, UpdateAvatarRequest, UpdateHeroSettingsRequest,
@@ -36,6 +39,9 @@ use crate::routes::quests::{
 };
 use crate::routes::recap::{
     claim_hearth_internal, put_recap_note_internal, HearthRequest, UpdateRecapRequest,
+};
+use crate::routes::recipes::{
+    create_recipe_internal, delete_recipe_internal, update_recipe_internal, CreateRecipeRequest,
 };
 use crate::routes::sessions::{
     add_exercise_internal, complete_session_internal, delete_exercise_internal,
@@ -197,6 +203,35 @@ pub enum SyncOperation {
         id: String,
         #[serde(flatten)]
         req: CreateCustomFoodRequest,
+    },
+    /// `id` is client-made (`cust_…`).
+    CreateCustomFood {
+        id: String,
+        #[serde(flatten)]
+        req: CreateCustomFoodRequest,
+    },
+    DeleteCustomFood {
+        id: String,
+    },
+    /// `id` is the source food's; `new_id` is the copy's client-made id (`cust_…`).
+    CopyFood {
+        id: String,
+        new_id: String,
+    },
+    /// `id` (`rec_…`) and `food_id` (`rfood_…`) are client-made.
+    CreateRecipe {
+        id: String,
+        food_id: String,
+        #[serde(flatten)]
+        req: CreateRecipeRequest,
+    },
+    UpdateRecipe {
+        id: String,
+        #[serde(flatten)]
+        req: CreateRecipeRequest,
+    },
+    DeleteRecipe {
+        id: String,
     },
     SaveRecapNote {
         date: String,
@@ -490,6 +525,30 @@ pub async fn sync_batch(
             SyncOperation::UpdateCustomFood { id, req } => ignore_not_found(
                 update_custom_food_internal(&state.pool, &auth.user_id, &id, req).await,
             ),
+            SyncOperation::CreateCustomFood { id, req } => {
+                create_custom_food_internal(&state.pool, &auth.user_id, Some(&id), req)
+                    .await
+                    .map(|(_, dup)| dup)
+            }
+            SyncOperation::DeleteCustomFood { id } => {
+                ignore_not_found(delete_custom_food_internal(&state.pool, &auth.user_id, &id).await)
+            }
+            SyncOperation::CopyFood { id, new_id } => skip_if_missing(
+                copy_food_internal(&state.pool, &auth.user_id, &id, Some(&new_id))
+                    .await
+                    .map(|(_, dup)| dup),
+            ),
+            SyncOperation::CreateRecipe { id, food_id, req } => skip_if_missing(
+                create_recipe_internal(&state.pool, &auth.user_id, Some((&id, &food_id)), req)
+                    .await
+                    .map(|(_, dup)| dup),
+            ),
+            SyncOperation::UpdateRecipe { id, req } => {
+                ignore_not_found(update_recipe_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
+            SyncOperation::DeleteRecipe { id } => {
+                ignore_not_found(delete_recipe_internal(&state.pool, &auth.user_id, &id).await)
+            }
             SyncOperation::SaveRecapNote { date, req } => ignore_not_found(
                 put_recap_note_internal(&state.pool, &auth.user_id, &date, req.note).await,
             ),
