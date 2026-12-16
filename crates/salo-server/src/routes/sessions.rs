@@ -430,7 +430,7 @@ pub async fn load_workout_day(
     let (status, preview) = match (plan.kind.as_str(), plan.routine_id.as_deref()) {
         ("routine", Some(rid)) => {
             let mut preview = Vec::new();
-            for e in load_exercises(pool, rid).await? {
+            for e in load_exercises(&mut *conn, rid).await? {
                 let weight_kg = starting_weight_conn(&mut conn, user_id, &e, date).await?;
                 preview.push(SessionExerciseDto {
                     id: e.id.clone(),

@@ -19,6 +19,9 @@ use crate::routes::diary::validate_iso_date;
 use crate::routes::quests::today_iso;
 use crate::AppState;
 
+/// Takes SQLite's write lock up front for transactions that read before they write.
+const BEGIN_WRITE: &str = "BEGIN IMMEDIATE";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RoutineExerciseDto {
     pub id: String,
@@ -240,8 +243,10 @@ async fn load_history(conn: &mut SqliteConnection, routine_id: &str) -> AppResul
         .collect())
 }
 
+/// A routine's exercises in order. Takes any executor, so a caller holding a pooled connection
+/// reads on it instead of waiting for a second one.
 pub(crate) async fn load_exercises(
-    pool: &SqlitePool,
+    conn: impl SqliteExecutor<'_>,
     routine_id: &str,
 ) -> AppResult<Vec<RoutineExerciseDto>> {
     let rows = sqlx::query(
@@ -249,7 +254,7 @@ pub(crate) async fn load_exercises(
          FROM workout_routine_exercises WHERE routine_id = ? ORDER BY position",
     )
     .bind(routine_id)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     Ok(rows
         .iter()
@@ -453,7 +458,7 @@ pub(crate) async fn create_routine_internal(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     if let Some(existing) = sqlx::query("SELECT * FROM workout_routines WHERE id = ?")
         .bind(&id)
         .fetch_optional(&mut *tx)
@@ -517,7 +522,7 @@ pub(crate) async fn update_routine_internal(
         validate_exercises(list)?;
     }
     let today = resolve_today(req.today.as_deref())?;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     fetch_active_routine_row(&mut *tx, user_id, id).await?;
 
     if let Some(mask) = mask {
@@ -561,7 +566,7 @@ pub(crate) async fn delete_routine_internal(
     today: Option<&str>,
 ) -> AppResult<()> {
     let today = resolve_today(today)?;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     fetch_active_routine_row(&mut *tx, user_id, id).await?;
     sqlx::query("UPDATE workout_routines SET archived = 1, updated_at = ? WHERE id = ?")
         .bind(Utc::now().to_rfc3339())
@@ -591,7 +596,7 @@ pub(crate) async fn reorder_routines_internal(
     user_id: &str,
     ids: &[String],
 ) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     for (idx, id) in ids.iter().enumerate() {
         let res = sqlx::query(
             "UPDATE workout_routines SET sort_order = ?
@@ -829,7 +834,7 @@ pub(crate) async fn put_override_internal(
     req: DayOverrideRequest,
 ) -> AppResult<DayPlanDto> {
     validate_iso_date(date)?;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     let routine_id = match req.kind.as_str() {
         "rest" => None,
         "routine" => {
@@ -938,7 +943,7 @@ pub(crate) async fn swap_days_internal(
             "cannot swap a day with itself".to_string(),
         ));
     }
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     if skip_if_swapped && swapped_with_each_other(&mut tx, user_id, req).await? {
         drop(tx);
         return Ok((pair_plans(pool, user_id, req).await?, true));
