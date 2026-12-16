@@ -1,6 +1,7 @@
 //! REST API route modules mounted under `/api/v1`.
 
 pub mod auth;
+pub mod consistency;
 pub mod diary;
 pub mod export;
 pub mod foods;

@@ -1,10 +1,12 @@
 //! Workout routines, dated weekday schedules, per-date overrides and day resolution.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::Utc;
 use salo_core::rpg::{parse_ymd, weekday_from_ymd};
-use salo_core::schedule::{in_effect, mask_from_weekdays, weekdays_from_mask, Dated};
+use salo_core::schedule::{add_days, days_between, in_effect, mask_from_weekdays, weekdays_from_mask, Dated};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
@@ -590,12 +592,41 @@ pub async fn resolve_day_plan(
     resolve_day_plan_conn(&mut conn, user_id, date).await
 }
 
-pub(crate) async fn resolve_day_plan_conn(
-    conn: &mut SqliteConnection,
-    user_id: &str,
+/// A stored per-date override, with its routine's name when it points at one.
+pub(crate) struct PlanOverride {
+    kind: String,
+    routine_id: Option<String>,
+    routine_name: Option<String>,
+    swapped_with_date: Option<String>,
+}
+
+impl PlanOverride {
+    fn from_row(row: &sqlx::sqlite::SqliteRow) -> Self {
+        Self {
+            kind: row.get("kind"),
+            routine_id: row.get("routine_id"),
+            routine_name: row.get("routine_name"),
+            swapped_with_date: row.get("swapped_with_date"),
+        }
+    }
+}
+
+/// A routine (archived included) with its dated weekday-mask history.
+pub(crate) struct PlanRoutine {
+    id: String,
+    name: String,
+    history: Vec<Dated<u8>>,
+}
+
+/// The one rule for what the user trains on `date`: the override if any, else the first routine
+/// (in the given order) whose schedule in effect that day includes the weekday, else none.
+/// Shared by the single-day and range resolvers so they cannot drift.
+fn plan_for_date(
     date: &str,
-) -> AppResult<DayPlanDto> {
-    validate_iso_date(date)?;
+    weekday: u8,
+    ov: Option<&PlanOverride>,
+    routines: &[PlanRoutine],
+) -> DayPlanDto {
     let mut plan = DayPlanDto {
         date: date.to_string(),
         source: "none".to_string(),
@@ -605,51 +636,139 @@ pub(crate) async fn resolve_day_plan_conn(
         swapped_with_date: None,
         clash: false,
     };
-
-    if let Some(ov) = sqlx::query(
-        "SELECT o.kind, o.routine_id, o.swapped_with_date, r.name AS routine_name
-         FROM workout_day_overrides o
-         LEFT JOIN workout_routines r ON r.id = o.routine_id
-         WHERE o.user_id = ? AND o.date = ?",
-    )
-    .bind(user_id)
-    .bind(date)
-    .fetch_optional(&mut *conn)
-    .await?
-    {
+    if let Some(ov) = ov {
         plan.source = "override".to_string();
-        plan.kind = ov.get("kind");
-        plan.routine_id = ov.get("routine_id");
-        plan.routine_name = ov.get("routine_name");
-        plan.swapped_with_date = ov.get("swapped_with_date");
-        return Ok(plan);
+        plan.kind = ov.kind.clone();
+        plan.routine_id = ov.routine_id.clone();
+        plan.routine_name = ov.routine_name.clone();
+        plan.swapped_with_date = ov.swapped_with_date.clone();
+        return plan;
     }
+    let mut matches = routines.iter().filter(|r| {
+        in_effect(&r.history, date).is_some_and(|mask| mask & (1 << weekday) != 0)
+    });
+    let first = matches.next();
+    plan.clash = first.is_some() && matches.next().is_some();
+    if let Some(r) = first {
+        plan.source = "schedule".to_string();
+        plan.kind = "routine".to_string();
+        plan.routine_id = Some(r.id.clone());
+        plan.routine_name = Some(r.name.clone());
+    }
+    plan
+}
 
+fn weekday_of(date: &str) -> AppResult<u8> {
     let (y, m, d) = parse_ymd(date)
         .ok_or_else(|| AppError::BadRequest(format!("invalid date '{date}'")))?;
-    let weekday = weekday_from_ymd(y, m, d);
+    Ok(weekday_from_ymd(y, m, d))
+}
+
+const OVERRIDE_SELECT: &str =
+    "SELECT o.date, o.kind, o.routine_id, o.swapped_with_date, r.name AS routine_name
+     FROM workout_day_overrides o
+     LEFT JOIN workout_routines r ON r.id = o.routine_id";
+
+pub(crate) async fn resolve_day_plan_conn(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    date: &str,
+) -> AppResult<DayPlanDto> {
+    validate_iso_date(date)?;
+    let weekday = weekday_of(date)?;
+    let ov = sqlx::query(&format!("{OVERRIDE_SELECT} WHERE o.user_id = ? AND o.date = ?"))
+        .bind(user_id)
+        .bind(date)
+        .fetch_optional(&mut *conn)
+        .await?
+        .map(|row| PlanOverride::from_row(&row));
+    let mut routines = Vec::new();
+    if ov.is_none() {
+        let rows = sqlx::query(
+            "SELECT id, name FROM workout_routines WHERE user_id = ? ORDER BY sort_order, created_at",
+        )
+        .bind(user_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for row in &rows {
+            let id: String = row.get("id");
+            let history = load_history(conn, &id).await?;
+            routines.push(PlanRoutine {
+                name: row.get("name"),
+                id,
+                history,
+            });
+        }
+    }
+    Ok(plan_for_date(date, weekday, ov.as_ref(), &routines))
+}
+
+/// Resolves every date in `[from, to]` (inclusive, in order) with one query per table.
+pub async fn resolve_day_plans(
+    pool: &SqlitePool,
+    user_id: &str,
+    from: &str,
+    to: &str,
+) -> AppResult<Vec<DayPlanDto>> {
+    validate_iso_date(from)?;
+    validate_iso_date(to)?;
+    let span = days_between(from, to)
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| AppError::BadRequest("invalid date range".to_string()))?;
+
     let rows = sqlx::query(
         "SELECT id, name FROM workout_routines WHERE user_id = ? ORDER BY sort_order, created_at",
     )
     .bind(user_id)
-    .fetch_all(&mut *conn)
+    .fetch_all(pool)
     .await?;
-    let mut matches: Vec<(String, String)> = Vec::new();
-    for row in &rows {
-        let id: String = row.get("id");
-        let history = load_history(conn, &id).await?;
-        if in_effect(&history, date).is_some_and(|mask| mask & (1 << weekday) != 0) {
-            matches.push((id, row.get("name")));
-        }
+    let mut histories: HashMap<String, Vec<Dated<u8>>> = HashMap::new();
+    for row in sqlx::query(
+        "SELECT s.routine_id, s.effective_from, s.weekday_mask
+         FROM workout_routine_schedules s
+         JOIN workout_routines r ON r.id = s.routine_id
+         WHERE r.user_id = ? ORDER BY s.effective_from",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?
+    {
+        histories.entry(row.get("routine_id")).or_default().push(Dated {
+            effective_from: row.get("effective_from"),
+            value: row.get::<i64, _>("weekday_mask") as u8,
+        });
     }
-    plan.clash = matches.len() > 1;
-    if let Some((id, name)) = matches.into_iter().next() {
-        plan.source = "schedule".to_string();
-        plan.kind = "routine".to_string();
-        plan.routine_id = Some(id);
-        plan.routine_name = Some(name);
+    let routines: Vec<PlanRoutine> = rows
+        .iter()
+        .map(|row| {
+            let id: String = row.get("id");
+            PlanRoutine {
+                history: histories.remove(&id).unwrap_or_default(),
+                name: row.get("name"),
+                id,
+            }
+        })
+        .collect();
+    let overrides: HashMap<String, PlanOverride> = sqlx::query(&format!(
+        "{OVERRIDE_SELECT} WHERE o.user_id = ? AND o.date >= ? AND o.date <= ?"
+    ))
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| (row.get("date"), PlanOverride::from_row(row)))
+    .collect();
+
+    let mut plans = Vec::with_capacity(span as usize + 1);
+    for offset in 0..=span {
+        let date = add_days(from, offset)
+            .ok_or_else(|| AppError::BadRequest("invalid date range".to_string()))?;
+        let weekday = weekday_of(&date)?;
+        plans.push(plan_for_date(&date, weekday, overrides.get(&date), &routines));
     }
-    Ok(plan)
+    Ok(plans)
 }
 
 /// `PUT /api/v1/workouts/overrides/{date}`

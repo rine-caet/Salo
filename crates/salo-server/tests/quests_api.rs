@@ -593,3 +593,221 @@ async fn recurrence_invalid_month_day_is_rejected() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{rule}");
     }
 }
+
+async fn push_routine(srv: &TestServer, tok: &str, weekdays: Value, today: &str) {
+    srv.json(
+        Method::POST,
+        "/api/v1/workouts/routines",
+        Some(tok),
+        Some(json!({
+            "name": "Push Day", "weekdays": weekdays, "today": today,
+            "exercises": [{ "name": "Bench", "target_sets": 3, "target_reps": 8, "weight_kg": 40.0, "rest_sec": 90 }]
+        })),
+    )
+    .await;
+}
+
+async fn finish_session(srv: &TestServer, tok: &str, date: &str) {
+    let session = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/sessions",
+            Some(tok),
+            Some(json!({ "date": date })),
+        )
+        .await;
+    let sid = session["id"].as_str().unwrap();
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/workouts/sessions/{sid}/done"),
+        Some(tok),
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn month_shows_workout_and_urgent() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    push_routine(&srv, &tok, json!([1]), "2026-12-01").await;
+    finish_session(&srv, &tok, "2026-12-07").await;
+    create_task(
+        &srv,
+        &tok,
+        json!({ "kind": "todo", "title": "Pay rent", "due_date": "2026-12-09", "priority": "urgent" }),
+    )
+    .await;
+
+    let month = srv
+        .json(
+            Method::GET,
+            "/api/v1/calendar/2026/12?today=2026-12-16",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(calendar_day(&month, "2026-12-07")["workout_status"], "done");
+    assert_eq!(calendar_day(&month, "2026-12-14")["workout_status"], "missed");
+    assert_eq!(
+        calendar_day(&month, "2026-12-21")["workout_status"],
+        "scheduled"
+    );
+    assert_eq!(calendar_day(&month, "2026-12-09")["urgent_count"], 1);
+    assert!(calendar_day(&month, "2026-12-08")["workout_status"].is_null());
+
+    let day = srv
+        .json(
+            Method::GET,
+            "/api/v1/calendar/day/2026-12-07?today=2026-12-16",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(day["workout"]["session"]["status"], "done");
+}
+
+#[tokio::test]
+async fn month_status_agrees_with_resolve_day_plan() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let uid = srv.user_id("alice").await;
+    push_routine(&srv, &tok, json!([1, 4]), "2026-12-01").await;
+    srv.json(
+        Method::PUT,
+        "/api/v1/workouts/overrides/2026-12-14",
+        Some(&tok),
+        Some(json!({ "kind": "rest" })),
+    )
+    .await;
+    srv.json(
+        Method::POST,
+        "/api/v1/workouts/overrides/swap",
+        Some(&tok),
+        Some(json!({ "date_a": "2026-12-21", "date_b": "2026-12-23" })),
+    )
+    .await;
+
+    let month = srv
+        .json(
+            Method::GET,
+            "/api/v1/calendar/2026/12?today=2026-12-01",
+            Some(&tok),
+            None,
+        )
+        .await;
+    let plans = salo_server::routes::workouts::resolve_day_plans(
+        &srv.pool,
+        &uid,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await
+    .unwrap();
+    assert_eq!(plans.len(), 31);
+    for plan in &plans {
+        let single = salo_server::routes::workouts::resolve_day_plan(&srv.pool, &uid, &plan.date)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(plan).unwrap(),
+            serde_json::to_value(&single).unwrap(),
+            "range and single plan differ on {}",
+            plan.date
+        );
+        let expected = match plan.kind.as_str() {
+            "rest" => json!("rest"),
+            "routine" => json!("scheduled"),
+            _ => Value::Null,
+        };
+        assert_eq!(
+            calendar_day(&month, &plan.date)["workout_status"],
+            expected,
+            "status on {}",
+            plan.date
+        );
+    }
+    assert_eq!(calendar_day(&month, "2026-12-14")["workout_status"], "rest");
+    assert_eq!(calendar_day(&month, "2026-12-21")["workout_status"], "rest");
+    assert_eq!(calendar_day(&month, "2026-12-23")["workout_status"], "scheduled");
+}
+
+#[tokio::test]
+async fn consistency_levels_and_summary() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Water the herbs",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+    for date in ["2026-12-14", "2026-12-16"] {
+        srv.json(
+            Method::POST,
+            &format!("/api/v1/tasks/{id}/toggle"),
+            Some(&tok),
+            Some(json!({ "date": date })),
+        )
+        .await;
+    }
+
+    let res = srv
+        .json(
+            Method::GET,
+            "/api/v1/consistency?end=2026-12-16&weeks=1",
+            Some(&tok),
+            None,
+        )
+        .await;
+    let days = res["days"].as_array().unwrap();
+    assert_eq!(days.len(), 7);
+    assert_eq!(days[0]["date"], "2026-12-14");
+    assert_eq!(days[6]["date"], "2026-12-20");
+    let levels: Vec<Value> = days.iter().map(|d| d["level"].clone()).collect();
+    assert_eq!(
+        levels,
+        vec![
+            json!(4),
+            json!(0),
+            json!(4),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]
+    );
+    assert_eq!(res["summary"]["active_days"], 2);
+    assert_eq!(res["summary"]["current_streak"], 1);
+    assert_eq!(res["summary"]["best_streak"], 1);
+    assert_eq!(res["summary"]["completion_pct"], 66.7);
+
+    let (status, _) = srv
+        .req(Method::GET, "/api/v1/consistency?weeks=0", Some(&tok), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn year_view_has_every_day() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let year = srv
+        .json(
+            Method::GET,
+            "/api/v1/calendar/year/2026?today=2026-12-16",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(year["year"], 2026);
+    assert_eq!(year["days"].as_array().unwrap().len(), 365);
+    let leap = srv
+        .json(Method::GET, "/api/v1/calendar/year/2028", Some(&tok), None)
+        .await;
+    assert_eq!(leap["days"].as_array().unwrap().len(), 366);
+}

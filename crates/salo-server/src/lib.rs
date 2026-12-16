@@ -200,6 +200,8 @@ pub fn build_app(state: AppState) -> Router {
             put(routes::quests::update_task).delete(routes::quests::delete_task),
         )
         .route("/tasks/{id}/toggle", post(routes::quests::toggle_task))
+        .route("/calendar/year/{year}", get(routes::consistency::get_calendar_year))
+        .route("/consistency", get(routes::consistency::get_consistency))
         .route(
             "/calendar/{year}/{month}",
             get(routes::quests::get_calendar_month),

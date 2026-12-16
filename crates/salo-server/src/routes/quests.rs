@@ -25,7 +25,9 @@ use crate::routes::notifications::{
     compute_upcoming_reminders, load_notification_settings, UpcomingReminderDto,
 };
 use crate::routes::quest_streaks::{daily_streak, habit_progress, DayLog};
-use crate::routes::workouts::resolve_today;
+use crate::routes::consistency::load_day_facts;
+use crate::routes::sessions::{load_workout_day, WorkoutDayResponse};
+use crate::routes::workouts::{resolve_today, TodayQuery};
 use crate::AppState;
 
 /// Takes SQLite's write lock up front for transactions that read before they write.
@@ -200,6 +202,10 @@ pub struct CalendarDaySummaryDto {
     pub daily_completed_count: i64,
     pub urgent_or_important_count: i64,
     pub tag_colors: Vec<String>,
+    pub urgent_count: i64,
+    /// `scheduled|in_progress|done|rest|missed`, or null when nothing is planned or logged.
+    pub workout_status: Option<String>,
+    pub level: Option<u8>,
 }
 
 #[derive(Debug, Serialize)]
@@ -217,6 +223,7 @@ pub struct CalendarDayResponse {
     pub dailies_due: Vec<TaskDto>,
     pub undated_todos: Vec<TaskDto>,
     pub habit_logs_count: i64,
+    pub workout: WorkoutDayResponse,
 }
 
 pub(crate) fn today_iso() -> String {
@@ -310,7 +317,7 @@ pub fn daily_due(history: &[Dated<RecurrenceRule>], date: &str) -> bool {
     is_due_with_history(history, date)
 }
 
-fn dated_rule(row: &SqliteRow) -> Option<Dated<RecurrenceRule>> {
+pub(crate) fn dated_rule(row: &SqliteRow) -> Option<Dated<RecurrenceRule>> {
     let raw: String = row.get("recurrence_json");
     Some(Dated {
         effective_from: row.get("effective_from"),
@@ -1678,6 +1685,7 @@ pub async fn get_calendar_month(
     State(state): State<AppState>,
     user: AuthUser,
     Path((year, month)): Path<(i32, u32)>,
+    Query(q): Query<TodayQuery>,
 ) -> AppResult<Json<CalendarMonthResponse>> {
     if !(1970..=2100).contains(&year) || !(1..=12).contains(&month) {
         return Err(AppError::BadRequest(
@@ -1686,6 +1694,15 @@ pub async fn get_calendar_month(
     }
     let total_days = days_in_month(year, month)
         .ok_or_else(|| AppError::BadRequest("invalid calendar month".to_string()))?;
+    let today = resolve_today(q.today.as_deref())?;
+    let facts = load_day_facts(
+        &state.pool,
+        &user.user_id,
+        &format!("{year:04}-{month:02}-01"),
+        &format!("{year:04}-{month:02}-{total_days:02}"),
+        &today,
+    )
+    .await?;
 
     let rows = sqlx::query(
         "SELECT * FROM tasks WHERE user_id = ? AND archived = 0 ORDER BY created_at DESC",
@@ -1764,6 +1781,9 @@ pub async fn get_calendar_month(
             daily_completed_count,
             urgent_or_important_count,
             tag_colors: colors,
+            urgent_count: facts[day as usize - 1].urgent_count,
+            workout_status: facts[day as usize - 1].workout_status.clone(),
+            level: facts[day as usize - 1].level,
         });
     }
 
@@ -1780,8 +1800,10 @@ pub async fn get_calendar_day(
     State(state): State<AppState>,
     user: AuthUser,
     Path(date): Path<String>,
+    Query(q): Query<TodayQuery>,
 ) -> AppResult<Json<CalendarDayResponse>> {
     validate_iso_date(&date)?;
+    resolve_today(q.today.as_deref())?;
 
     let rows = sqlx::query(
         "SELECT * FROM tasks WHERE user_id = ? AND archived = 0 ORDER BY created_at DESC",
@@ -1817,12 +1839,14 @@ pub async fn get_calendar_day(
     .fetch_one(&state.pool)
     .await?;
 
+    let workout = load_workout_day(&state.pool, &user.user_id, &date).await?;
     Ok(Json(CalendarDayResponse {
         date,
         todos_due,
         dailies_due,
         undated_todos,
         habit_logs_count,
+        workout,
     }))
 }
 
