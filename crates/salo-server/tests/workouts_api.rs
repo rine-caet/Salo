@@ -877,6 +877,19 @@ async fn history_lists_sessions_and_cardio() {
         .await;
     assert_eq!(wide["cardio"].as_array().unwrap().len(), 2);
     assert_eq!(wide["cardio"][0]["id"], "c1");
+
+    // Only `to`: the 90 days ending there, whatever today is.
+    let back = srv
+        .json(
+            Method::GET,
+            "/api/v1/workouts/history?to=2026-01-30&today=2026-12-16",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(back["sessions"], json!([]));
+    assert_eq!(back["cardio"].as_array().unwrap().len(), 1, "{back}");
+    assert_eq!(back["cardio"][0]["id"], "c3");
 }
 
 #[tokio::test]

@@ -1270,13 +1270,14 @@ pub(crate) async fn history_internal(
         }
         None => today.clone(),
     };
+    // Without `from`: the 90 days ending at `to`.
     let from = match q.from.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(f) => {
             validate_iso_date(f)?;
             f.to_string()
         }
-        None => add_days(&today, -89)
-            .ok_or_else(|| AppError::BadRequest(format!("invalid date '{today}'")))?,
+        None => add_days(&to, -89)
+            .ok_or_else(|| AppError::BadRequest(format!("invalid date '{to}'")))?,
     };
 
     let sessions = sqlx::query(
