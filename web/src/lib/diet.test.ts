@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  amountForUnit,
+  anchorForServing,
   applyEntryPatch,
   buildEntryPatch,
   convertAmount,
@@ -13,8 +15,10 @@ import {
   macroTrack,
   mealTotals,
   measureFor,
+  portionAnchor,
   recalcSummary,
   scaleMacros,
+  scaleNutrients,
   servingOptions,
   sortChronological,
   unitLabel,
@@ -384,10 +388,118 @@ test('convert_amount_keeps_quantity', () => {
   assert.equal(convertAmount(2, { type: 'ounce' }, { type: 'gram' }), 56.7);
   assert.equal(convertAmount(1, { type: 'gram' }, { type: 'kilogram' }), 0.001);
   assert.equal(convertAmount(150, { type: 'gram' }, { type: 'milliliter' }), 150);
-  // g → serv → g comes back to the same grams.
+  // Whole numbers from 100 up: 0.95 of a 158 g cup reads as 150 g, not 150.1 g.
   const cup = { type: 'portion', gram_weight: 158 } as const;
   assert.equal(convertAmount(convertAmount(150, { type: 'gram' }, cup), cup, { type: 'gram' }), 150);
   // Nothing sensible to convert: the amount stays as typed.
   assert.ok(Number.isNaN(convertAmount(Number.NaN, { type: 'gram' }, { type: 'kilogram' })));
   assert.equal(convertAmount(0, { type: 'gram' }, { type: 'kilogram' }), 0);
+});
+
+test('scale_nutrients_all_fields', () => {
+  // The one scaler: the picker's preview, the patch preview and a new log all use it.
+  const s = scaleNutrients(
+    { kcal: 130, protein_g: 2.7, carbs_g: 28, fat_g: 0.3, fiber_g: 0.4, sugar_g: 0.1, sodium_mg: 1 },
+    1,
+    { type: 'portion', gram_weight: 158 },
+  );
+  near(s.grams, 158, 'grams');
+  near(s.kcal, 205.4, 'kcal');
+  near(s.protein_g, 4.266, 'protein');
+  near(s.carbs_g, 44.24, 'carbs');
+  near(s.fat_g, 0.474, 'fat');
+  near(s.fiber_g, 0.632, 'fiber');
+  near(s.sugar_g, 0.158, 'sugar');
+  near(s.sodium_mg, 1.58, 'sodium');
+});
+
+test('unit_switch_and_back_restores_amount', () => {
+  // The unit bar converts from the amount typed (or opened with), never from the last value it
+  // showed, so switching away and back lands on the same amount.
+  const rice = food({ portions: [{ label: '1 cup (158g)', gram_weight: 158 }] });
+  const cup = servingOptions(rice)[0];
+
+  const g80 = portionAnchor(80, 'g', null);
+  assert.equal(amountForUnit(g80, 'serv', cup), 0.51);
+  assert.equal(amountForUnit(g80, 'g', cup), 80);
+  assert.equal(amountForUnit(g80, 'oz', cup), 2.82);
+  assert.equal(amountForUnit(g80, 'g', null), 80);
+
+  const g150 = portionAnchor(150, 'g', null);
+  assert.equal(amountForUnit(g150, 'serv', BOWL), 0.43);
+  assert.equal(amountForUnit(g150, 'g', BOWL), 150);
+  assert.equal(amountForUnit(portionAnchor(50, 'g', null), 'g', BOWL), 50);
+
+  // A serv row comes back to its own serving and count, also as a new object of the same label.
+  const bowl1 = portionAnchor(1, 'serv', BOWL);
+  assert.equal(amountForUnit(bowl1, 'g', BOWL), 350);
+  assert.equal(amountForUnit(bowl1, 'kg', BOWL), 0.35);
+  assert.equal(amountForUnit(bowl1, 'serv', BOWL), 1);
+  assert.equal(amountForUnit(bowl1, 'serv', { ...BOWL }), 1);
+  // Another serving reached through the unit bar is converted, not restored.
+  assert.equal(amountForUnit(bowl1, 'serv', CUP_240), 1.46);
+
+  // A serving pill keeps the count, so the quantity moves with it.
+  const cup1 = anchorForServing(bowl1, BOWL, CUP_240);
+  assert.equal(amountForUnit(cup1, 'g', CUP_240), 240);
+  const bowlAgain = anchorForServing(cup1, CUP_240, BOWL);
+  assert.equal(amountForUnit(bowlAgain, 'g', BOWL), 350);
+  assert.equal(amountForUnit(bowlAgain, 'serv', BOWL), 1);
+
+  // 80 g → serv (cup) → bowl pill → cup pill → g: still 80.
+  const viaBowl = anchorForServing(g80, cup, BOWL);
+  assert.equal(amountForUnit(viaBowl, 'g', BOWL), 177);
+  assert.equal(amountForUnit(anchorForServing(viaBowl, BOWL, cup), 'g', cup), 80);
+
+  // Nothing to convert: a cleared or zero amount stays as it is.
+  assert.equal(amountForUnit(portionAnchor(null as unknown as number, 'g', null), 'kg', null), null);
+  assert.equal(amountForUnit(portionAnchor(0, 'g', null), 'kg', null), 0);
+});
+
+test('hand_edited_row_survives_unit_round_trip', () => {
+  // Switching the unit away and back, then saving, sends nothing: no amount and no unit, so the
+  // server keeps the hand-typed macros.
+  const rice = food({ portions: [{ label: '1 cup (158g)', gram_weight: 158 }] });
+  const cup = servingOptions(rice)[0];
+
+  const grams = entry({
+    portion_unit: 'g',
+    portion_label: '1 g',
+    amount: 80,
+    gram_weight: 80,
+    kcal: 300,
+    macros_overridden: true,
+  });
+  const form = initialEntryForm(grams);
+  const anchor = portionAnchor(form.amount, form.unit, form.serving);
+  const away: EntryForm = { ...form, unit: 'serv', serving: cup, amount: amountForUnit(anchor, 'serv', cup) };
+  assert.equal(away.amount, 0.51);
+  const back: EntryForm = { ...away, unit: 'g', amount: amountForUnit(anchor, 'g', away.serving) };
+  const patch = buildEntryPatch(grams, back);
+  assert.deepEqual(patch, {});
+  const saved = applyEntryPatch(grams, patch, rice);
+  assert.equal(saved.kcal, 300);
+  assert.equal(saved.macros_overridden, true);
+
+  const bowl = entry({
+    portion_unit: 'serv',
+    portion_label: '1 bowl (350g)',
+    gram_weight: 350,
+    kcal: 300,
+    macros_overridden: true,
+  });
+  const bowlForm = initialEntryForm(bowl);
+  const bowlAnchor = portionAnchor(bowlForm.amount, bowlForm.unit, bowlForm.serving);
+  const inGrams: EntryForm = {
+    ...bowlForm,
+    unit: 'g',
+    amount: amountForUnit(bowlAnchor, 'g', bowlForm.serving),
+  };
+  assert.equal(inGrams.amount, 350);
+  const inServ: EntryForm = {
+    ...inGrams,
+    unit: 'serv',
+    amount: amountForUnit(bowlAnchor, 'serv', inGrams.serving),
+  };
+  assert.deepEqual(buildEntryPatch(bowl, inServ), {});
 });

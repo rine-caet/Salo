@@ -6,6 +6,7 @@ import {
   applyEntryPatch,
   measureFor,
   recalcSummary,
+  scaleNutrients,
   sortChronological,
   unitLabel,
 } from '../diet';
@@ -13,7 +14,7 @@ import { cacheDiaryDay, getCachedDiaryDay, getKvCache, saveKvCache } from '../of
 import { salo } from '../state.svelte';
 import type { DiaryDayResponse, DiarySummaryDto, FoodDto, MealSlot } from '../types';
 import type { DietEntry, EntryPatch, Macros, PortionUnit, ServingOption } from '../types/diet';
-import { scaleNutrients, shiftIsoDate } from '../units';
+import { shiftIsoDate } from '../units';
 import { undoQueue } from './undo';
 
 const FOOD_INDEX_KEY = 'diet_food_index';

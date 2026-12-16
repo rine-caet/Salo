@@ -16,6 +16,7 @@ import type {
   EntryForm,
   EntryPatch,
   Macros,
+  PortionAnchor,
   PortionUnit,
   ServingOption,
 } from './types/diet';
@@ -221,9 +222,9 @@ export function gramsFor(amount: number, unit: MeasureUnit): number {
 }
 
 /**
- * The same quantity in another unit, for when the unit bar changes: 150 g becomes 0.15 kg or
- * 0.95 of a 158 g serving. Whole numbers from 100 up (so g → serv → g comes back the same), two
- * decimals from 1, two significant digits below; a missing or zero amount is left as it is.
+ * The same quantity in another unit, rounded to read well: 150 g becomes 0.15 kg or 0.95 of a
+ * 158 g serving. Whole numbers from 100 up, two decimals from 1, two significant digits below;
+ * a missing or zero amount is left as it is.
  */
 export function convertAmount(amount: number, from: MeasureUnit, to: MeasureUnit): number {
   const per = gramsFor(1, to);
@@ -233,9 +234,66 @@ export function convertAmount(amount: number, from: MeasureUnit, to: MeasureUnit
   return v >= 1 ? Math.round(v * 100) / 100 : Number(v.toPrecision(2));
 }
 
+/** The unit bar's anchor for an amount the user typed, or the one the picker opened with. */
+export function portionAnchor(
+  amount: number,
+  unit: PortionUnit,
+  serving: ServingOption | null,
+): PortionAnchor {
+  return { amount, unit, serving, grams: gramsFor(amount, measureFor(unit, serving)) };
+}
+
+function sameUnit(
+  unit: PortionUnit,
+  serving: ServingOption | null,
+  otherUnit: PortionUnit,
+  otherServing: ServingOption | null,
+): boolean {
+  if (unit !== otherUnit) return false;
+  return unit !== 'serv' || (serving?.label ?? null) === (otherServing?.label ?? null);
+}
+
+/**
+ * The amount the picker shows in a unit (and, for `serv`, a serving). Back on the anchor's own
+ * unit and serving with its quantity unchanged, that is the anchor's amount exactly; otherwise
+ * the anchor's quantity, converted. Always from the anchor, never from the last amount shown, so
+ * switching away and back sends no amount and no unit, and hand-edited macros stay.
+ */
+export function amountForUnit(
+  anchor: PortionAnchor,
+  unit: PortionUnit,
+  serving: ServingOption | null,
+): number {
+  if (!(Number.isFinite(anchor.grams) && anchor.grams > 0)) return anchor.amount;
+  const own = gramsFor(anchor.amount, measureFor(anchor.unit, anchor.serving));
+  if (
+    sameUnit(unit, serving, anchor.unit, anchor.serving) &&
+    Math.abs(anchor.grams - own) <= SAME_AMOUNT * Math.max(1, own)
+  ) {
+    return anchor.amount;
+  }
+  return convertAmount(anchor.grams, { type: 'gram' }, measureFor(unit, serving));
+}
+
+/** A serving pill keeps the count (1 bowl becomes 1 cup), so the anchor's quantity moves with it. */
+export function anchorForServing(
+  anchor: PortionAnchor,
+  from: ServingOption | null,
+  to: ServingOption,
+): PortionAnchor {
+  const per = gramsFor(1, measureFor('serv', from));
+  if (!(Number.isFinite(anchor.grams) && anchor.grams > 0) || !(per > 0)) return anchor;
+  return { ...anchor, grams: (anchor.grams / per) * gramsFor(1, to.unit) };
+}
+
 type Scaled = NutrientsPer100 & { grams: number };
 
-function scaleAll(per100: NutrientsPer100, amount: number, unit: MeasureUnit): Scaled {
+/** Every nutrient and the grams for an amount of a food: the one scaler for previews and logs. */
+export function scaleNutrients(
+  per100: NutrientsPer100,
+  amount: number,
+  unit: MeasureUnit,
+): Scaled {
   const grams = gramsFor(amount, unit);
   const s = grams / 100;
   return {
@@ -256,7 +314,7 @@ export function scaleMacros(
   amount: number,
   unit: MeasureUnit,
 ): Macros & { grams: number } {
-  const s = scaleAll(per100, amount, unit);
+  const s = scaleNutrients(per100, amount, unit);
   return { kcal: s.kcal, protein_g: s.protein_g, carbs_g: s.carbs_g, fat_g: s.fat_g, grams: s.grams };
 }
 
@@ -371,7 +429,7 @@ export function applyEntryPatch(entry: DietEntry, patch: EntryPatch, food: FoodD
       type: 'portion',
       gram_weight: entry.gram_weight / entry.amount,
     };
-    const s = scaleAll(food.nutrients_per_100, amount, unit);
+    const s = scaleNutrients(food.nutrients_per_100, amount, unit);
     next.amount = amount;
     next.gram_weight = s.grams;
     next.kcal = s.kcal;

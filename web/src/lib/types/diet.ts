@@ -47,6 +47,19 @@ export interface ServingOption {
   grams: number;
 }
 
+/**
+ * What the unit bar converts from: the amount last typed (or the one the picker opened with) in
+ * its unit and serving, and the exact quantity of food it stands for. A serving pill moves the
+ * quantity; a unit switch never moves the anchor.
+ */
+export interface PortionAnchor {
+  amount: number;
+  unit: PortionUnit;
+  serving: ServingOption | null;
+  /** Canonical grams (or ml), unrounded. */
+  grams: number;
+}
+
 /** The entry sheet's state. `macros` is null while the user has not touched the macro inputs. */
 export interface EntryForm {
   meal_slot: MealSlot;

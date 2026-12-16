@@ -1,11 +1,14 @@
 <script lang="ts">
   // Amount, unit and serving for one food, with the live calories and macros. Shared by the
   // entry sheet and the food logger's portion step.
+  import { untrack } from 'svelte';
   import {
-    convertAmount,
+    amountForUnit,
+    anchorForServing,
     isApproximate,
     measureFor,
     PORTION_UNITS,
+    portionAnchor,
     scaleMacros,
     servingOptions,
   } from '../../lib/diet';
@@ -53,14 +56,27 @@
   );
   const approx = $derived(food !== null && isApproximate(unit, food.base_unit));
 
-  /** A new unit keeps the same quantity of food (150 g becomes 0.15 kg); a serving pill
-   *  keeps the count (1 bowl becomes 1 cup). */
+  /** What the unit bar converts from: the amount opened with, then each amount typed. */
+  let anchor = untrack(() => portionAnchor(amount, unit, serving));
+
+  function typeAmount(next: number) {
+    amount = next;
+    anchor = portionAnchor(next, unit, serving);
+  }
+
+  /** A new unit keeps the same quantity of food (150 g becomes 0.15 kg), and switching back
+   *  restores the amount exactly; a serving pill keeps the count (1 bowl becomes 1 cup). */
   function pickUnit(next: string) {
     if (next === unit) return;
-    const from = measureFor(unit, serving);
     unit = next as PortionUnit;
     if (unit === 'serv' && serving === null) serving = servings[0] ?? null;
-    amount = convertAmount(amount, from, measureFor(unit, serving));
+    amount = amountForUnit(anchor, unit, serving);
+  }
+
+  function pickServing(next: ServingOption) {
+    if (next.label === serving?.label) return;
+    anchor = anchorForServing(anchor, serving, next);
+    serving = next;
   }
 </script>
 
@@ -74,7 +90,7 @@
       inputmode="decimal"
       min="0"
       step="any"
-      bind:value={amount}
+      bind:value={() => amount, typeAmount}
     />
   </div>
 
@@ -90,7 +106,7 @@
           class="serving"
           class:selected={serving?.label === o.label}
           disabled={locked && serving?.label !== o.label}
-          onclick={() => (serving = o)}
+          onclick={() => pickServing(o)}
         >
           {o.label}
         </button>
