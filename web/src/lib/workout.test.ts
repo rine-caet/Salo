@@ -4,14 +4,18 @@ import {
   clampExercise,
   clampSet,
   clashWeekdays,
+  cleanHistory,
   cleanName,
   completionAction,
   formatClock,
   formatLoad,
+  formatVolume,
+  historyRows,
   inEffect,
   LB_PER_KG,
   loadValue,
   localWeightChanges,
+  mergeHistory,
   MONDAY_FIRST,
   moveItem,
   nextFocusIndex,
@@ -26,6 +30,9 @@ import {
   restoreRest,
   restRemainingSec,
   routinePatch,
+  sessionStatusLabel,
+  sessionVolumeKg,
+  setCount,
   shortDate,
   statusLabel,
   stepWeightKg,
@@ -42,7 +49,10 @@ import type {
   RoutineExerciseDto,
   SessionDto,
   SessionExerciseDto,
+  SessionSummaryDto,
+  WorkoutDayResponse,
 } from './types/workouts.ts';
+import type { ExerciseEntryDto } from './types.ts';
 
 function rx(id: string, name: string, weight_kg: number, position: number): RoutineExerciseDto {
   return { id, position, name, target_sets: 3, target_reps: 5, weight_kg, rest_sec: 120 };
@@ -540,4 +550,178 @@ test('routine_patch', () => {
     name: 'Push',
     exercises: fewer,
   });
+});
+
+// --- Log --------------------------------------------------------------------------------
+
+function loggedSession(id: string, date: string, sets: [number, number][]): SessionDto {
+  return {
+    id,
+    date,
+    routine_id: 'rA',
+    routine_name: 'Push Day',
+    status: 'in_progress',
+    started_at: `${date}T08:00:00Z`,
+    completed_at: null,
+    exercises: [
+      {
+        id: `${id}-x1`,
+        position: 0,
+        name: 'Bench',
+        target_sets: 3,
+        target_reps: 5,
+        weight_kg: 100,
+        rest_sec: 120,
+        source_routine_exercise_id: 'x1',
+        sets: sets.map(([weight_kg, reps], i) => ({
+          id: `${id}-s${i}`,
+          set_index: i,
+          weight_kg,
+          reps,
+          logged_at: `${date}T08:0${i}:00Z`,
+        })),
+      },
+    ],
+  };
+}
+
+function dayWith(session: SessionDto): WorkoutDayResponse {
+  return {
+    plan: {
+      date: session.date,
+      source: 'schedule',
+      kind: 'routine',
+      routine_id: 'rA',
+      routine_name: 'Push Day',
+      swapped_with_date: null,
+      clash: false,
+    },
+    status: 'in_progress',
+    session,
+    preview: [],
+  };
+}
+
+function summary(id: string, date: string, set_count: number): SessionSummaryDto {
+  return { id, date, routine_name: 'Push Day', status: 'done', set_count, volume_kg: set_count * 500 };
+}
+
+function cardioEntry(id: string, date: string): ExerciseEntryDto {
+  return {
+    id,
+    client_uuid: id,
+    logged_date: date,
+    activity_name: 'Running',
+    met_value: 8.3,
+    duration_min: 30,
+    calories_burned: 300,
+  };
+}
+
+test('volume_and_count', () => {
+  const s = loggedSession('s1', '2026-12-15', [
+    [100, 5],
+    [105, 5],
+  ]);
+  assert.equal(sessionVolumeKg(s), 1025);
+  assert.equal(setCount(s), 2);
+  assert.equal(sessionVolumeKg(loggedSession('s2', '2026-12-15', [])), 0);
+});
+
+test('history_merge', () => {
+  const server = [summary('s1', '2026-12-15', 2), summary('s0', '2026-12-10', 4)];
+  const local15 = dayWith(
+    loggedSession('local-15', '2026-12-15', [
+      [100, 5],
+      [100, 5],
+      [100, 5],
+    ]),
+  );
+  const merged = mergeHistory(server, [local15], []);
+  const on15 = merged.find((s) => s.date === '2026-12-15');
+  assert.equal(on15?.set_count, 3);
+  assert.equal(on15?.volume_kg, 1500);
+  assert.equal(on15?.status, 'in_progress');
+  assert.equal(on15?.id, 'local-15');
+  assert.equal(merged.filter((s) => s.date === '2026-12-15').length, 1);
+
+  const local16 = dayWith(loggedSession('local-16', '2026-12-16', [[60, 8]]));
+  const withNew = mergeHistory(server, [local16], []);
+  assert.equal(withNew[0].id, 'local-16');
+  assert.deepEqual(
+    withNew.map((s) => s.date),
+    ['2026-12-16', '2026-12-15', '2026-12-10'],
+  );
+
+  // A day without a session leaves the server's summary alone.
+  assert.equal(mergeHistory(server, [{ ...local15, session: null }], [])[0].id, 's1');
+
+  const deleted = mergeHistory(server, [], ['s1']);
+  assert.equal(deleted.some((s) => s.id === 's1'), false);
+  assert.equal(deleted.length, 1);
+  // A deleted local session is not shown either.
+  assert.equal(mergeHistory(server, [local16], ['local-16'])[0].id, 's1');
+});
+
+test('log_rows_newest_first', () => {
+  const rows = historyRows(
+    [summary('a', '2026-12-15', 1), summary('b', '2026-12-13', 1)],
+    [cardioEntry('c1', '2026-12-15'), cardioEntry('c2', '2026-12-14')],
+  );
+  assert.deepEqual(
+    rows.map((r) => `${r.kind} ${r.date}`),
+    ['session 2026-12-15', 'cardio 2026-12-15', 'cardio 2026-12-14', 'session 2026-12-13'],
+  );
+  assert.deepEqual(historyRows([], []), []);
+});
+
+test('log_labels_and_volume', () => {
+  assert.equal(sessionStatusLabel('done'), 'Done');
+  assert.equal(sessionStatusLabel('in_progress'), 'Active');
+  assert.equal(sessionStatusLabel('not_started'), 'Not started');
+  assert.equal(formatVolume(1025.4, false), `${(1025).toLocaleString()} kg`);
+  assert.equal(formatVolume(12500, false), `${(12500).toLocaleString()} kg`);
+  assert.equal(formatVolume(100, true), '220 lb');
+  assert.equal(formatVolume(0, false), '0 kg');
+});
+
+test('history_cache_is_read_defensively', () => {
+  assert.equal(cleanHistory(undefined), null);
+  assert.equal(cleanHistory('nope'), null);
+  assert.equal(cleanHistory({ sessions: 'x' }), null);
+  const cleaned = cleanHistory({
+    sessions: [summary('s1', '2026-12-15', 2), { id: 7 }, null, { id: 's2', date: '2026-12-14' }],
+    cardio: [
+      cardioEntry('c1', '2026-12-15'),
+      // An older cached shape: missing client_uuid and met_value, numbers as strings.
+      { id: 'c2', logged_date: '2026-12-14', activity_name: 'Walk', duration_min: '20', calories_burned: null },
+      { logged_date: '2026-12-13' },
+    ],
+    from: '2026-09-18',
+  });
+  assert.ok(cleaned);
+  assert.deepEqual(
+    cleaned.sessions.map((s) => s.id),
+    ['s1', 's2'],
+  );
+  assert.deepEqual(cleaned.sessions[1], {
+    id: 's2',
+    date: '2026-12-14',
+    routine_name: 'Workout',
+    status: 'not_started',
+    set_count: 0,
+    volume_kg: 0,
+  });
+  assert.deepEqual(cleaned.cardio[1], {
+    id: 'c2',
+    client_uuid: null,
+    logged_date: '2026-12-14',
+    activity_name: 'Walk',
+    met_value: null,
+    duration_min: 20,
+    calories_burned: 0,
+  });
+  assert.equal(cleaned.cardio.length, 2);
+  assert.equal(cleaned.from, '2026-09-18');
+  assert.equal(cleanHistory({ sessions: [], cardio: [] })?.from, null);
 });

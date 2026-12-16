@@ -1,11 +1,28 @@
 <script lang="ts">
+  // Log cardio. Reached from the (+) sheet (for the Diet tab's date, today when opened there) and
+  // from the Workout Log (for the Workout date). Either way it is an `upsert_exercise` through
+  // `salo`, so cardio keeps feeding the calorie budget.
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { salo } from '../lib/state.svelte';
-  import type { MetActivity } from '../lib/types';
+  import type { ExerciseEntryDto, MetActivity } from '../lib/types';
   import ModalSheet from './ModalSheet.svelte';
+  import Icon from './ui/Icon.svelte';
 
-  let { open, onClose }: { open: boolean; onClose: () => void } = $props();
+  let {
+    open,
+    onClose,
+    date,
+    onLogged,
+  }: {
+    open: boolean;
+    onClose: () => void;
+    /** The day to log on; `salo.activeDate` when left out. Read when saving. */
+    date?: string;
+    onLogged?: (e: ExerciseEntryDto) => void;
+  } = $props();
+
+  const uid = $props.id();
 
   const FALLBACK_ACTIVITIES: MetActivity[] = [
     { id: 'walk_brisk', name: 'Brisk Walking (5.5 km/h)', category: 'Cardio', met: 4.3 },
@@ -17,9 +34,9 @@
 
   let activities = $state<MetActivity[]>(FALLBACK_ACTIVITIES);
   let selectedIdx = $state(0);
-  let durationMin = $state(30);
+  let durationMin = $state<number | null>(30);
   let showAdv = $state(false);
-  let manualKcal = $state('');
+  let manualKcal = $state<number | null>(null);
   let submitting = $state(false);
 
   $effect(() => {
@@ -36,92 +53,188 @@
 
   const selectedAct = $derived(activities[selectedIdx] ?? activities[0]);
   const weightKg = $derived(salo.profile?.current_weight_kg ?? 70);
-  const estKcal = $derived.by(() => {
-    const manual = Number(manualKcal);
-    if (manualKcal.trim() !== '' && Number.isFinite(manual) && manual >= 0) {
-      return Math.round(manual);
-    }
-    return Math.round((selectedAct?.met ?? 4) * weightKg * (Math.max(1, durationMin) / 60));
-  });
+  /** Minutes as saved: 1 to 1440 (an empty field counts as 1). */
+  const minutes = $derived(
+    typeof durationMin === 'number' && Number.isFinite(durationMin)
+      ? Math.min(1440, Math.max(1, durationMin))
+      : 1,
+  );
+  /** A typed burn, when it is a number of 0 or more; otherwise the MET estimate is used. */
+  const manual = $derived(
+    typeof manualKcal === 'number' && Number.isFinite(manualKcal) && manualKcal >= 0
+      ? Math.round(manualKcal)
+      : null,
+  );
+  const estKcal = $derived(
+    manual ?? Math.round((selectedAct?.met ?? 4) * weightKg * (minutes / 60)),
+  );
 
-  function saveExercise() {
+  function saveExercise(e: SubmitEvent) {
+    e.preventDefault();
     if (submitting || !selectedAct) return;
     submitting = true;
-    const manualNum = manualKcal.trim() !== '' ? Number(manualKcal) : null;
     const clientUuid = crypto.randomUUID();
+    const loggedDate = date ?? salo.activeDate;
     const payload = {
       client_uuid: clientUuid,
-      logged_date: salo.activeDate,
+      logged_date: loggedDate,
       activity_name: selectedAct.name,
-      met_value: manualNum !== null ? null : selectedAct.met,
-      duration_min: Math.max(1, durationMin),
-      calories_burned: manualNum,
+      met_value: manual !== null ? null : selectedAct.met,
+      duration_min: minutes,
+      calories_burned: manual,
+    };
+    const entry: ExerciseEntryDto = {
+      id: clientUuid,
+      client_uuid: clientUuid,
+      logged_date: loggedDate,
+      activity_name: selectedAct.name,
+      met_value: payload.met_value,
+      duration_min: payload.duration_min,
+      calories_burned: estKcal,
     };
 
-    salo.logExerciseOptimistic(
-      {
-        id: clientUuid,
-        client_uuid: clientUuid,
-        logged_date: salo.activeDate,
-        activity_name: selectedAct.name,
-        met_value: payload.met_value,
-        duration_min: payload.duration_min,
-        calories_burned: estKcal,
-      },
-      payload,
-    );
-    manualKcal = '';
+    salo.logExerciseOptimistic(entry, payload);
+    onLogged?.(entry);
+    manualKcal = null;
     salo.toast(`Logged ${selectedAct.name}`);
     onClose();
   }
 </script>
 
-<ModalSheet {open} title="Log Exercise" {onClose}>
-  <div class="space-y-3">
-    <div>
-      <label class="mb-1 block text-xs text-[var(--text-dim)]" for="ex-act">Activity</label>
-      <select id="ex-act" class="salo-select" bind:value={selectedIdx}>
+<ModalSheet {open} title="Log cardio" {onClose}>
+  <form class="form" onsubmit={saveExercise}>
+    <div class="field">
+      <label class="salo-label" for="{uid}-act">Activity</label>
+      <select id="{uid}-act" class="salo-select" bind:value={selectedIdx}>
         {#each activities as act, idx}
           <option value={idx}>{act.name}</option>
         {/each}
       </select>
     </div>
 
-    <div>
-      <label class="mb-1 block text-xs text-[var(--text-dim)]" for="ex-dur">Minutes</label>
-      <input id="ex-dur" type="number" min="1" max="1440" class="salo-input" bind:value={durationMin} />
+    <div class="field">
+      <label class="salo-label" for="{uid}-dur">Minutes</label>
+      <input
+        id="{uid}-dur"
+        type="number"
+        inputmode="numeric"
+        min="1"
+        max="1440"
+        class="salo-input tabular"
+        bind:value={durationMin}
+      />
     </div>
 
-    <div class="flex items-center justify-between rounded-2xl bg-[var(--bg-card-2)] px-4 py-3">
-      <span class="text-xs text-[var(--text-muted)]">Estimated Burn</span>
-      <strong class="text-base text-[var(--amber)]">-{estKcal} kcal</strong>
+    <div class="estimate">
+      <span class="estimate-label">Estimated burn</span>
+      <strong class="estimate-value tabular">&minus;{estKcal} kcal</strong>
     </div>
 
     <button
       type="button"
-      class="salo-btn-secondary w-full text-xs"
+      class="advanced"
+      aria-expanded={showAdv}
+      aria-controls="{uid}-manual-field"
       onclick={() => (showAdv = !showAdv)}
     >
-      Advanced: Enter manual calories {showAdv ? '▴' : '▾'}
+      Enter calories yourself
+      <span class="chevron" class:open={showAdv}><Icon name="chevron-down" size={16} /></span>
     </button>
 
     {#if showAdv}
-      <input
-        type="number"
-        min="0"
-        class="salo-input"
-        bind:value={manualKcal}
-        placeholder="Custom calories burned (optional)"
-      />
+      <div class="field" id="{uid}-manual-field">
+        <label class="salo-label" for="{uid}-manual">Calories burned</label>
+        <input
+          id="{uid}-manual"
+          type="number"
+          inputmode="numeric"
+          min="0"
+          class="salo-input tabular"
+          bind:value={manualKcal}
+          placeholder="Optional"
+        />
+      </div>
     {/if}
 
-    <button
-      type="button"
-      disabled={submitting}
-      class="salo-btn-primary w-full disabled:opacity-50"
-      onclick={saveExercise}
-    >
-      {submitting ? 'Saving...' : 'Save Exercise'}
-    </button>
-  </div>
+    <button type="submit" disabled={submitting} class="salo-btn-primary save">Save</button>
+  </form>
 </ModalSheet>
+
+<style>
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .salo-input,
+  .salo-select {
+    min-height: 44px;
+  }
+
+  .estimate {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: var(--r-well);
+    border: 1px solid var(--hair);
+    background: var(--well);
+  }
+
+  .estimate-label {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .estimate-value {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--cream);
+    white-space: nowrap;
+  }
+
+  .advanced {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 4px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .advanced:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
+  }
+
+  .chevron {
+    display: inline-grid;
+    transition: transform var(--ease-snappy);
+  }
+
+  .chevron.open {
+    transform: rotate(180deg);
+  }
+
+  .save {
+    width: 100%;
+    min-height: 44px;
+  }
+</style>

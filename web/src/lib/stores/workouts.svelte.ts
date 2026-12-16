@@ -7,6 +7,7 @@ import { applyLocalReward } from '../localRpg';
 import { enqueueSyncOp, getKvCache, getQueueCount, saveKvCache } from '../offline';
 import { cancelRestNotification, scheduleRestNotification } from '../restNotify';
 import { salo } from '../state.svelte';
+import type { ExerciseEntryDto } from '../types';
 import type {
   DayPlanDto,
   LocalOverride,
@@ -16,15 +17,19 @@ import type {
   RoutineExerciseInput,
   SessionExerciseDto,
   SessionExerciseInput,
+  SessionSummaryDto,
   WeightChangeDto,
   WorkoutDayResponse,
+  WorkoutHistoryResponse,
 } from '../types/workouts';
-import { todayIsoDate } from '../units';
+import { formatFriendlyDate, shiftIsoDate, todayIsoDate } from '../units';
 import {
   clampExercise,
   clampSet,
+  cleanHistory,
   cleanName,
   localWeightChanges,
+  mergeHistory,
   planStatus,
   previewFromRoutine,
   resolvePlanLocal,
@@ -43,6 +48,7 @@ type ExercisePatch = Partial<
   Pick<SessionExerciseDto, 'name' | 'target_sets' | 'target_reps' | 'weight_kg' | 'rest_sec'>
 >;
 type RoutinePatch = { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] };
+type LogLists = { sessions: SessionSummaryDto[]; cardio: ExerciseEntryDto[] };
 
 /** Deletes wait this long behind their Undo toast (the toast shows for 5 s). */
 const UNDO_MS = 5100;
@@ -79,6 +85,11 @@ class WorkoutStore {
   loading = $state(false);
   /** The running or just-finished rest timer; null when idle. */
   rest = $state<RestTimer | null>(null);
+  /** The Log as shown: the server's history with this device's changes over it; null until read. */
+  history = $state<WorkoutHistoryResponse | null>(null);
+  /** The earliest date the Log has read. */
+  historyFrom = $state<string | null>(null);
+  historyLoading = $state(false);
 
   /** Every day loaded or changed this session, by date: what the reducers read. */
   private days = new Map<string, WorkoutDayResponse>();
@@ -94,6 +105,18 @@ class WorkoutStore {
   private deferred = new Map<number, { timer: ReturnType<typeof setTimeout>; commit: () => void }>();
   private deferredSeq = 0;
   private listening = false;
+  /** The Log as the server last sent it (plus cardio logged here); cached in IndexedDB. */
+  private serverHistory: LogLists | null = null;
+  /** The server's history has been read: the IndexedDB copy is older and no longer wanted. */
+  private historyFetched = false;
+  /** Dates whose session changed here since the server's history was read. */
+  private dirtyDates = new Set<string>();
+  /** Deleted here: kept out of the Log even when a cached or older server copy still lists them. */
+  private deletedSessions = new Set<string>();
+  private deletedCardio = new Set<string>();
+  /** Bumped by every Log change made here, so a history fetched meanwhile never replaces it. */
+  private historyEdits = 0;
+  private historySeq = 0;
 
   private get user(): string {
     return salo.user?.id ?? 'anon';
@@ -109,6 +132,10 @@ class WorkoutStore {
 
   private get overridesKey(): string {
     return `workout_overrides:${this.user}`;
+  }
+
+  private get historyKey(): string {
+    return `workout_history:${this.user}`;
   }
 
   // --- Loading -------------------------------------------------------------------
@@ -150,6 +177,14 @@ class WorkoutStore {
     this.focus = 0;
     this.weightPrompt = null;
     this.loading = false;
+    this.history = null;
+    this.historyFrom = null;
+    this.historyLoading = false;
+    this.serverHistory = null;
+    this.historyFetched = false;
+    this.dirtyDates.clear();
+    this.deletedSessions.clear();
+    this.deletedCardio.clear();
     this.skipRest();
   }
 
@@ -217,7 +252,11 @@ class WorkoutStore {
 
   /** The sync queue drained: the server's copy is the truth again. */
   async afterSync(): Promise<void> {
-    await Promise.all([this.load(this.date), this.loadRoutines()]);
+    await Promise.all([
+      this.load(this.date),
+      this.loadRoutines(),
+      this.subTab === 'log' ? this.loadHistory() : undefined,
+    ]);
   }
 
   async planFor(date: string): Promise<DayPlanDto> {
@@ -300,6 +339,7 @@ class WorkoutStore {
     const change = reduce.deleteSet(day, setId);
     if (change.ops.length === 0) return;
     this.edits += 1;
+    this.dirtyDates.add(date);
     this.putDay(change.day);
     this.defer('Set removed', change.ops, () => {
       const now = this.days.get(date);
@@ -380,6 +420,7 @@ class WorkoutStore {
     const removed = day.session!.exercises[index];
     const change = reduce.removeExercise(day, index, newId, nowIso());
     this.edits += 1;
+    this.dirtyDates.add(date);
     this.putDay(change.day);
     this.defer(`Removed ${removed.name}`, change.ops, () => {
       const now = this.days.get(date);
@@ -571,6 +612,237 @@ class WorkoutStore {
     this.queue([op]);
   }
 
+  // --- Log ------------------------------------------------------------------------------
+
+  /**
+   * Shows the cached Log at once, then reads the server's (the 90 days to today, or with `extend`
+   * the 90 days before `historyFrom`) only while nothing local waits to sync.
+   */
+  async loadHistory(extend = false): Promise<void> {
+    const generation = this.generation;
+    const seq = ++this.historySeq;
+    if (this.serverHistory === null) {
+      const cached = cleanHistory(await getKvCache<unknown>(this.historyKey));
+      if (generation !== this.generation) return;
+      if (cached && !this.historyFetched) {
+        // Cardio logged while the cache was being read stays in front of it.
+        const meanwhile = this.serverHistory as LogLists | null;
+        const added = meanwhile?.cardio ?? [];
+        const ids = new Set(added.map((c) => c.id));
+        this.serverHistory = {
+          sessions: meanwhile?.sessions.length ? meanwhile.sessions : cached.sessions,
+          cardio: [...added, ...cached.cardio.filter((c) => !ids.has(c.id))],
+        };
+        if (cached.from && (this.historyFrom === null || cached.from < this.historyFrom)) {
+          this.historyFrom = cached.from;
+        }
+      }
+    }
+    if (await this.hasLocalWork()) {
+      if (generation !== this.generation) return;
+      // The cache may predate sets logged here in an earlier app session: lay every known day over it.
+      for (const [date, day] of this.days) if (day.session) this.dirtyDates.add(date);
+      this.serverHistory ??= { sessions: [], cardio: [] };
+      this.showHistory();
+      if (extend) salo.toast('Earlier history loads once your changes sync');
+      return;
+    }
+
+    const today = todayIsoDate();
+    const windowFrom = shiftIsoDate(today, -89);
+    const base = this.historyFrom && this.historyFrom < windowFrom ? this.historyFrom : windowFrom;
+    const range = extend
+      ? { from: shiftIsoDate(base, -90), to: shiftIsoDate(base, -1) }
+      : { from: windowFrom, to: today };
+    const edits = this.edits;
+    const historyEdits = this.historyEdits;
+    this.showHistory();
+    if (seq === this.historySeq) this.historyLoading = true;
+    try {
+      const fresh = await workoutsApi.getHistory({ ...range, today });
+      if (generation !== this.generation) return;
+      if (this.historyEdits !== historyEdits) {
+        // Changed here meanwhile, so this copy may be stale; the next sync reads it again.
+        this.showHistory();
+        return;
+      }
+      const old = this.serverHistory ?? { sessions: [], cardio: [] };
+      const outside = (date: string) => date < range.from || date > range.to;
+      this.serverHistory = {
+        sessions: [...fresh.sessions, ...old.sessions.filter((s) => outside(s.date))],
+        cardio: [...fresh.cardio, ...old.cardio.filter((c) => outside(c.logged_date))],
+      };
+      this.historyFetched = true;
+      if (this.historyFrom === null || range.from < this.historyFrom) this.historyFrom = range.from;
+      // The server holds every change made before the request: only later ones need laying over.
+      if (!extend && this.edits === edits) this.dirtyDates.clear();
+      this.saveHistory();
+    } catch {
+      if (generation !== this.generation) return;
+      // Offline with nothing cached: an empty Log, not an endless "Loading".
+      this.serverHistory ??= { sessions: [], cardio: [] };
+      if (extend) salo.toast('Could not load earlier history');
+    } finally {
+      if (seq === this.historySeq) this.historyLoading = false;
+    }
+    this.showHistory();
+  }
+
+  /** The day for a date: from memory or the cache, else the server, else the local routines. */
+  async dayFor(date: string): Promise<WorkoutDayResponse> {
+    const generation = this.generation;
+    const known = this.days.get(date);
+    if (known) return known;
+    const stored = await getKvCache<WorkoutDayResponse>(this.dayKey(date));
+    if (stored) {
+      const cached = this.fromCache(stored);
+      if (generation === this.generation && !this.days.has(date)) this.days.set(date, cached);
+      return this.days.get(date) ?? cached;
+    }
+    if (!(await this.hasLocalWork())) {
+      const edits = this.edits;
+      try {
+        const fresh = await workoutsApi.getDay(date);
+        if (generation === this.generation && this.edits === edits) {
+          this.recordPlan(fresh.plan);
+          this.putDay(fresh);
+        }
+        return fresh;
+      } catch {
+        // Offline: resolve locally.
+      }
+    }
+    return this.days.get(date) ?? this.localDay(date);
+  }
+
+  /**
+   * Removed from the Log (and from its day) at once; `delete_session` is queued after the Undo
+   * window. Undo puts the day back as it was, unless a new session started there meanwhile.
+   */
+  deleteSession(date: string, sessionId: string): void {
+    if (this.deletedSessions.has(sessionId)) return;
+    const summary = this.history?.sessions.find((s) => s.id === sessionId);
+    const known = this.days.get(date)?.session;
+    const name = known?.id === sessionId ? known.routine_name : summary?.routine_name;
+    const user = this.user;
+    this.historyEdits += 1;
+    this.deletedSessions.add(sessionId);
+    const restoreDay = this.dropSessionFromDay(date, sessionId);
+    this.showHistory();
+
+    const ops: QueuedOp[] = [{ op: 'delete_session', payload: { id: sessionId } }];
+    this.defer(
+      `Deleted ${name ?? 'session'} · ${formatFriendlyDate(date, todayIsoDate())}`,
+      ops,
+      () => {
+        this.historyEdits += 1;
+        this.deletedSessions.delete(sessionId);
+        restoreDay();
+        this.showHistory();
+      },
+      () => {
+        // A sign-out flushes this before the reset: the next user's cache is not touched.
+        if (!this.serverHistory || this.user !== user) return;
+        this.serverHistory = {
+          ...this.serverHistory,
+          sessions: this.serverHistory.sessions.filter((s) => s.id !== sessionId),
+        };
+        this.saveHistory();
+      },
+    );
+  }
+
+  /** Cardio just logged from the Log, shown before the server lists it. */
+  addCardioLocal(e: ExerciseEntryDto): void {
+    this.historyEdits += 1;
+    const old = this.serverHistory ?? { sessions: [], cardio: [] };
+    this.serverHistory = { ...old, cardio: [e, ...old.cardio.filter((c) => c.id !== e.id)] };
+    this.saveHistory();
+    this.showHistory();
+  }
+
+  /** Removed from the Log at once; deleted (feeding the Diet budget too) after the Undo window. */
+  deleteCardio(e: ExerciseEntryDto): void {
+    if (this.deletedCardio.has(e.id)) return;
+    const user = this.user;
+    this.historyEdits += 1;
+    this.deletedCardio.add(e.id);
+    this.showHistory();
+    this.defer(
+      `Deleted ${e.activity_name}`,
+      [],
+      () => {
+        this.historyEdits += 1;
+        this.deletedCardio.delete(e.id);
+        this.showHistory();
+      },
+      () => {
+        salo.deleteExerciseEntryLocal(e);
+        if (!this.serverHistory || this.user !== user) return;
+        this.serverHistory = {
+          ...this.serverHistory,
+          cardio: this.serverHistory.cardio.filter((c) => c.id !== e.id),
+        };
+        this.saveHistory();
+      },
+    );
+  }
+
+  /**
+   * The session leaves its day (in memory, else in the cache), which then shows its plan again.
+   * Returns the undo: the day as it was, unless a new session started there meanwhile.
+   */
+  private dropSessionFromDay(date: string, sessionId: string): () => void {
+    const strip = (day: WorkoutDayResponse) =>
+      this.replan(reduce.deleteSession(day, []).day, false);
+    const generation = this.generation;
+    const known = this.days.get(date);
+    if (known) {
+      if (known.session?.id !== sessionId) return () => {};
+      this.edits += 1;
+      this.putDay(strip(known));
+      return () => {
+        const now = this.days.get(date);
+        if (generation !== this.generation || !now || now.session) return;
+        this.edits += 1;
+        this.putDay(known);
+      };
+    }
+    let stored: WorkoutDayResponse | undefined;
+    const patched = getKvCache<WorkoutDayResponse>(this.dayKey(date)).then(async (day) => {
+      if (generation !== this.generation || this.days.has(date)) return;
+      if (day?.session?.id !== sessionId || !this.deletedSessions.has(sessionId)) return;
+      stored = day;
+      await saveKvCache(this.dayKey(date), strip(this.fromCache(day)));
+    });
+    return () => {
+      void patched.then(() => {
+        if (!stored || generation !== this.generation || this.days.has(date)) return;
+        void saveKvCache(this.dayKey(date), stored);
+      });
+    };
+  }
+
+  private showHistory() {
+    const server = this.serverHistory;
+    if (!server) return;
+    const from = this.historyFrom;
+    const today = todayIsoDate();
+    const local = [...this.dirtyDates]
+      .filter((d) => (from === null || d >= from) && d <= today)
+      .map((d) => this.days.get(d))
+      .filter((d): d is WorkoutDayResponse => d !== undefined);
+    this.history = {
+      sessions: mergeHistory(server.sessions, local, [...this.deletedSessions]),
+      cardio: server.cardio.filter((c) => !this.deletedCardio.has(c.id)),
+    };
+  }
+
+  private saveHistory() {
+    if (!this.serverHistory) return;
+    void saveKvCache(this.historyKey, { ...this.serverHistory, from: this.historyFrom });
+  }
+
   // --- Internals ------------------------------------------------------------------------
 
   private current(): WorkoutDayResponse | null {
@@ -594,12 +866,14 @@ class WorkoutStore {
       if (this.focus >= count) this.focus = Math.max(0, count - 1);
     }
     if (persist) void saveKvCache(this.dayKey(date), day);
+    if (this.dirtyDates.has(date)) this.showHistory();
   }
 
   /** Applies a reducer's result; false when it changed nothing. */
   private commitDay(change: reduce.DayChange): boolean {
     if (change.ops.length === 0) return false;
     this.edits += 1;
+    this.dirtyDates.add(change.day.plan.date);
     this.putDay(change.day);
     this.queue(change.ops);
     return true;
@@ -735,8 +1009,11 @@ class WorkoutStore {
     });
   }
 
-  /** The change is applied already; its ops are queued after the Undo window unless Undo runs. */
-  private defer(msg: string, ops: QueuedOp[], undo: () => void) {
+  /**
+   * The change is applied already; its ops are queued (and `onCommit` runs) after the Undo window
+   * unless Undo runs.
+   */
+  private defer(msg: string, ops: QueuedOp[], undo: () => void, onCommit?: () => void) {
     const key = ++this.deferredSeq;
     const commit = () => {
       const entry = this.deferred.get(key);
@@ -744,6 +1021,7 @@ class WorkoutStore {
       clearTimeout(entry.timer);
       this.deferred.delete(key);
       this.queue(ops);
+      onCommit?.();
     };
     this.deferred.set(key, { timer: setTimeout(commit, UNDO_MS), commit });
     salo.toast(msg, {

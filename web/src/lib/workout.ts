@@ -9,8 +9,12 @@ import type {
   RoutineExerciseInput,
   SessionDto,
   SessionExerciseDto,
+  SessionStatus,
+  SessionSummaryDto,
   WeightChangeDto,
+  WorkoutDayResponse,
 } from './types/workouts.ts';
+import type { ExerciseEntryDto } from './types.ts';
 
 /** The server's bounds (workouts.rs `validate_exercise_fields`, sessions.rs `validate_set_fields`). */
 export const WORKOUT_LIMITS = {
@@ -456,4 +460,126 @@ export function routinePatch(
     });
   if (!same) patch.exercises = draft.exercises;
   return patch;
+}
+
+// --- Log ---------------------------------------------------------------------------------
+
+/** Σ weight × reps over every logged set, in kg (the server's `volume_kg`). */
+export function sessionVolumeKg(s: SessionDto): number {
+  return s.exercises.reduce(
+    (sum, e) => sum + e.sets.reduce((v, set) => v + set.weight_kg * set.reps, 0),
+    0,
+  );
+}
+
+export function setCount(s: SessionDto): number {
+  return s.exercises.reduce((n, e) => n + e.sets.length, 0);
+}
+
+/**
+ * The server's summaries with this device's sessions laid over them: a local day with a session
+ * replaces the summary on its date, sessions in `deletedIds` are dropped, newest date first.
+ */
+export function mergeHistory(
+  server: SessionSummaryDto[],
+  localDays: WorkoutDayResponse[],
+  deletedIds: string[],
+): SessionSummaryDto[] {
+  const deleted = new Set(deletedIds);
+  const byDate = new Map<string, SessionSummaryDto>();
+  for (const day of localDays) {
+    const s = day.session;
+    if (!s || deleted.has(s.id)) continue;
+    const date = day.plan.date;
+    byDate.set(date, {
+      id: s.id,
+      date,
+      routine_name: s.routine_name,
+      status: s.status,
+      set_count: setCount(s),
+      volume_kg: sessionVolumeKg(s),
+    });
+  }
+  const kept = server.filter((s) => !deleted.has(s.id) && !byDate.has(s.date));
+  return [...kept, ...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+export type LogRow =
+  | { kind: 'session'; date: string; item: SessionSummaryDto }
+  | { kind: 'cardio'; date: string; item: ExerciseEntryDto };
+
+/** One list, newest date first; on a shared date the session comes before the cardio. */
+export function historyRows(sessions: SessionSummaryDto[], cardio: ExerciseEntryDto[]): LogRow[] {
+  const rows: LogRow[] = [
+    ...sessions.map((item): LogRow => ({ kind: 'session', date: item.date, item })),
+    ...cardio.map((item): LogRow => ({ kind: 'cardio', date: item.logged_date, item })),
+  ];
+  // Stable, so each kind keeps the order it came in.
+  return rows.sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return a.kind === b.kind ? 0 : a.kind === 'session' ? -1 : 1;
+  });
+}
+
+export function sessionStatusLabel(s: SessionStatus): 'Done' | 'Active' | 'Not started' {
+  if (s === 'done') return 'Done';
+  if (s === 'in_progress') return 'Active';
+  return 'Not started';
+}
+
+/** A session's volume in the user's unit, in whole units with grouping: `12,500 kg`. */
+export function formatVolume(kg: number, imperial: boolean): string {
+  const v = Math.round(imperial ? kg * LB_PER_KG : kg);
+  return `${(v === 0 ? 0 : v).toLocaleString()} ${imperial ? 'lb' : 'kg'}`;
+}
+
+const SESSION_STATUSES: readonly SessionStatus[] = ['not_started', 'in_progress', 'done', 'rest'];
+
+const finiteOr = (v: unknown, fallback: number) => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : fallback;
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/**
+ * The cached Log, read back from IndexedDB: rows without an id or a date are dropped, and fields
+ * an older build or a damaged cache left out get safe values. Null unless it holds both lists.
+ */
+export function cleanHistory(raw: unknown): {
+  sessions: SessionSummaryDto[];
+  cardio: ExerciseEntryDto[];
+  from: string | null;
+} | null {
+  if (!isRecord(raw) || !Array.isArray(raw.sessions) || !Array.isArray(raw.cardio)) return null;
+  const sessions: SessionSummaryDto[] = [];
+  for (const s of raw.sessions) {
+    if (!isRecord(s) || typeof s.id !== 'string' || typeof s.date !== 'string') continue;
+    sessions.push({
+      id: s.id,
+      date: s.date,
+      routine_name: typeof s.routine_name === 'string' && s.routine_name ? s.routine_name : 'Workout',
+      status: SESSION_STATUSES.includes(s.status as SessionStatus)
+        ? (s.status as SessionStatus)
+        : 'not_started',
+      set_count: finiteOr(s.set_count, 0),
+      volume_kg: finiteOr(s.volume_kg, 0),
+    });
+  }
+  const cardio: ExerciseEntryDto[] = [];
+  for (const e of raw.cardio) {
+    if (!isRecord(e) || typeof e.id !== 'string' || typeof e.logged_date !== 'string') continue;
+    const met = finiteOr(e.met_value, Number.NaN);
+    cardio.push({
+      id: e.id,
+      client_uuid: typeof e.client_uuid === 'string' ? e.client_uuid : null,
+      logged_date: e.logged_date,
+      activity_name: typeof e.activity_name === 'string' && e.activity_name ? e.activity_name : 'Cardio',
+      met_value: Number.isNaN(met) ? null : met,
+      duration_min: finiteOr(e.duration_min, 0),
+      calories_burned: finiteOr(e.calories_burned, 0),
+    });
+  }
+  const from = typeof raw.from === 'string' ? raw.from : null;
+  return { sessions, cardio, from };
 }
