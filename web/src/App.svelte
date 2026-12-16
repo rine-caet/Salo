@@ -8,11 +8,11 @@
   import FoodPickerModal from './components/FoodPickerModal.svelte';
   import HeroStudioView from './components/HeroStudioView.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
-  import ProfileView from './components/ProfileView.svelte';
   import ProgressView from './components/ProgressView.svelte';
   import QuestEditorModal from './components/QuestEditorModal.svelte';
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
+  import SettingsView from './components/SettingsView.svelte';
   import TasksView from './components/TasksView.svelte';
   import WorkoutInterim from './components/WorkoutInterim.svelte';
   import DateSwitcher from './components/ui/DateSwitcher.svelte';
@@ -278,7 +278,7 @@
       {:else if salo.activeTab === 'hero'}
         <HeroStudioView />
       {:else}
-        <ProfileView />
+        <SettingsView />
       {/if}
     </main>
 

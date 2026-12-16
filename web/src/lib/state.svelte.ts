@@ -40,6 +40,7 @@ import type {
   ExerciseEntryDto,
   HabitDto,
   HabitPolarity,
+  HealthResponse,
   HeroProfileDto,
   NutritionTargets,
   PixelShopItem,
@@ -80,6 +81,9 @@ class SaloStore {
   refreshVersion = $state(0);
   online = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
   queuedCount = $state(0);
+  // From the last successful health response; null until one arrives (0.1.x servers send no level).
+  serverVersion = $state<string | null>(null);
+  serverApiLevel = $state<number | null>(null);
   // Appearance and Body preferences: the device copy applies at once; the server's copy
   // replaces it after login unless a local change is still queued.
   preferences = $state<PreferencesDto>(
@@ -111,6 +115,7 @@ class SaloStore {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 5000;
   private preferenceEdits = 0;
+  private profileSaves: Promise<unknown> = Promise.resolve();
 
   setTab(t: TabId) {
     this.activeTab = coerceTab(t, this.nutritionOnly);
@@ -198,13 +203,7 @@ class SaloStore {
       return;
     }
 
-    try {
-      const h = await api.health();
-      this.hasUsers = h.has_users;
-      this.online = true;
-    } catch {
-      this.online = false;
-    }
+    await this.checkHealth();
 
     const session = getStoredSession();
     if (session.accessToken && session.user) {
@@ -219,9 +218,47 @@ class SaloStore {
     const h = await api.testServer(rawUrl);
     setServerUrl(rawUrl);
     this.hasUsers = h.has_users;
+    this.noteServerHealth(h);
     this.online = true;
     this.needsServerSetup = false;
     return h;
+  }
+
+  private noteServerHealth(h: HealthResponse) {
+    this.serverVersion = h.version;
+    this.serverApiLevel = h.api_level ?? null;
+  }
+
+  /** Asks the server for its health; false when it cannot be reached. */
+  async checkHealth(): Promise<boolean> {
+    try {
+      const h = await api.health();
+      this.hasUsers = h.has_users;
+      this.noteServerHealth(h);
+      this.online = true;
+      return true;
+    } catch {
+      this.online = false;
+      return false;
+    }
+  }
+
+  /**
+   * Sends the profile with `patch` applied and takes the server's profile and targets.
+   * Saves run one at a time, each on top of the last result, so quick edits do not undo
+   * each other. Needs the server; a failure throws and leaves the profile as it was.
+   */
+  saveProfile(patch: Partial<ProfileDto>): Promise<void> {
+    const run = async () => {
+      if (!this.profile) return;
+      const res = await api.putProfile({ ...this.profile, ...patch });
+      this.profile = res.profile;
+      this.targets = res.targets;
+      localStorage.setItem('salo_cached_profile', JSON.stringify(res));
+    };
+    const next = this.profileSaves.then(run);
+    this.profileSaves = next.catch(() => {});
+    return next;
   }
 
   private hydrateFromCacheOnly() {

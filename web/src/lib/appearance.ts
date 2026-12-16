@@ -1,6 +1,6 @@
 // Pure helpers for the app shell's appearance and navigation. Type-only imports, no DOM.
 
-import type { LightMode } from './light';
+import type { LightMode, Phase } from './light';
 import type { PreferencesDto } from './types';
 
 export type TabId = 'workout' | 'diet' | 'weight' | 'plan' | 'hero' | 'settings';
@@ -22,6 +22,18 @@ export function migrateLegacyAppearance(legacyTheme: string | null): 'auto' | 's
 export function coerceTab(saved: string | null, nutritionOnly: boolean): TabId {
   const found = navTabs(nutritionOnly).find((t) => t === saved);
   return found ?? 'diet';
+}
+
+const PHASE_LABELS: Record<Phase, string> = {
+  dawn: 'Dawn 05:00–08:59',
+  day: 'Day 09:00–16:59',
+  dusk: 'Dusk 17:00–20:59',
+  night: 'Night 21:00–04:59',
+};
+
+/** A phase with its anchor times (spec 6.3), as Settings › Appearance shows it. */
+export function phaseLabel(p: Phase): string {
+  return PHASE_LABELS[p];
 }
 
 const LIGHT_MODES: readonly LightMode[] = ['auto', 'dawn', 'day', 'dusk', 'night', 'sandstone'];
