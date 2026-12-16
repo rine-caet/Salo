@@ -107,6 +107,20 @@ test('text_tokens_reach_4_5_on_every_surface', () => {
   assert.deepEqual(failures, []);
 });
 
+// The Hero recap tiles (RecapSheet) colour the workout and the boss damage with the accent inks
+// on a well inside the sheet's card.
+test('accent_inks_reach_4_5_on_the_well_on_card', () => {
+  const failures: string[] = [];
+  for (const [mode, tokens] of MODES) {
+    const bg = surfaces(mode, tokens)['well on card'];
+    for (const role of ['--sage-ink', '--teal-ink', '--terra-ink']) {
+      const ratio = contrastRatio(colour(tokens[role], tokens).rgb, bg);
+      if (ratio < 4.5) failures.push(`${mode} ${role}: ${ratio.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
 test('light_text_on_buttons_reaches_4_5', () => {
   const failures: string[] = [];
   for (const [mode, tokens] of MODES) {

@@ -116,7 +116,6 @@
 
   .act {
     align-self: center;
-    min-height: 44px;
   }
 
   .act:focus-visible {
@@ -126,6 +125,5 @@
 
   .save {
     width: 100%;
-    min-height: 44px;
   }
 </style>

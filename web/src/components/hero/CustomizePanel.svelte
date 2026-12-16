@@ -241,7 +241,8 @@
     outline-offset: 2px;
   }
 
-  /* Ghost pill: 36px tall, 44px hit area; the 8px gaps keep neighbouring hit areas apart. */
+  /* Ghost pill: the shared secondary button's 44px height, narrower padding. `relative` holds
+     the Custom pill's hidden colour input. */
   .pill {
     position: relative;
     display: inline-flex;
@@ -249,16 +250,9 @@
     justify-content: center;
     gap: 6px;
     min-width: 44px;
-    min-height: 36px;
     max-width: 100%;
     padding: 0 12px;
     color: var(--muted);
-  }
-
-  .pill::after {
-    content: '';
-    position: absolute;
-    inset: -5px -1px;
   }
 
   .pill:focus-visible,
@@ -288,7 +282,6 @@
 
   .save {
     width: 100%;
-    min-height: 44px;
     margin-top: 4px;
   }
 </style>

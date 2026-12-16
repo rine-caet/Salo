@@ -7,6 +7,7 @@
     NOTE_MAX_CHARS,
     canClaimHearth,
     formatKcal,
+    formatXpEarned,
     isHearthClaimed,
     noteLength,
     workoutLabel,
@@ -134,7 +135,7 @@
       </div>
       <div class="tile wide">
         <div class="tile-label">XP earned</div>
-        <div class="tile-value tabular">{recap ? `+${recap.xp_earned} XP` : EMPTY}</div>
+        <div class="tile-value tabular">{recap ? formatXpEarned(recap.xp_earned) : EMPTY}</div>
       </div>
     </div>
 
@@ -234,10 +235,11 @@
     justify-content: center;
     gap: 6px;
     width: 100%;
-    min-height: 44px;
   }
 
+  /* The amber pillow is not a shared button, so it sets its own 44px. */
   .hearth {
+    min-height: 44px;
     padding: 10px;
     border: none;
     border-radius: 999px;

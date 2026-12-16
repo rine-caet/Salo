@@ -87,6 +87,7 @@
       value={filter}
       onChange={(v) => (filter = v as Filter)}
       ariaLabel="Gear slot"
+      perRow={3}
     />
   </div>
 
@@ -172,12 +173,6 @@
     min-width: 0;
   }
 
-  /* Five options in a 296px card at 360px: the shared 8px side padding would cut "Outfits" to
-     "Outfi…", so this one control uses 4px. The labels stay centred, so it looks the same. */
-  .filter :global(.seg) {
-    padding-inline: 4px;
-  }
-
   .empty {
     margin: 8px 0 0;
     font-size: 13px;
@@ -257,22 +252,14 @@
     white-space: nowrap;
   }
 
-  /* Ghost pill: 36px tall, 44px hit area. */
+  /* Ghost pill: the shared secondary button's 44px height, narrower padding. */
   .pill {
-    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: 44px;
-    min-height: 36px;
     padding: 0 12px;
     white-space: nowrap;
-  }
-
-  .pill::after {
-    content: '';
-    position: absolute;
-    inset: -5px -1px;
   }
 
   .pill:focus-visible {
