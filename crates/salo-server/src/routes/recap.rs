@@ -13,7 +13,7 @@ use crate::ledger;
 use crate::routes::consistency::load_day_facts;
 use crate::routes::diary::{day_food_and_goal, load_targets_for_date, validate_iso_date};
 use crate::routes::profile::load_profile;
-use crate::routes::quests::today_iso;
+use crate::routes::workouts::{resolve_today, TodayQuery};
 use crate::AppState;
 
 const NOTE_MAX_CHARS: usize = 280;
@@ -66,11 +66,6 @@ pub struct BossQuery {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct TodayQuery {
-    pub today: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct UpdateRecapRequest {
     pub note: Option<String>,
 }
@@ -80,23 +75,13 @@ pub struct HearthRequest {
     pub today: Option<String>,
 }
 
-pub(crate) fn resolve_today(today: Option<String>) -> AppResult<String> {
-    match today {
-        Some(t) => {
-            validate_iso_date(&t)?;
-            Ok(t)
-        }
-        None => Ok(today_iso()),
-    }
-}
-
 /// `GET /api/v1/hero/boss?date=`
 pub async fn get_boss(
     State(state): State<AppState>,
     user: AuthUser,
     Query(q): Query<BossQuery>,
 ) -> AppResult<Json<BossStatusDto>> {
-    let date = resolve_today(q.date)?;
+    let date = resolve_today(q.date.as_deref())?;
     Ok(Json(boss_status(&state.pool, &user.user_id, &date).await?))
 }
 
@@ -105,9 +90,14 @@ async fn boss_status(pool: &SqlitePool, user_id: &str, date: &str) -> AppResult<
         .ok_or_else(|| AppError::BadRequest(format!("invalid date '{date}'")))?;
     let (boss_key, max_hp, defeated_at) =
         ledger::ensure_week_boss(pool, user_id, &week_start).await?;
-    let damage = ledger::week_damage(pool, user_id, &week_start)
-        .await?
-        .min(max_hp);
+    // A defeated boss stays at 0 HP even when a later reversal lowers the week's damage.
+    let damage = if defeated_at.is_some() {
+        max_hp
+    } else {
+        ledger::week_damage(pool, user_id, &week_start)
+            .await?
+            .min(max_hp)
+    };
     let boss = BOSS_ROSTER
         .iter()
         .find(|b| b.key == boss_key)
@@ -160,7 +150,7 @@ pub async fn get_recap(
     Query(q): Query<TodayQuery>,
 ) -> AppResult<Json<RecapDto>> {
     validate_iso_date(&date)?;
-    let today = resolve_today(q.today)?;
+    let today = resolve_today(q.today.as_deref())?;
     Ok(Json(
         build_recap(&state.pool, &user.user_id, &date, &today).await?,
     ))
@@ -240,7 +230,7 @@ pub async fn put_recap(
     Query(q): Query<TodayQuery>,
     Json(req): Json<UpdateRecapRequest>,
 ) -> AppResult<Json<RecapDto>> {
-    let today = resolve_today(q.today)?;
+    let today = resolve_today(q.today.as_deref())?;
     put_recap_note_internal(&state.pool, &user.user_id, &date, req.note).await?;
     Ok(Json(
         build_recap(&state.pool, &user.user_id, &date, &today).await?,
@@ -288,7 +278,7 @@ pub async fn post_hearth(
     body: Option<Json<HearthRequest>>,
 ) -> AppResult<Json<HearthResponse>> {
     let today = body.and_then(|Json(b)| b.today).or(q.today);
-    let today = resolve_today(today)?;
+    let today = resolve_today(today.as_deref())?;
     Ok(Json(
         claim_hearth_internal(&state.pool, &user.user_id, &date, &today).await?,
     ))

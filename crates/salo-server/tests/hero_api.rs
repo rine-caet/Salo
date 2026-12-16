@@ -409,3 +409,44 @@ async fn recap_budget_matches_diary_summary_with_exercise() {
     assert_eq!(recap["target_kcal"], summary["effective_goal_kcal"]);
     assert!(recap["target_kcal"].as_f64().unwrap() > 250.0);
 }
+
+#[tokio::test]
+async fn blank_today_means_the_server_date() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    for uri in [
+        format!("/api/v1/hero/recap/{DATE}?today="),
+        "/api/v1/hero/boss?date=".to_string(),
+    ] {
+        let (status, body) = srv.req(Method::GET, &uri, Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn defeated_boss_stays_defeated_after_a_reversal() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    let mut ids = Vec::new();
+    for _ in 0..34 {
+        let id = create_task(&srv, &token, "todo").await;
+        toggle(&srv, &token, &id).await;
+        ids.push(id);
+    }
+    assert!(!boss(&srv, &token).await["defeated_at"].is_null());
+
+    // Undoing two to-dos lowers the week's summed damage below the boss's HP.
+    for id in &ids[..2] {
+        srv.json(
+            Method::POST,
+            &format!("/api/v1/tasks/{id}/toggle"),
+            Some(&token),
+            Some(json!({ "date": DATE, "completed": false })),
+        )
+        .await;
+    }
+    let b = boss(&srv, &token).await;
+    assert!(!b["defeated_at"].is_null(), "{b}");
+    assert_eq!(b["damage"], b["max_hp"], "{b}");
+    assert_eq!(b["hp_remaining"], 0, "{b}");
+}

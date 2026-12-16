@@ -36,8 +36,7 @@ use crate::routes::quests::{
     CreateTaskRequest, ScoreHabitRequest, ToggleTaskRequest, UpdateHabitRequest, UpdateTaskRequest,
 };
 use crate::routes::recap::{
-    claim_hearth_internal, put_recap_note_internal, resolve_today, HearthRequest,
-    UpdateRecapRequest,
+    claim_hearth_internal, put_recap_note_internal, HearthRequest, UpdateRecapRequest,
 };
 use crate::routes::sessions::{
     add_exercise_internal, complete_session_internal, delete_exercise_internal,
@@ -52,10 +51,9 @@ use crate::routes::weight::{
 };
 use crate::routes::workouts::{
     create_routine_internal, delete_override_internal, delete_routine_internal,
-    put_override_internal, reorder_routines_internal, retain_active_routine_ids,
-    swap_days_internal, update_routine_internal,
-    CreateRoutineRequest, DayOverrideRequest, ReorderRoutinesRequest, SwapDaysRequest,
-    UpdateRoutineRequest,
+    put_override_internal, reorder_routines_internal, resolve_today, retain_active_routine_ids,
+    swap_days_internal, update_routine_internal, CreateRoutineRequest, DayOverrideRequest,
+    ReorderRoutinesRequest, SwapDaysRequest, UpdateRoutineRequest,
 };
 use crate::AppState;
 
@@ -485,12 +483,12 @@ pub async fn sync_batch(
             SyncOperation::DeleteSet { id } => {
                 ignore_not_found(delete_set_internal(&state.pool, &auth.user_id, &id).await)
             }
-            SyncOperation::UpdateWeight { id, req } => ignore_not_found(
-                update_weight_internal(&state.pool, &auth.user_id, &id, req).await,
-            ),
-            SyncOperation::DeleteWeight { id } => ignore_not_found(
-                delete_weight_internal(&state.pool, &auth.user_id, &id).await,
-            ),
+            SyncOperation::UpdateWeight { id, req } => {
+                ignore_not_found(update_weight_internal(&state.pool, &auth.user_id, &id, req).await)
+            }
+            SyncOperation::DeleteWeight { id } => {
+                ignore_not_found(delete_weight_internal(&state.pool, &auth.user_id, &id).await)
+            }
             SyncOperation::CreateMilestone(req) => {
                 ignore_not_found(create_milestone_internal(&state.pool, &auth.user_id, req).await)
             }
@@ -512,7 +510,7 @@ pub async fn sync_batch(
             SyncOperation::SaveRecapNote { date, req } => ignore_not_found(
                 put_recap_note_internal(&state.pool, &auth.user_id, &date, req.note).await,
             ),
-            SyncOperation::ClaimHearth { date, req } => match resolve_today(req.today) {
+            SyncOperation::ClaimHearth { date, req } => match resolve_today(req.today.as_deref()) {
                 Ok(today) => ignore_not_found(
                     claim_hearth_internal(&state.pool, &auth.user_id, &date, &today).await,
                 ),
