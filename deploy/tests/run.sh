@@ -229,6 +229,16 @@ case_restore_truncated() {
   assert_restore_refused "$d" "$status"
 }
 
+case_restore_empty() {
+  local d status=0
+  d="$(new_case_dir restore_empty)"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  gzip -c /dev/null >"$d/data/backups/salo-20260101-000000.db.gz"
+  admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+  assert_restore_refused "$d" "$status"
+}
+
 case_restore_dir_with_wal() {
   local d
   d="$(new_case_dir restore_dir_with_wal)"
@@ -303,7 +313,7 @@ run_case backup_corrupt
 
 if unshare -r true 2>/dev/null; then
   for name in admin_backup_fallback_ok admin_backup_fallback_corrupt restore_ok restore_corrupt \
-    restore_truncated restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
+    restore_truncated restore_empty restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
     run_case "$name"
   done
 else

@@ -56,9 +56,14 @@ create_safety_backup() {
 # Output of the last db_integrity_ok run, for error messages.
 DB_INTEGRITY_RESULT=""
 
-# Returns 0 iff SQLite's integrity check of the database file "$1" prints exactly "ok".
+# Returns 0 iff the database file "$1" is non-empty and SQLite's integrity check of it
+# prints exactly "ok". An empty file would pass the check as an empty database.
 # -init /dev/null keeps a ~/.sqliterc from changing the output format.
 db_integrity_ok() {
+  if [[ ! -s "$1" ]]; then
+    DB_INTEGRITY_RESULT="The database file is missing or empty."
+    return 1
+  fi
   DB_INTEGRITY_RESULT="$(sqlite3 -init /dev/null "$1" 'PRAGMA integrity_check;' 2>/dev/null)" || return 1
   [[ "$DB_INTEGRITY_RESULT" == "ok" ]]
 }
