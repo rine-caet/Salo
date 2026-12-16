@@ -2,13 +2,15 @@
   // Log a weigh-in: the number in the user's unit, pre-filled from the latest weigh-in, four
   // nudges and the screen's one sage button. Also used by the (+) sheet, with its own date.
   import { salo } from '../../lib/state.svelte';
+  import { currentDay } from '../../lib/stores/today.svelte';
   import { weightStore } from '../../lib/stores/weight.svelte';
-  import { formatWeight, todayIsoDate } from '../../lib/units';
+  import { formatWeight } from '../../lib/units';
   import {
     applyNudge,
     dayLabel,
     displayToKg,
     kgToDisplay,
+    logDateFor,
     nudgesFor,
     weightBounds,
     weightInBounds,
@@ -20,8 +22,8 @@
   const imperial = $derived(salo.profile?.unit_system === 'imperial');
   const unit = $derived(imperial ? 'lb' : 'kg');
   const bounds = $derived(weightBounds(imperial));
-  const today = todayIsoDate();
-  const day = $derived(date ?? today);
+  const today = $derived(currentDay.value);
+  const day = $derived(logDateFor(date, today));
 
   /** The weight the field starts from, in kg: the latest weigh-in, else the profile's. */
   const baseKg = $derived(weightStore.latestKg ?? salo.profile?.current_weight_kg ?? null);
@@ -56,7 +58,8 @@
     }
     submitting = true;
     try {
-      weightStore.logWeight(kg, day);
+      // Today as of this tap: a tab left open overnight must not log onto yesterday.
+      weightStore.logWeight(kg, logDateFor(date, currentDay.refresh()));
       salo.toast(`Logged ${formatWeight(kg, imperial)}`);
       typed = null;
       onLogged?.();

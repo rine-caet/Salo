@@ -8,10 +8,12 @@ import {
   inRange,
   kgToDisplay,
   latestPerDate,
+  logDateFor,
   milestoneReached,
   movingAverage7,
   normalizeMilestones,
   normalizeWeightLogs,
+  noteOnDate,
   nudgesFor,
   toGoal,
   upsertLocalWeigh,
@@ -152,6 +154,27 @@ test('upsert_same_date_updates_latest', () => {
   assert.equal(last.client_uuid, 'u');
   assert.equal(last.logged_date, '2026-12-12');
   assert.equal(last.weight_kg, 73.5);
+});
+
+test('log_date_is_read_at_submit', () => {
+  // Mounted on the 16th, submitted after midnight: the weigh-in goes on the submit day.
+  const mountedOn = '2026-12-16';
+  const submittedOn = '2026-12-17';
+  assert.notEqual(logDateFor(undefined, submittedOn), mountedOn);
+  assert.equal(logDateFor(undefined, submittedOn), submittedOn);
+  // A caller's fixed date (the (+) sheet's) always wins.
+  assert.equal(logDateFor('2026-12-10', submittedOn), '2026-12-10');
+});
+
+test('relog_keeps_the_note', () => {
+  const noted = { ...log('b', '2026-12-11', 78), note: 'After coffee' };
+  const logs = [log('a', '2026-12-11', 75), noted];
+  assert.equal(noteOnDate(logs, '2026-12-11'), 'After coffee');
+  assert.equal(noteOnDate(logs, '2026-12-12'), null);
+  const same = upsertLocalWeigh(logs, '2026-12-11', 74, 'u');
+  assert.equal(same[1].weight_kg, 74);
+  assert.equal(same[1].note, 'After coffee');
+  assert.equal(upsertLocalWeigh(logs, '2026-12-12', 74, 'u')[2].note, null);
 });
 
 test('milestone_direction', () => {

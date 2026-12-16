@@ -3,16 +3,17 @@
   // before one-per-date) are listed so they can be deleted. Mounted per row.
   import { untrack } from 'svelte';
   import { salo } from '../../lib/state.svelte';
+  import { currentDay } from '../../lib/stores/today.svelte';
   import { weightStore } from '../../lib/stores/weight.svelte';
   import type { WeightPoint } from '../../lib/types/weight';
-  import { formatWeight, todayIsoDate } from '../../lib/units';
+  import { formatWeight } from '../../lib/units';
   import { dayLabel, displayToKg, kgToDisplay, weightBounds, weightInBounds } from '../../lib/weight';
   import ModalSheet from '../ModalSheet.svelte';
 
   let { point, onClose }: { point: WeightPoint; onClose: () => void } = $props();
 
   const uid = $props.id();
-  const today = todayIsoDate();
+  const today = $derived(currentDay.value);
   const imperial = $derived(salo.profile?.unit_system === 'imperial');
   const unit = $derived(imperial ? 'lb' : 'kg');
   const bounds = $derived(weightBounds(imperial));

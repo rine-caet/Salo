@@ -3,9 +3,10 @@
   // so the Body section mounts it with one line under the Goal weight row.
   import { onMount } from 'svelte';
   import { salo } from '../../lib/state.svelte';
+  import { currentDay } from '../../lib/stores/today.svelte';
   import { weightStore } from '../../lib/stores/weight.svelte';
   import type { MilestoneDto } from '../../lib/types/weight';
-  import { formatWeight, todayIsoDate } from '../../lib/units';
+  import { formatWeight } from '../../lib/units';
   import { dayLabel, milestoneReached } from '../../lib/weight';
   import Icon from '../ui/Icon.svelte';
   import MilestoneSheet from './MilestoneSheet.svelte';
@@ -13,7 +14,7 @@
   let sheetOpen = $state(false);
   let editing = $state<MilestoneDto | null>(null);
 
-  const today = todayIsoDate();
+  const today = $derived(currentDay.value);
   const imperial = $derived(salo.profile?.unit_system === 'imperial');
   const milestones = $derived(weightStore.shownMilestones);
 

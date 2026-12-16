@@ -125,8 +125,21 @@ export function applyNudge(value: number, step: number): number {
   return round1(value + step);
 }
 
+/** The date a weigh-in is logged on: the caller's fixed date, else today as read at submit
+ *  (never a date captured when the screen opened, which goes stale past midnight). */
+export function logDateFor(date: string | undefined, today: string): string {
+  return date ?? today;
+}
+
+/** The note on a date's latest weigh-in, which a re-log on that date carries over. */
+export function noteOnDate(logs: WeightLogDto[], date: string): string | null {
+  let note: string | null = null;
+  for (const l of logs) if (l.logged_date === date) note = l.note;
+  return note;
+}
+
 /** The server's one-weigh-in-per-date rule, locally: the date's latest log takes the new weight
- *  (and, like the server, loses its note); a new date appends a log under the client id. */
+ *  and keeps its note (the queued op carries it too); a new date appends a log under the client id. */
 export function upsertLocalWeigh(
   logs: WeightLogDto[],
   date: string,
@@ -138,7 +151,7 @@ export function upsertLocalWeigh(
     if (l.logged_date === date) latest = i;
   });
   if (latest >= 0) {
-    return logs.map((l, i) => (i === latest ? { ...l, weight_kg: kg, moving_avg_7d: kg, note: null } : l));
+    return logs.map((l, i) => (i === latest ? { ...l, weight_kg: kg, moving_avg_7d: kg } : l));
   }
   return [
     ...logs,

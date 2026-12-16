@@ -7,7 +7,14 @@ import { salo } from '../state.svelte';
 import type { WeightLogDto } from '../types';
 import type { MilestoneDto, WeightPoint } from '../types/weight';
 import { formatWeight, todayIsoDate } from '../units';
-import { dayLabel, latestPerDate, normalizeMilestones, normalizeWeightLogs, upsertLocalWeigh } from '../weight';
+import {
+  dayLabel,
+  latestPerDate,
+  normalizeMilestones,
+  normalizeWeightLogs,
+  noteOnDate,
+  upsertLocalWeigh,
+} from '../weight';
 import { undoQueue } from './undo';
 
 const LOGS_KEY = 'weights_all';
@@ -104,17 +111,19 @@ export class WeightStore {
     }
   }
 
-  /** Logs a weigh-in; a date that already has one takes the new weight instead. */
+  /** Logs a weigh-in; a date that already has one takes the new weight instead and keeps its note. */
   logWeight(kg: number, date: string) {
     this.#settleDeletesOn(date);
     const clientUuid = crypto.randomUUID();
+    // The server's same-date POST writes the payload's note, so send the one already there.
+    const note = noteOnDate(this.logs, date);
     this.#setLogs(upsertLocalWeigh(this.logs, date, kg, clientUuid));
     this.#syncProfileWeight();
     void salo.commitMutation('log_weight', {
       client_uuid: clientUuid,
       logged_date: date,
       weight_kg: kg,
-      note: null,
+      note,
     });
   }
 
