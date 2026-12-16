@@ -1,73 +1,164 @@
 <script lang="ts">
   import { getServerUrl } from '../lib/api';
+  import { ServerTooOldError } from '../lib/serverVersion';
   import { salo } from '../lib/state.svelte';
 
   let urlInput = $state(getServerUrl());
   let testing = $state(false);
   let error = $state<string | null>(null);
+  let errorNote = $state<string | null>(null);
 
   async function submit(e: Event) {
     e.preventDefault();
     error = null;
+    errorNote = null;
     testing = true;
     try {
       await salo.connectServer(urlInput);
     } catch (err) {
-      error =
-        err instanceof Error
-          ? `${err.message}. Check that salo-server is running with SALO_HOST=0.0.0.0 and firewall allows port 8080.`
-          : 'Could not reach Salo server';
+      if (err instanceof ServerTooOldError) {
+        error = err.message;
+        errorNote = `Server version ${err.version}`;
+      } else {
+        error =
+          err instanceof Error
+            ? `${err.message.replace(/\.$/, '')}. Check that salo-server is running with SALO_HOST=0.0.0.0 and firewall allows port 8080.`
+            : 'Could not reach Salo server';
+      }
     } finally {
       testing = false;
     }
   }
 </script>
 
-<div class="flex flex-1 flex-col justify-center px-5 py-8">
-  <div class="mb-7 text-center">
-    <div
-      class="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl text-2xl font-extrabold text-white"
-      style="background: linear-gradient(135deg, var(--accent), var(--green));"
-    >
-      S
-    </div>
-    <h1 class="text-2xl font-extrabold tracking-tight">Connect to Your Salo Server</h1>
-    <p class="mt-1 text-xs text-[var(--text-muted)]">
-      Enter your laptop or home server address to sync your private diary.
-    </p>
-  </div>
+<div class="entry">
+  <div class="inner">
+    <header class="head">
+      <h1>Connect to your Salo server</h1>
+      <p class="sub">Enter your laptop or home server address to sync your private diary.</p>
+    </header>
 
-  <form onsubmit={submit} class="salo-card space-y-3">
-    {#if error}
-      <div
-        class="rounded-xl border border-rose-500/30 bg-[var(--rose-soft)] px-3 py-2 text-xs text-[var(--rose)]"
-      >
-        {error}
+    <form onsubmit={submit} class="salo-card form">
+      {#if error}
+        <div class="error" role="alert">
+          {error}
+          {#if errorNote}<span class="error-note tabular">{errorNote}</span>{/if}
+        </div>
+      {/if}
+
+      <div class="field">
+        <label class="salo-label" for="connect-srv-url">Server address</label>
+        <input
+          id="connect-srv-url"
+          class="salo-input"
+          bind:value={urlInput}
+          placeholder="192.168.1.42:8080 or https://salo.ts.net"
+          autocapitalize="off"
+          autocorrect="off"
+          required
+        />
+        <ul class="hints">
+          <li><span class="hint-name">Same Wi-Fi:</span> http://&lt;PC-IP&gt;:8080</li>
+          <li><span class="hint-name">Tailscale or tunnel:</span> https://&lt;host&gt;.ts.net</li>
+        </ul>
       </div>
-    {/if}
 
-    <div>
-      <label class="mb-1 block text-xs text-[var(--text-muted)]" for="connect-srv-url">
-        Server Address
-      </label>
-      <input
-        id="connect-srv-url"
-        class="salo-input"
-        bind:value={urlInput}
-        placeholder="192.168.1.42:8080 or https://salo.ts.net"
-        autocapitalize="off"
-        autocorrect="off"
-        required
-      />
-    </div>
-
-    <div class="rounded-xl bg-[var(--bg-card-2)] p-3 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
-      <div><strong>Same Wi-Fi:</strong> <span class="font-mono">http://&lt;PC-IP&gt;:8080</span></div>
-      <div><strong>Tailscale / Tunnel:</strong> <span class="font-mono">https://&lt;host&gt;.ts.net</span></div>
-    </div>
-
-    <button type="submit" class="salo-btn-primary w-full" disabled={testing}>
-      {testing ? 'Testing Connection...' : 'Connect'}
-    </button>
-  </form>
+      <button type="submit" class="salo-btn-primary submit" disabled={testing}>
+        {testing ? 'Testing connection…' : 'Connect'}
+      </button>
+    </form>
+  </div>
 </div>
+
+<style>
+  /* Its own scroller: margin auto centres the column and never cuts off its top. */
+  .entry {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 16px;
+  }
+
+  .inner {
+    width: 100%;
+    max-width: 400px;
+    margin: auto;
+  }
+
+  .head {
+    margin-bottom: 20px;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--cream);
+  }
+
+  .sub {
+    margin: 6px 0 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 0;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .field .salo-input {
+    min-height: 44px;
+  }
+
+  .hints {
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .hint-name {
+    font-weight: 700;
+    color: var(--cream);
+  }
+
+  /* No fill: terra ink on a soft terra fill drops under 4.5:1 in Sandstone. */
+  .error {
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--terra) 45%, transparent);
+    border-radius: var(--r-well);
+    color: var(--terra-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .error-note {
+    display: block;
+    margin-top: 4px;
+    font-weight: 700;
+  }
+
+  .submit {
+    width: 100%;
+    min-height: 44px;
+  }
+</style>

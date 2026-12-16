@@ -2,6 +2,9 @@
   import { api } from '../lib/api';
   import { salo } from '../lib/state.svelte';
   import type { ActivityLevel, GoalType, ProfileDto, Sex, UnitSystem } from '../lib/types';
+  import Icon from './ui/Icon.svelte';
+  import SectionHeading from './ui/SectionHeading.svelte';
+  import Segmented from './ui/Segmented.svelte';
 
   let step = $state(1);
   let unitSystem = $state<UnitSystem>('metric');
@@ -14,6 +17,24 @@
   let weeklyRateKg = $state(0.4);
   let busy = $state(false);
   let error = $state<string | null>(null);
+
+  const SEXES = [
+    { value: 'male', label: 'Male' },
+    { value: 'female', label: 'Female' },
+  ];
+  const ACTIVITY: { value: ActivityLevel; title: string; desc: string }[] = [
+    { value: 'sedentary', title: 'Sedentary', desc: 'Desk work, minimal exercise' },
+    { value: 'lightly_active', title: 'Lightly active', desc: 'Light walks or 1–3 workouts/week' },
+    { value: 'moderately_active', title: 'Moderately active', desc: '3–5 workouts/week or active routine' },
+    { value: 'very_active', title: 'Very active', desc: 'Hard exercise 6–7 days/week' },
+    { value: 'extra_active', title: 'Extra active', desc: 'Physical job or intense daily training' },
+  ];
+  const GOALS = [
+    { value: 'lose', label: 'Lose' },
+    { value: 'maintain', label: 'Maintain' },
+    { value: 'gain', label: 'Gain' },
+  ];
+  const STEP_TITLES = ['About you', 'Typical daily activity', 'Your goal'];
 
   const previewBmr = $derived(
     Math.round(10 * weightKg + 6.25 * heightCm - 5 * ageYears + (sex === 'male' ? 5 : -161)),
@@ -62,144 +83,401 @@
   }
 </script>
 
-<div class="flex flex-1 flex-col justify-center px-5 py-6">
-  <div class="mb-5">
-    <div class="text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
-      Step {step} of 3
-    </div>
-    <h1 class="mt-1 text-xl font-extrabold">Personalize your daily goals</h1>
-    <p class="mt-1 text-xs text-[var(--text-muted)]">
-      Calculated with Mifflin-St Jeor science on your own server.
-    </p>
-  </div>
-
-  {#if error}
-    <div class="salo-card border-rose-500/30 bg-[var(--rose-soft)] text-xs text-[var(--rose)]">
-      {error}
-    </div>
-  {/if}
-
-  {#if step === 1}
-    <div class="salo-card space-y-3">
-      <div class="flex gap-2">
-        <button
-          type="button"
-          onclick={() => (sex = 'male')}
-          class="flex-1 rounded-xl border py-2.5 text-sm font-semibold {sex === 'male'
-            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-            : 'border-[var(--border)] bg-[var(--bg-card-2)]'}"
-        >
-          Male
-        </button>
-        <button
-          type="button"
-          onclick={() => (sex = 'female')}
-          class="flex-1 rounded-xl border py-2.5 text-sm font-semibold {sex === 'female'
-            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-            : 'border-[var(--border)] bg-[var(--bg-card-2)]'}"
-        >
-          Female
-        </button>
-      </div>
-
-      <div>
-        <label class="mb-1 block text-xs text-[var(--text-muted)]" for="ob-age">Age (years)</label>
-        <input id="ob-age" type="number" min="13" max="120" class="salo-input" bind:value={ageYears} />
-      </div>
-
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="mb-1 block text-xs text-[var(--text-muted)]" for="ob-h">Height (cm)</label>
-          <input id="ob-h" type="number" min="90" max="260" step="0.5" class="salo-input" bind:value={heightCm} />
-        </div>
-        <div>
-          <label class="mb-1 block text-xs text-[var(--text-muted)]" for="ob-w">Weight (kg)</label>
-          <input id="ob-w" type="number" min="25" max="350" step="0.1" class="salo-input" bind:value={weightKg} />
-        </div>
-      </div>
-
-      <button type="button" class="salo-btn-primary w-full" onclick={() => (step = 2)}>Next</button>
-    </div>
-  {:else if step === 2}
-    <div class="salo-card space-y-2.5">
-      <div class="text-xs font-semibold text-[var(--text-muted)]">Typical daily activity</div>
-      {#each [
-        { val: 'sedentary', title: 'Sedentary', desc: 'Desk work, minimal exercise' },
-        { val: 'lightly_active', title: 'Lightly Active', desc: 'Light walks or 1–3 workouts/week' },
-        { val: 'moderately_active', title: 'Moderately Active', desc: '3–5 workouts/week or active routine' },
-        { val: 'very_active', title: 'Very Active', desc: 'Hard exercise 6–7 days/week' },
-        { val: 'extra_active', title: 'Extra Active', desc: 'Physical job or intense daily training' },
-      ] as tier}
-        <button
-          type="button"
-          onclick={() => (activityLevel = tier.val as ActivityLevel)}
-          class="w-full rounded-xl border p-3 text-left {activityLevel === tier.val
-            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-            : 'border-[var(--border)] bg-[var(--bg-card-2)]'}"
-        >
-          <div class="text-sm font-bold">{tier.title}</div>
-          <div class="text-xs text-[var(--text-muted)]">{tier.desc}</div>
-        </button>
-      {/each}
-
-      <div class="flex gap-2 pt-1">
-        <button type="button" class="salo-btn-secondary flex-1" onclick={() => (step = 1)}>Back</button>
-        <button type="button" class="salo-btn-primary flex-2" onclick={() => (step = 3)}>Next</button>
-      </div>
-    </div>
-  {:else}
-    <div class="salo-card space-y-3">
-      <div class="grid grid-cols-3 gap-2">
-        {#each [
-          { val: 'lose', label: 'Lose' },
-          { val: 'maintain', label: 'Maintain' },
-          { val: 'gain', label: 'Gain' },
-        ] as g}
-          <button
-            type="button"
-            onclick={() => (goalType = g.val as GoalType)}
-            class="rounded-xl border py-2.5 text-sm font-semibold {goalType === g.val
-              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'border-[var(--border)] bg-[var(--bg-card-2)]'}"
-          >
-            {g.label}
+<div class="entry">
+  <div class="inner">
+    <header class="head">
+      <div class="step-row">
+        {#if step > 1}
+          <button type="button" class="back" onclick={() => (step -= 1)}>
+            <Icon name="chevron-left" size={18} />
+            Back
           </button>
-        {/each}
+        {/if}
+        <span class="step tabular">Step {step} of 3</span>
       </div>
+      <h1>Personalize your daily goals</h1>
+      <p class="sub">Calculated with Mifflin-St Jeor science on your own server.</p>
+    </header>
 
-      {#if goalType !== 'maintain'}
-        <div>
-          <div class="mb-1 flex justify-between text-xs text-[var(--text-muted)]">
-            <span>Weekly pace</span>
-            <strong class="text-[var(--text)]">{weeklyRateKg} kg / week</strong>
-          </div>
-          <input
-            type="range"
-            min="0.1"
-            max="1.0"
-            step="0.05"
-            class="w-full accent-[var(--accent)]"
-            bind:value={weeklyRateKg}
-          />
-        </div>
+    <div class="salo-card form">
+      {#if error}
+        <div class="error" role="alert">{error}</div>
       {/if}
 
-      <div class="rounded-xl bg-[var(--bg-card-2)] p-3 text-center">
-        <div class="text-xs text-[var(--text-muted)]">Recommended Daily Goal</div>
-        <div class="mt-0.5 text-2xl font-extrabold text-[var(--accent)]">
-          {previewTarget.toLocaleString()} kcal
-        </div>
-        <div class="mt-1 text-[11px] text-[var(--text-dim)]">
-          BMR {previewBmr} · TDEE {previewTdee}
-        </div>
-      </div>
+      <SectionHeading title={STEP_TITLES[step - 1]} />
 
-      <div class="flex gap-2">
-        <button type="button" class="salo-btn-secondary flex-1" onclick={() => (step = 2)}>Back</button>
-        <button type="button" class="salo-btn-primary flex-2" disabled={busy} onclick={saveProfile}>
-          {busy ? 'Saving...' : 'Start Tracking'}
+      {#if step === 1}
+        <div class="field">
+          <span class="salo-label">Sex</span>
+          <Segmented
+            options={SEXES}
+            value={sex}
+            onChange={(v) => (sex = v as Sex)}
+            ariaLabel="Sex"
+          />
+        </div>
+
+        <div class="field">
+          <label class="salo-label" for="ob-age">Age (years)</label>
+          <input
+            id="ob-age"
+            type="number"
+            min="13"
+            max="120"
+            class="salo-input tabular"
+            bind:value={ageYears}
+          />
+        </div>
+
+        <div class="pair">
+          <div class="field">
+            <label class="salo-label" for="ob-h">Height (cm)</label>
+            <input
+              id="ob-h"
+              type="number"
+              min="90"
+              max="260"
+              step="0.5"
+              class="salo-input tabular"
+              bind:value={heightCm}
+            />
+          </div>
+          <div class="field">
+            <label class="salo-label" for="ob-w">Weight (kg)</label>
+            <input
+              id="ob-w"
+              type="number"
+              min="25"
+              max="350"
+              step="0.1"
+              class="salo-input tabular"
+              bind:value={weightKg}
+            />
+          </div>
+        </div>
+
+        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 2)}>Next</button>
+      {:else if step === 2}
+        <div class="options">
+          {#each ACTIVITY as tier (tier.value)}
+            <button
+              type="button"
+              class="option"
+              class:selected={activityLevel === tier.value}
+              aria-pressed={activityLevel === tier.value}
+              onclick={() => (activityLevel = tier.value)}
+            >
+              <span class="option-text">
+                <span class="option-title">{tier.title}</span>
+                <span class="option-desc">{tier.desc}</span>
+              </span>
+              {#if activityLevel === tier.value}
+                <span class="option-check"><Icon name="check" size={18} /></span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+
+        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 3)}>Next</button>
+      {:else}
+        <Segmented
+          options={GOALS}
+          value={goalType}
+          onChange={(v) => (goalType = v as GoalType)}
+          ariaLabel="Goal"
+        />
+
+        {#if goalType !== 'maintain'}
+          <div class="field">
+            <div class="pace-row">
+              <label class="salo-label" for="ob-pace">Weekly pace</label>
+              <span class="pace tabular">{weeklyRateKg} kg / week</span>
+            </div>
+            <input
+              id="ob-pace"
+              type="range"
+              min="0.1"
+              max="1.0"
+              step="0.05"
+              class="range"
+              bind:value={weeklyRateKg}
+            />
+          </div>
+        {/if}
+
+        <div class="results">
+          <div class="result main">
+            <span>Recommended daily goal</span>
+            <span class="num tabular">{previewTarget.toLocaleString()} kcal</span>
+          </div>
+          <div class="result">
+            <span>BMR</span>
+            <span class="num tabular">{previewBmr.toLocaleString()} kcal</span>
+          </div>
+          <div class="result">
+            <span>Maintenance (TDEE)</span>
+            <span class="num tabular">{previewTdee.toLocaleString()} kcal</span>
+          </div>
+        </div>
+
+        <button type="button" class="salo-btn-primary submit" disabled={busy} onclick={saveProfile}>
+          {busy ? 'Saving…' : 'Start tracking'}
         </button>
-      </div>
+      {/if}
     </div>
-  {/if}
+  </div>
 </div>
+
+<style>
+  /* Its own scroller: margin auto centres the column and never cuts off its top. */
+  .entry {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 16px;
+  }
+
+  .inner {
+    width: 100%;
+    max-width: 400px;
+    margin: auto;
+  }
+
+  .head {
+    margin-bottom: 16px;
+  }
+
+  .step-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+
+  .step {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 44px;
+    margin-left: -8px;
+    padding: 0 10px 0 4px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--cream);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform var(--ease-snappy);
+  }
+
+  .back:active {
+    transform: scale(0.97);
+  }
+
+  .back:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 0;
+  }
+
+  h1 {
+    margin: 4px 0 0;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--cream);
+  }
+
+  .sub {
+    margin: 6px 0 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 0;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .field .salo-input {
+    min-height: 44px;
+  }
+
+  /* No spinner arrows, as in Settings: Firefox draws them as light boxes on the dark well. */
+  .field input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  .field input[type='number']::-webkit-outer-spin-button,
+  .field input[type='number']::-webkit-inner-spin-button {
+    margin: 0;
+    -webkit-appearance: none;
+  }
+
+  .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  /* No fill: terra ink on a soft terra fill drops under 4.5:1 in Sandstone. */
+  .error {
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--terra) 45%, transparent);
+    border-radius: var(--r-well);
+    color: var(--terra-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  /* Activity tiers: rows on hairlines; the chosen one is a raised cream pill. */
+  .options {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 56px;
+    padding: 8px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--r-well);
+    background: transparent;
+    color: var(--cream);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      transform var(--ease-snappy),
+      background-color var(--ease-cozy);
+  }
+
+  .option:active {
+    transform: scale(0.97);
+  }
+
+  .option:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 1px;
+  }
+
+  .option.selected {
+    background: var(--raised);
+    border-color: var(--hair-strong);
+    box-shadow: var(--shadow-card);
+  }
+
+  .option-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .option-title {
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .option-desc {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--muted);
+  }
+
+  .option-check {
+    display: grid;
+    flex-shrink: 0;
+    color: var(--cream);
+  }
+
+  .pace-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .pace {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--cream);
+    white-space: nowrap;
+  }
+
+  .range {
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    accent-color: var(--sage);
+    cursor: pointer;
+  }
+
+  .results {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .result {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--hair);
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .result:last-child {
+    border-bottom: none;
+  }
+
+  .result.main {
+    font-weight: 700;
+    color: var(--cream);
+  }
+
+  .num {
+    font-weight: 700;
+    color: var(--cream);
+    white-space: nowrap;
+  }
+
+  .main .num {
+    font-size: 20px;
+    font-weight: 800;
+  }
+
+  .submit {
+    width: 100%;
+    min-height: 44px;
+  }
+</style>

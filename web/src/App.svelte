@@ -12,6 +12,7 @@
   import QuestEditorModal from './components/QuestEditorModal.svelte';
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
+  import ServerTooOld from './components/ServerTooOld.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import TasksView from './components/TasksView.svelte';
   import WorkoutInterim from './components/WorkoutInterim.svelte';
@@ -180,6 +181,8 @@
     </div>
   {:else if salo.needsServerSetup}
     <ServerConnectScreen />
+  {:else if salo.serverTooOld}
+    <ServerTooOld />
   {:else if !salo.user}
     <AuthScreen />
   {:else if !salo.profile}

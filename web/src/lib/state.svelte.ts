@@ -7,6 +7,7 @@ import {
   setServerUrl,
 } from './api';
 import { coerceTab, restorePreferences, type TabId } from './appearance';
+import { isServerTooOld, ServerTooOldError } from './serverVersion';
 import {
   applyLocalHpDamage,
   applyLocalReward,
@@ -84,6 +85,8 @@ class SaloStore {
   // From the last successful health response; null until one arrives (0.1.x servers send no level).
   serverVersion = $state<string | null>(null);
   serverApiLevel = $state<number | null>(null);
+  // Set only by a health response (never by a failed call), so offline never shows the gate.
+  serverTooOld = $state(false);
   // Appearance and Body preferences: the device copy applies at once; the server's copy
   // replaces it after login unless a local change is still queued.
   preferences = $state<PreferencesDto>(
@@ -204,29 +207,52 @@ class SaloStore {
     }
 
     await this.checkHealth();
-
-    const session = getStoredSession();
-    if (session.accessToken && session.user) {
-      this.user = session.user;
-      await this.loadAfterAuth();
-    }
+    // A server too old for this app gets no further requests; the gate shows instead.
+    if (!this.serverTooOld) await this.resumeSession();
 
     this.ready = true;
   }
 
+  /** Signs back in from the stored session, behind the loading screen, if no one is signed in. */
+  private async resumeSession() {
+    const session = getStoredSession();
+    if (this.user || !session.accessToken || !session.user) return;
+    this.ready = false;
+    try {
+      this.user = session.user;
+      await this.loadAfterAuth();
+    } finally {
+      this.ready = true;
+    }
+  }
+
+  /** Refuses a server too old for this app (ServerTooOldError) and keeps the saved address. */
   async connectServer(rawUrl: string) {
     const h = await api.testServer(rawUrl);
+    if (isServerTooOld(h)) throw new ServerTooOldError(h.version);
     setServerUrl(rawUrl);
     this.hasUsers = h.has_users;
     this.noteServerHealth(h);
     this.online = true;
     this.needsServerSetup = false;
+    await this.resumeSession();
     return h;
   }
 
   private noteServerHealth(h: HealthResponse) {
     this.serverVersion = h.version;
     this.serverApiLevel = h.api_level ?? null;
+    this.serverTooOld = isServerTooOld(h);
+  }
+
+  /**
+   * The too-old gate's Retry: asks the server again and, once it is new enough, enters the
+   * app as a cold start would. False while the server is unreachable or still too old.
+   */
+  async recheckServer(): Promise<boolean> {
+    if (!(await this.checkHealth()) || this.serverTooOld) return false;
+    await this.resumeSession();
+    return true;
   }
 
   /** Asks the server for its health; false when it cannot be reached. */
