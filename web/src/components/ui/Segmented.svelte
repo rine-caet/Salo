@@ -1,0 +1,95 @@
+<script lang="ts">
+  let {
+    options,
+    value,
+    onChange,
+    ariaLabel,
+  }: {
+    options: { value: string; label: string }[];
+    value: string;
+    onChange: (v: string) => void;
+    ariaLabel: string;
+  } = $props();
+
+  // Roving tabindex: the selected radio, or the first one when nothing matches.
+  const tabbable = $derived(options.some((o) => o.value === value) ? value : options[0]?.value);
+
+  function onKeydown(e: KeyboardEvent, index: number) {
+    let next: number;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (index + 1) % options.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (index - 1 + options.length) % options.length;
+    else return;
+    e.preventDefault();
+    onChange(options[next].value);
+    const group = (e.currentTarget as HTMLElement).parentElement;
+    (group?.children[next] as HTMLElement | undefined)?.focus();
+  }
+</script>
+
+<div class="track" role="radiogroup" aria-label={ariaLabel}>
+  {#each options as o, i (o.value)}
+    <button
+      type="button"
+      role="radio"
+      aria-checked={o.value === value}
+      tabindex={o.value === tabbable ? 0 : -1}
+      class="seg"
+      class:selected={o.value === value}
+      onclick={() => onChange(o.value)}
+      onkeydown={(e) => onKeydown(e, i)}
+    >
+      {o.label}
+    </button>
+  {/each}
+</div>
+
+<style>
+  .track {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 2px;
+    width: 100%;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--well);
+    border: 1px solid var(--hair);
+  }
+
+  .seg {
+    min-width: 0;
+    min-height: 36px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition:
+      transform var(--ease-snappy),
+      background-color var(--ease-cozy),
+      color var(--ease-cozy);
+  }
+
+  .seg:active {
+    transform: scale(0.97);
+  }
+
+  .seg:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 1px;
+  }
+
+  .seg.selected {
+    background: var(--raised);
+    border-color: var(--hair-strong);
+    color: var(--cream);
+    box-shadow: var(--shadow-card);
+  }
+</style>

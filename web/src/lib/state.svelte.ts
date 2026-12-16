@@ -95,6 +95,7 @@ class SaloStore {
   questsVersion = $state(0);
 
   toastMsg = $state<string | null>(null);
+  toastUndo = $state<(() => void | Promise<void>) | null>(null);
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 5000;
@@ -115,12 +116,21 @@ class SaloStore {
     localStorage.setItem('salo_app_mode', effective);
   }
 
-  toast(msg: string) {
+  toast(msg: string, opts?: { undo?: () => void | Promise<void> }) {
     this.toastMsg = msg;
+    this.toastUndo = opts?.undo ?? null;
     if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => {
-      this.toastMsg = null;
-    }, 2400);
+    this.toastTimer = setTimeout(
+      () => this.clearToast(),
+      this.toastUndo ? 5000 : 2400,
+    );
+  }
+
+  clearToast() {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = null;
+    this.toastMsg = null;
+    this.toastUndo = null;
   }
 
   async init() {

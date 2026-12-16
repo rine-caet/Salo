@@ -62,8 +62,7 @@ export function shiftIsoDate(iso: string, deltaDays: number): string {
   return `${ny}-${nm}-${nd}`;
 }
 
-export function formatFriendlyDate(iso: string): string {
-  const today = todayIsoDate();
+export function formatFriendlyDate(iso: string, today: string = todayIsoDate()): string {
   if (iso === today) return 'Today';
   if (iso === shiftIsoDate(today, -1)) return 'Yesterday';
   if (iso === shiftIsoDate(today, 1)) return 'Tomorrow';
