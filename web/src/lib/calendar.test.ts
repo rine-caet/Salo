@@ -515,7 +515,7 @@ test('agenda_locks_archived_dailies', () => {
 // op is flushed and treat the reply as current. Reads refetch on the sync-end signal instead, and
 // a reply counts as current only when the outbox itself is empty and no sync ran meanwhile.
 test('refetch_on_sync_end', () => {
-  const seen = { key: 'cal_month_2026-12', sync: 3, refresh: 0 };
+  const seen = { key: 'cal_month_2026-12', sync: 3, refresh: 0, day: '2026-12-16' };
   // The first read and a new key always fetch, even with changes queued.
   assert.equal(needsRefetch(null, seen, true), true);
   assert.equal(needsRefetch(seen, { ...seen, key: 'cal_month_2027-01' }, true), true);
@@ -536,4 +536,13 @@ test('refetch_on_sync_end', () => {
   // A reply that is not current keeps the local copy on screen until the next sync-end refetch.
   assert.equal(preferLocal(0, readIsCurrent({ ...ok, queued: 1 }) ? 7 : null, 7), true);
   assert.equal(preferLocal(0, readIsCurrent(ok) ? 7 : null, 7), false);
+});
+
+// Final review I1: a read made before midnight carries yesterday's `today` (due flags, the
+// heatmap's end). The next day refetches it once nothing is pending, as a finished sync does.
+test('refetch_on_day_change', () => {
+  const seen = { key: 'consistency_12', sync: 3, refresh: 0, day: '2026-12-16' };
+  assert.equal(needsRefetch(seen, { ...seen, day: '2026-12-17' }, false), true);
+  assert.equal(needsRefetch(seen, { ...seen, day: '2026-12-17' }, true), false);
+  assert.equal(needsRefetch(seen, { ...seen }, false), false);
 });

@@ -1,8 +1,8 @@
 // The Plan tab's view state and the quest sheet's target. Module-level, so it survives tab
 // switches within the session; the sub-tab also survives a reload via sessionStorage.
 
+import { currentDay, onDayChange } from '../currentDay.svelte.ts';
 import type { QuestItem, QuestKind } from '../types/quests.ts';
-import { todayIsoDate } from '../units.ts';
 
 export type PlanSub = 'quests' | 'calendar' | 'consistency';
 export type CalZoom = 'year' | 'month' | 'day';
@@ -23,16 +23,17 @@ function savedSub(): PlanSub {
   }
 }
 
-const today = todayIsoDate();
+const yearOf = (iso: string) => Number(iso.slice(0, 4));
+const monthOf = (iso: string) => Number(iso.slice(5, 7));
 
 class PlanUiStore {
   #sub = $state<PlanSub>(savedSub());
   filter = $state<QuestFilter>('all');
   tagId = $state<string | null>(null);
   zoom = $state<CalZoom>('month');
-  selected = $state(today);
-  viewYear = $state(Number(today.slice(0, 4)));
-  viewMonth = $state(Number(today.slice(5, 7)));
+  selected = $state(currentDay.value);
+  viewYear = $state(yearOf(currentDay.value));
+  viewMonth = $state(monthOf(currentDay.value));
   sheet = $state<QuestSheetTarget | null>(null);
 
   get sub(): PlanSub {
@@ -50,6 +51,17 @@ class PlanUiStore {
 }
 
 export const planUi = new PlanUiStore();
+
+// A calendar left on today moves on to the new today; one on another day stays there.
+onDayChange((day, previous) => {
+  if (planUi.selected !== previous) return;
+  const onItsMonth = planUi.viewYear === yearOf(previous) && planUi.viewMonth === monthOf(previous);
+  planUi.selected = day;
+  if (onItsMonth) {
+    planUi.viewYear = yearOf(day);
+    planUi.viewMonth = monthOf(day);
+  }
+});
 
 export function openQuestSheet(t: QuestSheetTarget): void {
   planUi.sheet = t;

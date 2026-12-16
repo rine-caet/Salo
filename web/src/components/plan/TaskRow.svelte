@@ -3,12 +3,12 @@
   // right column (a daily's streak, a to-do's due label). Reused by the calendar's day agenda,
   // where an archived daily is `locked`: its done state shows, but it cannot be ticked or edited.
   import type { Snippet } from 'svelte';
+  import { currentDay } from '../../lib/currentDay.svelte';
   import { dueLabel, tagSummary } from '../../lib/quests';
   import { scheduleSummary } from '../../lib/recurrence';
   import { openQuestSheet } from '../../lib/stores/planUi.svelte';
   import { quests } from '../../lib/stores/quests.svelte';
   import type { TaskDto } from '../../lib/types';
-  import { todayIsoDate } from '../../lib/units';
   import Icon from '../ui/Icon.svelte';
 
   let {
@@ -27,7 +27,7 @@
     trailing?: Snippet;
   } = $props();
 
-  const today = todayIsoDate();
+  const today = $derived(currentDay.value);
 
   const isDaily = $derived(task.kind === 'daily');
   // A daily that is not due on `date` shows no checkbox and reads muted.

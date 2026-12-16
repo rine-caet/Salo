@@ -1,11 +1,11 @@
 <script lang="ts">
   // Plan › Quests: filter, tag chips and + Add, the Due soon card, then habits, dailies and
   // to-dos as rows on the canvas, and the way into the archive.
-  import { dueLabel, dueSoon, newKindForFilter, sortTodos } from '../../lib/quests';
+  import { currentDay } from '../../lib/currentDay.svelte';
+  import { dueLabel, dueSoon, newKindForFilter, sortTodos, splitDailies } from '../../lib/quests';
   import { salo } from '../../lib/state.svelte';
   import { openQuestSheet, planUi, type QuestFilter } from '../../lib/stores/planUi.svelte';
   import type { TagDto } from '../../lib/types';
-  import { todayIsoDate } from '../../lib/units';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -21,7 +21,8 @@
     { value: 'todos', label: 'To-dos' },
   ];
 
-  const today = todayIsoDate();
+  // The local day, kept current: the tab can stay open overnight, and a tick must land on today.
+  const today = $derived(currentDay.value);
 
   let showDone = $state(false);
   let archiveOpen = $state(false);
@@ -43,8 +44,10 @@
 
   const habits = $derived(salo.habits.filter((h) => hasTag(h.tags)));
   const dailies = $derived(salo.tasks.filter((t) => t.kind === 'daily' && hasTag(t.tags)));
-  const dueDailies = $derived(dailies.filter((t) => t.due_on_date));
-  const restingDailies = $derived(dailies.filter((t) => !t.due_on_date));
+  // Due-ness from each daily's rules for `today`, not the snapshot's flag for the day it loaded.
+  const split = $derived(splitDailies(dailies, today));
+  const dueDailies = $derived(split.due);
+  const restingDailies = $derived(split.resting);
   const doneToday = $derived(new Set(salo.dailyCompletions[today] ?? []));
   const todos = $derived(
     sortTodos(

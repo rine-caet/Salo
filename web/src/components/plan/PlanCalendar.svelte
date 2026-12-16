@@ -14,12 +14,12 @@
     preferLocal,
     type MonthBase,
   } from '../../lib/calendar';
+  import { currentDay } from '../../lib/currentDay.svelte';
   import { getKvCache, saveKvCache } from '../../lib/offline';
   import { salo } from '../../lib/state.svelte';
   import { planUi, type CalZoom } from '../../lib/stores/planUi.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
   import type { PlanMonthResponse, PlanYearResponse } from '../../lib/types/quests';
-  import { todayIsoDate } from '../../lib/units';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
   import Icon from '../ui/Icon.svelte';
   import CalendarMonth from './CalendarMonth.svelte';
@@ -29,9 +29,10 @@
 
   let { onSwapWorkout }: { onSwapWorkout: (date: string) => void } = $props();
 
-  const today = todayIsoDate();
-  const todayYear = Number(today.slice(0, 4));
-  const todayMonth = Number(today.slice(5, 7));
+  // The local day, kept current: the tab can stay open overnight.
+  const today = $derived(currentDay.value);
+  const todayYear = $derived(Number(today.slice(0, 4)));
+  const todayMonth = $derived(Number(today.slice(5, 7)));
   const RANK: Record<CalZoom, number> = { year: 0, month: 1, day: 2 };
 
   // The entering view's direction; none on first show.
@@ -78,8 +79,8 @@
   const monthKey = $derived(`cal_month_${planUi.viewYear}-${pad(planUi.viewMonth)}`);
   const monthRead = liveRead<PlanMonthResponse>(() => {
     if (planUi.zoom !== 'month') return null;
-    const [y, m] = [planUi.viewYear, planUi.viewMonth];
-    return { key: `cal_month_${y}-${pad(m)}`, fetch: () => questsApi.calendarMonth(y, m, today) };
+    const [y, m, t] = [planUi.viewYear, planUi.viewMonth, today];
+    return { key: `cal_month_${y}-${pad(m)}`, fetch: () => questsApi.calendarMonth(y, m, t) };
   });
   const monthLocal = $derived(
     preferLocal(
@@ -130,8 +131,8 @@
   const yearKey = $derived(`cal_year_${planUi.viewYear}`);
   const yearRead = liveRead<PlanYearResponse>(() => {
     if (planUi.zoom !== 'year') return null;
-    const y = planUi.viewYear;
-    return { key: `cal_year_${y}`, fetch: () => questsApi.calendarYear(y, today) };
+    const [y, t] = [planUi.viewYear, today];
+    return { key: `cal_year_${y}`, fetch: () => questsApi.calendarYear(y, t) };
   });
   const yearDays = $derived.by((): PlanYearResponse['days'] => {
     if (planUi.zoom !== 'year') return [];

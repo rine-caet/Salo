@@ -38,6 +38,7 @@ import type {
   WeightHistoryResponse,
   WeightLogDto,
 } from './types';
+import { questsSnapshotPath } from './quests';
 
 const LS_SERVER_URL = 'salo_server_url';
 const LS_ACCESS_TOKEN = 'salo_access_token';
@@ -559,8 +560,7 @@ export const api = {
     request<CalendarMonthResponse>(`/api/v1/calendar/${year}/${month}`),
   getCalendarDay: (date: string) =>
     request<CalendarDayResponse>(`/api/v1/calendar/day/${encodeURIComponent(date)}`),
-  getQuestsSnapshot: (today?: string) =>
-    request<QuestsSnapshotResponse>(`/api/v1/quests/snapshot${today ? `?today=${today}` : ''}`),
+  getQuestsSnapshot: (today: string) => request<QuestsSnapshotResponse>(questsSnapshotPath(today)),
 
   getNotificationSettings: () =>
     request<NotificationSettingsDto>('/api/v1/notifications/settings'),

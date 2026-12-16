@@ -11,11 +11,11 @@
     preferLocal,
     workoutLine,
   } from '../../lib/calendar';
+  import { currentDay } from '../../lib/currentDay.svelte';
   import { salo } from '../../lib/state.svelte';
   import { openQuestSheet } from '../../lib/stores/planUi.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
   import type { PlanDayResponse } from '../../lib/types/quests';
-  import { todayIsoDate } from '../../lib/units';
   import Icon from '../ui/Icon.svelte';
   import TaskRow from './TaskRow.svelte';
 
@@ -31,12 +31,12 @@
     onSwapWorkout: (date: string) => void;
   } = $props();
 
-  const today = todayIsoDate();
+  const today = $derived(currentDay.value);
 
   const key = $derived(`cal_day_${date}`);
   const read = liveRead<PlanDayResponse>(() => {
-    const d = date;
-    return { key: `cal_day_${d}`, fetch: () => questsApi.calendarDay(d, today) };
+    const [d, t] = [date, today];
+    return { key: `cal_day_${d}`, fetch: () => questsApi.calendarDay(d, t) };
   });
   const server = $derived(read.key === key ? read.data : null);
   const local = $derived(

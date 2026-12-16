@@ -1,7 +1,15 @@
 // Pure quest helpers: sync-op payloads, the local score/tick rules shown until the next snapshot,
 // due labels and ordering. No DOM; the quests store applies these and queues the ops.
 
-import { addDays, compareText, daysBetween, ruleFromEditor, sameSchedule, weekdayOf } from './recurrence.ts';
+import {
+  addDays,
+  compareText,
+  daysBetween,
+  isDueWithHistory,
+  ruleFromEditor,
+  sameSchedule,
+  weekdayOf,
+} from './recurrence.ts';
 import type { RepeatEditor } from './recurrence.ts';
 import type { HabitDto, HabitPolarity, QuestsSnapshotResponse, TagDto, TaskDto } from './types.ts';
 import type { QuestKind, ResetFrequency, TaskPriority } from './types/quests.ts';
@@ -291,4 +299,21 @@ export function normalizeQuestsSnapshot(snap: CachedQuestsSnapshot): QuestsSnaps
       };
     }),
   };
+}
+
+/**
+ * Splits dailies into those due on `day` and those resting, each in its given order. Due-ness
+ * comes from the daily's own rule history, so it follows the local day even when the snapshot's
+ * `due_on_date` was computed for an earlier one (the app left open overnight).
+ */
+export function splitDailies(dailies: TaskDto[], day: string): { due: TaskDto[]; resting: TaskDto[] } {
+  const due: TaskDto[] = [];
+  const resting: TaskDto[] = [];
+  for (const t of dailies) (isDueWithHistory(t.recurrence_history ?? [], day) ? due : resting).push(t);
+  return { due, resting };
+}
+
+/** The quests snapshot for the client's local `today`: the server works out due flags for it. */
+export function questsSnapshotPath(today: string): string {
+  return `/api/v1/quests/snapshot?today=${encodeURIComponent(today)}`;
 }

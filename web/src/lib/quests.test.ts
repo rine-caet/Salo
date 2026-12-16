@@ -13,8 +13,10 @@ import {
   habitScoreLocal,
   newKindForFilter,
   normalizeQuestsSnapshot,
+  questsSnapshotPath,
   quickDue,
   sortTodos,
+  splitDailies,
   tagSummary,
   titleFits,
   todoPayload,
@@ -373,4 +375,37 @@ test('legacy_snapshot_normalised', () => {
     next.map((r) => r.effective_from),
     ['2026-12-03', TODAY],
   );
+});
+
+// Final review I1: the Plan tab can stay open overnight. The due set comes from each daily's own
+// rule history for the day asked, never from the snapshot's `due_on_date`, which was computed for
+// the day the snapshot was fetched.
+test('due_split_follows_the_day_not_the_snapshot', () => {
+  const wed = task({
+    id: 'wed',
+    kind: 'daily',
+    recurrence: { type: 'weekly', weekday: 3 },
+    recurrence_history: recordRule([], '2026-12-01', { type: 'weekly', weekday: 3 }),
+    due_on_date: true, // fetched on Wednesday 16th
+  });
+  const thu = task({
+    id: 'thu',
+    kind: 'daily',
+    recurrence: { type: 'weekly', weekday: 4 },
+    recurrence_history: recordRule([], '2026-12-01', { type: 'weekly', weekday: 4 }),
+    due_on_date: false,
+  });
+  const on16 = splitDailies([wed, thu], '2026-12-16');
+  assert.deepEqual(on16.due.map((t) => t.id), ['wed']);
+  assert.deepEqual(on16.resting.map((t) => t.id), ['thu']);
+  // Thursday morning, same snapshot: the split moves with the day.
+  const on17 = splitDailies([wed, thu], '2026-12-17');
+  assert.deepEqual(on17.due.map((t) => t.id), ['thu']);
+  assert.deepEqual(on17.resting.map((t) => t.id), ['wed']);
+});
+
+// Final review M3: the snapshot is asked for the client's day (Review Focus 1), so the server
+// computes due flags and streaks for the user's local date, not its own.
+test('snapshot_request_carries_today', () => {
+  assert.equal(questsSnapshotPath('2026-12-17'), '/api/v1/quests/snapshot?today=2026-12-17');
 });

@@ -438,16 +438,19 @@ export interface ReadStamp {
   key: string;
   sync: number;
   refresh: number;
+  /** The local date the read was made on: replies depend on it (due flags, the heatmap's end). */
+  day: string;
 }
 
 /**
  * Whether a Plan read fetches again. A new key always does. Otherwise only the end of a sync that
- * pushed changes, or a pull-to-refresh, does, and only once nothing is queued or syncing: never a
- * `queuedCount` of 0 on its own, which a sync can set while a newer op is still in the outbox.
+ * pushed changes, a pull-to-refresh or a new local day does, and only once nothing is queued or
+ * syncing: never a `queuedCount` of 0 on its own, which a sync can set while a newer op is still
+ * in the outbox.
  */
 export function needsRefetch(seen: ReadStamp | null, now: ReadStamp, busy: boolean): boolean {
   if (!seen || seen.key !== now.key) return true;
-  return !busy && (seen.sync !== now.sync || seen.refresh !== now.refresh);
+  return !busy && (seen.sync !== now.sync || seen.refresh !== now.refresh || seen.day !== now.day);
 }
 
 /**

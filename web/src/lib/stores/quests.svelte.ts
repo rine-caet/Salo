@@ -5,6 +5,7 @@
 import { untrack } from 'svelte';
 import { needsRefetch, readIsCurrent } from '../calendar.ts';
 import type { ReadStamp } from '../calendar.ts';
+import { currentDay, onDayChange } from '../currentDay.svelte.ts';
 import {
   applyLocalHpDamage,
   applyLocalReward,
@@ -35,6 +36,11 @@ import { salo } from '../state.svelte.ts';
 import type { HabitDto, TagDto, TaskDto } from '../types.ts';
 import type { QuestItem } from '../types/quests.ts';
 import { todayIsoDate } from '../units.ts';
+
+// A new local day: the snapshot's due flags, streaks and completions are reloaded for it.
+onDayChange(() => {
+  if (salo.user) void salo.loadQuestsSnapshot();
+});
 
 /**
  * Queues one op through `salo.commitMutation`, which writes the outbox, then sets the true
@@ -415,8 +421,8 @@ export class LiveRead<T> {
 /**
  * A Plan read that follows `source` (call during component init). Each new key shows its cached
  * copy at once, then the server's reply through `readThrough`. The same key is fetched again only
- * after a sync that pushed changes, or a pull-to-refresh, once nothing is pending (`needsRefetch`).
- * `source` returning `null` pauses the read.
+ * after a sync that pushed changes, a pull-to-refresh or a new local day, once nothing is pending
+ * (`needsRefetch`). `source` returning `null` pauses the read.
  */
 export function liveRead<T>(
   source: () => { key: string; fetch: () => Promise<T> } | null,
@@ -431,7 +437,12 @@ export function liveRead<T>(
       seen = null;
       return;
     }
-    const stamp: ReadStamp = { key: src.key, sync: salo.syncVersion, refresh: salo.refreshVersion };
+    const stamp: ReadStamp = {
+      key: src.key,
+      sync: salo.syncVersion,
+      refresh: salo.refreshVersion,
+      day: currentDay.value,
+    };
     if (!needsRefetch(seen, stamp, salo.queuedCount > 0 || salo.syncing)) return;
     seen = stamp;
     const mine = ++seq;

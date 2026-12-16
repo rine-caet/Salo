@@ -9,20 +9,19 @@
     lastIndexOnOrBefore,
     levelStep,
   } from '../../lib/calendar';
+  import { currentDay } from '../../lib/currentDay.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
   import type { ConsistencyResponse } from '../../lib/types/quests';
-  import { todayIsoDate } from '../../lib/units';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
 
   const KEY = 'consistency_12';
   const STEPS = ['zero', 1, 2, 3, 4] as const;
-  const today = todayIsoDate();
-
-  const read = liveRead<ConsistencyResponse>(() => ({
-    key: KEY,
-    fetch: () => questsApi.consistency(today, 12),
-  }));
+  // Each new local day fetches again (liveRead stamps the day), ending the heatmap on it.
+  const read = liveRead<ConsistencyResponse>(() => {
+    const today = currentDay.value;
+    return { key: KEY, fetch: () => questsApi.consistency(today, 12) };
+  });
   const data = $derived(read.key === KEY ? read.data : null);
   const days = $derived(data?.days ?? []);
   const columns = $derived(heatmapColumns(days));

@@ -2,17 +2,17 @@
   // "No date": open to-dos without a due date, collapsed by default. Each row can be given the
   // calendar's selected day. Always from local quests, so it works offline.
   import { dayLabel, dayShortLabel } from '../../lib/calendar';
+  import { currentDay } from '../../lib/currentDay.svelte';
   import { sortTodos } from '../../lib/quests';
   import { salo } from '../../lib/state.svelte';
   import { planUi } from '../../lib/stores/planUi.svelte';
   import { quests } from '../../lib/stores/quests.svelte';
   import type { TaskDto } from '../../lib/types';
-  import { todayIsoDate } from '../../lib/units';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import TaskRow from './TaskRow.svelte';
 
-  const today = todayIsoDate();
+  const today = $derived(currentDay.value);
 
   let open = $state(false);
 
