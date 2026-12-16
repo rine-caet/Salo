@@ -61,7 +61,7 @@
 
 /* ----------------------------------------------------------------- tokens
    Colours: spec 6.2. The light variables (--canvas ... --tint) start at the night
-   phase; the app shell overwrites them on .salo-shell once a minute (lib/light.ts). */
+   phase; WindowLight overwrites them on :root once a minute (lib/light.ts). */
 :root {
   --sage: #6b8e5b;
   --sage-ink: #93b582;
@@ -108,17 +108,18 @@
   --tint: rgba(59, 122, 117, 0.1);
 }
 
-/* Sandstone: the light theme. Dark ink on cream, darker ink shades for accent text. */
+/* Sandstone: the light theme. Dark ink on cream, darker ink shades for accent text, each at
+   least 4.5:1 on the canvas, card, raised surface and well (contrast.test.ts). */
 [data-theme="sandstone"] {
   --cream: #3a2e25;
-  --muted: #7e6e5e;
+  --muted: #6c5d4e;
   --hair: rgba(58, 46, 37, 0.08);
   --hair-strong: rgba(58, 46, 37, 0.14);
   --well: rgba(58, 46, 37, 0.07);
   --shadow-card: 0 6px 18px rgba(74, 55, 40, 0.08);
-  --sage-ink: #557548;
+  --sage-ink: #4d6b41;
   --teal-ink: #336b66;
-  --terra-ink: #b0503f;
+  --terra-ink: #9e4838;
   --canvas: rgb(245, 239, 230);
   --card: rgb(251, 247, 241);
   --raised: rgb(239, 231, 218);
@@ -255,6 +256,7 @@ h3 {
   .salo-select {
     width: 100%;
     min-width: 0;
+    min-height: 44px;
     background: var(--well);
     border: 1px solid var(--hair);
     color: var(--cream);
@@ -271,7 +273,23 @@ h3 {
     border-color: var(--sage-ink);
   }
 
+  /* A number field: right-aligned tabular digits, no spinner arrows (they would sit on the
+     number, and Firefox draws them as light boxes on the dark well). Width stays with the page. */
+  .salo-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  .salo-num::-webkit-outer-spin-button,
+  .salo-num::-webkit-inner-spin-button {
+    margin: 0;
+    -webkit-appearance: none;
+  }
+
   .salo-btn-primary {
+    min-height: 44px;
     border: none;
     border-radius: var(--r-well);
     padding: 12px 14px;
@@ -296,6 +314,7 @@ h3 {
   }
 
   .salo-btn-secondary {
+    min-height: 44px;
     border: 1px solid var(--hair-strong);
     border-radius: 999px;
     padding: 9px 14px;
@@ -337,16 +356,20 @@ h3 {
     transform: scale(0.97);
   }
 
+  /* Off: a muted knob and edge on the raised track; on: a cream knob on sage. Both states reach
+     3:1 against what they sit on in every theme (contrast.test.ts). */
   .salo-switch {
     position: relative;
     width: 44px;
     height: 24px;
     border-radius: 999px;
     background: var(--raised);
-    border: 1px solid var(--hair-strong);
+    border: 1px solid var(--muted);
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color var(--ease-cozy);
+    transition:
+      background-color var(--ease-cozy),
+      border-color var(--ease-cozy);
   }
 
   .salo-switch::after {
@@ -357,8 +380,10 @@ h3 {
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: var(--on-sage);
-    transition: transform var(--ease-cozy);
+    background: var(--muted);
+    transition:
+      transform var(--ease-cozy),
+      background-color var(--ease-cozy);
   }
 
   .salo-switch.on {
@@ -367,6 +392,7 @@ h3 {
   }
 
   .salo-switch.on::after {
+    background: var(--on-sage);
     transform: translateX(20px);
   }
 }

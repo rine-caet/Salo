@@ -30,6 +30,9 @@ export interface HealthResponse {
   status: string;
   version: string;
   has_users: boolean;
+  /** Absent on 0.1.x servers. */
+  api_level?: number;
+  schema_version?: number;
 }
 
 /** Per-user preferences (Settings › Appearance and Body), synced across devices. */
@@ -64,6 +67,8 @@ export interface CustomMacroTargets {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  /** Optional daily calorie target; the server raises it to the safety floor. */
+  kcal?: number | null;
 }
 
 export interface ProfileDto {
@@ -305,6 +310,7 @@ export interface HeroProfileDto {
   accessory: string | null;
   pet: string | null;
   custom_pixel_grid: (string | null)[][] | null;
+  tapestry?: (string | null)[][] | null;
   unlocked_items: string[];
   nutrition_only_mode: boolean;
   enable_hp_penalty: boolean;

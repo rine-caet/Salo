@@ -1,12 +1,14 @@
 import {
   api,
+  ApiError,
   clearSession,
   getServerUrl,
   getStoredSession,
   isNativeApp,
   setServerUrl,
 } from './api';
-import { coerceTab, restorePreferences, type TabId } from './appearance';
+import { coerceTab, DEFAULT_PREFERENCES, restorePreferences, type TabId } from './appearance';
+import { isServerTooOld, ServerTooOldError } from './serverVersion';
 import {
   applyLocalHpDamage,
   applyLocalReward,
@@ -21,16 +23,25 @@ import {
   TODO_XP,
 } from './localRpg';
 import { syncLocalQuestNotifications } from './notifications';
+import { createProfileSaver } from './profileSaver';
+import { createResetHooks, createSessionEpoch, signOutSteps, type ResetHook } from './session';
+import { loadServerCopy } from './outbox';
 import {
   cacheDiaryDay,
   cacheFoods,
+  clearLocalCaches,
+  clearSyncRejected,
+  dropQueuedOps,
   enqueueSyncOp,
   flushSyncQueue,
   getCachedDiaryDay,
   getKvCache,
   getQueueCount,
+  getSyncRejected,
   hasQueuedOp,
   saveKvCache,
+  setOutboxUser,
+  type FlushResult,
   type SyncOpType,
 } from './offline';
 import type {
@@ -40,6 +51,7 @@ import type {
   ExerciseEntryDto,
   HabitDto,
   HabitPolarity,
+  HealthResponse,
   HeroProfileDto,
   NutritionTargets,
   PixelShopItem,
@@ -62,6 +74,10 @@ const LS_TAB = 'salo_tab';
 // 0.1.x keys: the theme is read once into the preferences, then both are removed.
 const LS_LEGACY_THEME = 'salo_theme';
 const LS_LEGACY_APP_MODE = 'salo_app_mode';
+// The user whose copies the device caches hold; another account signing in clears them first.
+const LS_CACHE_OWNER = 'salo_cache_owner';
+/** The signed-in user's copies in localStorage, cleared with the IndexedDB caches. */
+const LS_USER_CACHES = ['salo_cached_profile', 'salo_cached_recipes', 'salo_notified_keys', LS_CACHE_OWNER];
 
 const hasStorage = typeof localStorage !== 'undefined';
 
@@ -80,6 +96,15 @@ class SaloStore {
   refreshVersion = $state(0);
   online = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
   queuedCount = $state(0);
+  /** The last flush failed (offline, server error); the next one that succeeds clears it. */
+  syncFailed = $state(false);
+  /** Changes the server refused for this user, kept in the `sync_rejected` record. */
+  syncRejectedCount = $state(0);
+  // From the last successful health response; null until one arrives (0.1.x servers send no level).
+  serverVersion = $state<string | null>(null);
+  serverApiLevel = $state<number | null>(null);
+  // Set only by a health response (never by a failed call), so offline never shows the gate.
+  serverTooOld = $state(false);
   // Appearance and Body preferences: the device copy applies at once; the server's copy
   // replaces it after login unless a local change is still queued.
   preferences = $state<PreferencesDto>(
@@ -111,6 +136,11 @@ class SaloStore {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 5000;
   private preferenceEdits = 0;
+  // Ends at sign-out and account switches, so answers for the old user are dropped.
+  private session = createSessionEpoch();
+  private resetHooks = createResetHooks();
+  // A notice waiting for an Undo toast to close, rather than replacing it.
+  private pendingNotice: string | null = null;
 
   setTab(t: TabId) {
     this.activeTab = coerceTab(t, this.nutritionOnly);
@@ -134,11 +164,13 @@ class SaloStore {
   }
 
   async loadPreferences() {
+    const live = this.session.capture();
     const editsBefore = this.preferenceEdits;
     try {
       const server = await api.getPreferences();
       // A local change made meanwhile, or still queued, is newer than this copy.
       if (this.preferenceEdits !== editsBefore || (await hasQueuedOp('put_preferences'))) return;
+      if (!live()) return;
       // Checked field by field, so a mode this build does not know falls back to Auto.
       this.setPreferencesLocal(restorePreferences(JSON.stringify(server), null));
     } catch {
@@ -172,16 +204,27 @@ class SaloStore {
     this.toastTimer = null;
     this.toastMsg = null;
     this.toastUndo = null;
+    const notice = this.pendingNotice;
+    this.pendingNotice = null;
+    if (notice) this.toast(notice);
+  }
+
+  /** A toast that waits for an open Undo toast to close instead of replacing it. */
+  private notify(msg: string) {
+    if (this.toastUndo) this.pendingNotice = msg;
+    else this.toast(msg);
   }
 
   async init() {
+    // Ops queued before sign-in (the legacy appearance push) belong to the stored session's user.
+    setOutboxUser(getStoredSession().user?.id ?? null);
     await this.retireLegacyAppearance();
     this.queuedCount = await getQueueCount();
 
     window.addEventListener('online', () => {
       this.online = true;
       this.backoffMs = 5000;
-      void this.syncNow(true);
+      void this.syncAfterReconnect();
     });
     window.addEventListener('offline', () => {
       this.online = false;
@@ -198,31 +241,93 @@ class SaloStore {
       return;
     }
 
-    try {
-      const h = await api.health();
-      this.hasUsers = h.has_users;
-      this.online = true;
-    } catch {
-      this.online = false;
-    }
-
-    const session = getStoredSession();
-    if (session.accessToken && session.user) {
-      this.user = session.user;
-      await this.loadAfterAuth();
-    }
+    await this.checkHealth();
+    // A server too old for this app gets no further requests; the gate shows instead.
+    if (!this.serverTooOld) await this.resumeSession();
 
     this.ready = true;
   }
 
+  /** Back online: asks the server's health first, so a server too old for this app gets no ops. */
+  private async syncAfterReconnect() {
+    await this.checkHealth();
+    await this.syncNow(true);
+  }
+
+  /** Signs back in from the stored session, behind the loading screen, if no one is signed in. */
+  private async resumeSession() {
+    const session = getStoredSession();
+    if (this.user || !session.accessToken || !session.user) return;
+    this.ready = false;
+    try {
+      this.user = session.user;
+      await this.loadAfterAuth();
+    } finally {
+      this.ready = true;
+    }
+  }
+
+  /** Refuses a server too old for this app (ServerTooOldError) and keeps the saved address. */
   async connectServer(rawUrl: string) {
     const h = await api.testServer(rawUrl);
+    if (isServerTooOld(h)) throw new ServerTooOldError(h.version);
     setServerUrl(rawUrl);
     this.hasUsers = h.has_users;
+    this.noteServerHealth(h);
     this.online = true;
     this.needsServerSetup = false;
+    await this.resumeSession();
     return h;
   }
+
+  private noteServerHealth(h: HealthResponse) {
+    this.serverVersion = h.version;
+    this.serverApiLevel = h.api_level ?? null;
+    this.serverTooOld = isServerTooOld(h);
+  }
+
+  /**
+   * The too-old gate's Retry: asks the server again and, once it is new enough, enters the
+   * app as a cold start would. False while the server is unreachable or still too old.
+   */
+  async recheckServer(): Promise<boolean> {
+    if (!(await this.checkHealth()) || this.serverTooOld) return false;
+    await this.resumeSession();
+    return true;
+  }
+
+  /** Asks the server for its health; false when it cannot be reached. */
+  async checkHealth(): Promise<boolean> {
+    try {
+      const h = await api.health();
+      this.hasUsers = h.has_users;
+      this.noteServerHealth(h);
+      this.online = true;
+      return true;
+    } catch {
+      this.online = false;
+      return false;
+    }
+  }
+
+  /**
+   * Sends the profile with `patch` applied and takes the server's profile and targets.
+   * Saves run one at a time, each on the profile as the earlier ones left it. A patch that
+   * depends on the profile (a toggle, one custom macro) is a function of it, read when its save
+   * runs, so quick edits do not undo each other. Needs the server; a failure rejects and leaves
+   * the profile as it was.
+   */
+  saveProfile = createProfileSaver({
+    current: () => this.profile,
+    put: (next) => api.putProfile(next),
+    accept: (res) => {
+      this.profile = res.profile;
+      this.targets = res.targets;
+      localStorage.setItem('salo_cached_profile', JSON.stringify(res));
+    },
+    // A save answered after sign-out (or for another account) is dropped and never fails.
+    session: () => this.session.capture(),
+  });
 
   private hydrateFromCacheOnly() {
     const cachedProf = localStorage.getItem('salo_cached_profile');
@@ -241,12 +346,14 @@ class SaloStore {
   }
 
   private async hydrateIndexedDbCaches() {
+    const live = this.session.capture();
     const [cachedDay, snap, cachedWeights, cachedStats] = await Promise.all([
       getCachedDiaryDay(this.activeDate),
       getKvCache<QuestsSnapshotResponse>('quests_snapshot'),
       getKvCache<WeightLogDto[]>('weights_cache'),
       getKvCache<StatsSummaryResponse>('stats_cache'),
     ]);
+    if (!live()) return;
     if (cachedDay && !this.diary) {
       this.diary = cachedDay;
     }
@@ -272,7 +379,7 @@ class SaloStore {
     this.keepTabVisible();
   }
 
-  private async persistQuestsSnapshotLocal() {
+  async persistQuestsSnapshotLocal() {
     if (!this.heroProfile) return;
     const snap: QuestsSnapshotResponse = {
       tags: this.tags,
@@ -288,26 +395,44 @@ class SaloStore {
 
   async loadAfterAuth() {
     const session = getStoredSession();
+    const userId = session.user?.id ?? null;
+    // The device caches hold another account's copies (no sign-out between): clear them first.
+    // A 0.1.x device has no owner yet; its caches are this user's.
+    const owner = localStorage.getItem(LS_CACHE_OWNER);
+    if (userId && owner !== null && owner !== userId) {
+      // Anything the reset hooks queue belongs to the old owner and waits for their sign-in.
+      setOutboxUser(owner);
+      await this.clearUserData();
+    }
     this.user = session.user;
+    setOutboxUser(userId);
+    if (userId) localStorage.setItem(LS_CACHE_OWNER, userId);
+    const live = this.session.capture();
 
     // 1. Instant local hydration so UI opens in < 10 ms even offline
     this.hydrateFromCacheOnly();
     await this.hydrateIndexedDbCaches();
+    if (!live()) return;
 
     // 2. Drain any pending local changes BEFORE pulling server state
     this.queuedCount = await getQueueCount();
+    this.syncRejectedCount = (await getSyncRejected(userId)).length;
+    if (!live()) return;
     if (this.queuedCount > 0) {
       await this.syncNow(true);
     }
+    if (!live()) return;
 
     // 3. Reconcile cleanly with server when reachable
     const preferencesLoad = this.loadPreferences();
     try {
       const profRes = await api.getProfile();
+      if (!live()) return;
       this.profile = profRes.profile;
       this.targets = profRes.targets;
       localStorage.setItem('salo_cached_profile', JSON.stringify(profRes));
     } catch {
+      if (!live()) return;
       this.online = false;
     }
 
@@ -324,11 +449,13 @@ class SaloStore {
   }
 
   async warmFoodCache() {
+    const live = this.session.capture();
     try {
       const [seedFoods, recent] = await Promise.all([
         api.searchFoods('', false),
         api.recentFoods(),
       ]);
+      if (!live()) return;
       await cacheFoods([...recent, ...seedFoods]);
     } catch {
       // ignore if offline
@@ -336,8 +463,11 @@ class SaloStore {
   }
 
   async loadDiary(date: string) {
+    if (!this.user) return;
+    const live = this.session.capture();
     this.activeDate = date;
     const cached = await getCachedDiaryDay(date);
+    if (!live()) return;
     if (cached) {
       this.diary = cached;
     } else {
@@ -346,6 +476,7 @@ class SaloStore {
 
     // If local changes are still queued, avoid overwriting optimistic day state.
     if ((await getQueueCount()) > 0) {
+      if (!live()) return;
       this.loadingDiary = false;
       if (!this.diary || this.diary.date !== date) {
         this.diary = this.buildEmptyDiary(date);
@@ -355,15 +486,24 @@ class SaloStore {
 
     try {
       const data = await api.getDiaryDay(date);
+      if (!live()) return;
+      // A change queued while the request was out is newer than this copy.
+      if ((await getQueueCount()) > 0 || !live()) {
+        if (live() && (!this.diary || this.diary.date !== date)) {
+          this.diary = cached ?? this.buildEmptyDiary(date);
+        }
+        return;
+      }
       this.diary = data;
       this.online = true;
       await cacheDiaryDay(data);
     } catch {
+      if (!live()) return;
       if (!this.diary || this.diary.date !== date) {
         this.diary = cached ?? this.buildEmptyDiary(date);
       }
     } finally {
-      this.loadingDiary = false;
+      if (live()) this.loadingDiary = false;
     }
   }
 
@@ -399,33 +539,54 @@ class SaloStore {
     };
   }
 
+  /**
+   * Takes the server's quests and hero, unless a local change was made or queued while the
+   * request was out: a quest ticked meanwhile would otherwise show as un-ticked until the next
+   * sync. Skipped while ops are waiting; the sync that sends them loads again.
+   */
   async loadQuestsSnapshot() {
-    if ((await getQueueCount()) > 0) return;
+    const live = this.session.capture();
     try {
-      const snap = await api.getQuestsSnapshot();
-      this.applySnapshotToState(snap);
-      await saveKvCache('quests_snapshot', snap);
-      void syncLocalQuestNotifications(snap.upcoming_reminders, true);
+      await loadServerCopy({
+        fetch: () => api.getQuestsSnapshot(),
+        live,
+        edits: () => this.questsVersion,
+        queued: () => getQueueCount(),
+        apply: async (snap) => {
+          this.applySnapshotToState(snap);
+          await saveKvCache('quests_snapshot', snap);
+          void syncLocalQuestNotifications(snap.upcoming_reminders, true);
+        },
+      });
     } catch {
       // keep cached local state if offline
     }
   }
 
   async loadProgressData() {
-    if ((await getQueueCount()) > 0) return;
+    const live = this.session.capture();
     try {
-      const [w, s] = await Promise.all([api.getWeights(90), api.getStatsSummary(7)]);
-      this.weights = w.logs;
-      this.statsSummary = s;
-      await Promise.all([saveKvCache('weights_cache', w.logs), saveKvCache('stats_cache', s)]);
+      await loadServerCopy({
+        fetch: () => Promise.all([api.getWeights(90), api.getStatsSummary(7)]),
+        live,
+        edits: () => this.weights.length,
+        queued: () => getQueueCount(),
+        apply: async ([w, s]) => {
+          this.weights = w.logs;
+          this.statsSummary = s;
+          await Promise.all([saveKvCache('weights_cache', w.logs), saveKvCache('stats_cache', s)]);
+        },
+      });
     } catch {
       // keep cached local weights if offline
     }
   }
 
   async loadNotificationPrefs() {
+    const live = this.session.capture();
     try {
       const settings = await api.getNotificationSettings();
+      if (!live()) return;
       this.notifLeadDays = settings.lead_days;
       this.notifRemindTags = settings.remind_tags;
       this.recomputeRemindersLocal();
@@ -440,8 +601,11 @@ class SaloStore {
   }
 
   async loadTags() {
+    const live = this.session.capture();
     try {
-      this.tags = await api.listTags();
+      const tags = await api.listTags();
+      if (!live()) return;
+      this.tags = tags;
       await this.persistQuestsSnapshotLocal();
     } catch {
       // keep cached tags
@@ -449,14 +613,16 @@ class SaloStore {
   }
 
   async loadUpcomingReminders() {
+    const live = this.session.capture();
     try {
       const res = await api.getUpcomingReminders();
+      if (!live()) return;
       this.notifLeadDays = res.lead_days;
       this.notifRemindTags = res.remind_tags;
       this.upcomingReminders = res.reminders;
       void syncLocalQuestNotifications(res.reminders, res.enabled);
     } catch {
-      this.recomputeRemindersLocal();
+      if (live()) this.recomputeRemindersLocal();
     }
   }
 
@@ -517,30 +683,39 @@ class SaloStore {
     this.online = false;
   }
 
+  /**
+   * Sends the signed-in user's waiting ops. A server too old for this app gets none (the gate
+   * shows instead). Ops the server refuses are recorded, counted and announced once; they are
+   * never resent.
+   */
   async syncNow(quiet = false) {
-    if (!this.user) return;
+    if (!this.user || this.serverTooOld) return;
+    const live = this.session.capture();
     this.syncing = true;
     try {
-      const { synced, remaining } = await flushSyncQueue();
-      this.queuedCount = remaining;
+      const { synced, remaining, rejected } = await this.flushOutbox();
+      if (!live()) return;
       this.online = true;
+      this.syncFailed = false;
       this.backoffMs = 5000;
 
-      if (synced > 0) {
-        if (!quiet) {
-          this.toast(`Synced ${synced} change${synced === 1 ? '' : 's'}`);
-        }
-        // Reconcile canonical server state after batch flush finishes cleanly.
-        if (remaining === 0) {
-          await Promise.all([
-            this.loadDiary(this.activeDate),
-            this.loadQuestsSnapshot(),
-            this.loadProgressData(),
-          ]);
-        }
+      if (synced > 0 && !quiet && rejected === 0) {
+        this.toast(`Synced ${synced} change${synced === 1 ? '' : 's'}`);
       }
-    } catch {
-      this.online = false;
+      // Reconcile canonical server state after the batch; a refused op's optimistic change
+      // is undone on screen this way too.
+      if ((synced > 0 || rejected > 0) && remaining === 0) {
+        await Promise.all([
+          this.loadDiary(this.activeDate),
+          this.loadQuestsSnapshot(),
+          this.loadProgressData(),
+        ]);
+      }
+    } catch (err) {
+      if (!live()) return;
+      // A server that answered with an error is reachable: "Not synced" rather than "Offline".
+      this.online = err instanceof ApiError;
+      this.syncFailed = true;
       this.queuedCount = await getQueueCount();
       if (this.queuedCount > 0) {
         const wait = this.backoffMs;
@@ -552,15 +727,39 @@ class SaloStore {
     }
   }
 
+  /** One flush of the signed-in user's ops; refused ones update the count and toast once. */
+  private async flushOutbox(announce = true): Promise<FlushResult> {
+    const userId = this.user?.id ?? null;
+    const live = this.session.capture();
+    const result = await flushSyncQueue(userId);
+    if (!live()) return result;
+    this.queuedCount = result.remaining;
+    if (result.rejected > 0 && announce) {
+      this.syncRejectedCount = (await getSyncRejected(userId)).length;
+      const n = result.rejected;
+      this.notify(`${n} change${n === 1 ? '' : 's'} couldn’t sync`);
+    }
+    return result;
+  }
+
+  /** Forgets the record of changes the server refused (Settings › Server & sync). */
+  async clearSyncRejected() {
+    if (!this.user) return;
+    await clearSyncRejected(this.user.id);
+    this.syncRejectedCount = 0;
+  }
+
   async refreshAll() {
     if (this.refreshing) return;
+    const live = this.session.capture();
     this.refreshing = true;
     try {
-      if ((await getQueueCount()) > 0) {
-        const { remaining } = await flushSyncQueue();
-        this.queuedCount = remaining;
+      if (this.user && !this.serverTooOld && (await getQueueCount()) > 0) {
+        await this.flushOutbox();
+        this.syncFailed = false;
       }
       const profRes = await api.getProfile();
+      if (!live()) return;
       this.profile = profRes.profile;
       this.targets = profRes.targets;
       localStorage.setItem('salo_cached_profile', JSON.stringify(profRes));
@@ -571,11 +770,13 @@ class SaloStore {
         this.loadNotificationPrefs(),
         this.loadPreferences(),
       ]);
+      if (!live()) return;
       this.refreshVersion += 1;
       this.online = true;
       this.backoffMs = 5000;
       this.toast('Refreshed');
     } catch {
+      if (!live()) return;
       this.online = false;
       this.toast('Offline — showing local data');
     } finally {
@@ -1052,14 +1253,86 @@ class SaloStore {
     void this.commitMutation('update_hero_settings', payload as unknown as Record<string, unknown>);
   }
 
-  async signOut() {
+  /**
+   * Signs out (order in `signOutSteps`): this account's waiting changes go out with its token
+   * first. If some are still waiting after that (offline, say), nothing else happens and their
+   * count comes back, unless `discardUnsynced` is set. Then the session ends, the `onUserReset`
+   * hooks run, and what they queued gets one more flush before logout. Everything this device
+   * keeps for the account is cleared, except its outbox entries, which wait for its next
+   * sign-in (dropped only with `discardUnsynced`), and its `sync_rejected` entries.
+   */
+  async signOut(opts: { discardUnsynced?: boolean } = {}): Promise<{ signedOut: boolean; unsynced: number }> {
+    const userId = this.user?.id ?? null;
+    const res = await signOutSteps({
+      userId,
+      discardUnsynced: opts.discardUnsynced === true,
+      canFlush: !this.serverTooOld,
+      flush: () => this.flushOutbox(false),
+      queued: () => getQueueCount(userId),
+      endSession: () => this.endSession(),
+      runResetHooks: () => this.resetHooks.run(),
+      logout: () => api.logout(),
+      clearLocal: async () => {
+        clearSession();
+        await this.clearLocalState();
+      },
+      dropQueued: () => (userId ? dropQueuedOps(userId) : Promise.resolve(0)),
+    });
+    if (!res.signedOut) {
+      this.queuedCount = res.unsynced;
+      this.scheduleSync(this.backoffMs);
+    }
+    // After the clear, so the sign-in screen shows it (the record itself is kept).
+    if (res.rejected > 0) this.notify(`${res.rejected} change${res.rejected === 1 ? '' : 's'} couldn’t sync`);
+    return { signedOut: res.signedOut, unsynced: res.unsynced };
+  }
+
+  /**
+   * Forgets the signed-in user on this device, for an account switch without sign-out: ends
+   * the session, runs the `onUserReset` hooks, then clears the device copies and the store's
+   * state (`clearLocalState`). The outbox and the `sync_rejected` record are not touched.
+   */
+  private async clearUserData() {
+    this.endSession();
+    await this.resetHooks.run();
+    await this.clearLocalState();
+  }
+
+  /** Ends the session, so answers still on their way are dropped, and stops timers and toasts. */
+  private endSession() {
+    this.session.bump();
     if (this.syncTimer) clearTimeout(this.syncTimer);
-    await api.logout();
-    clearSession();
+    this.syncTimer = null;
+    this.pendingNotice = null;
+    this.clearToast();
+  }
+
+  /**
+   * Clears the IndexedDB caches (`clearLocalCaches`, which keeps `sync_rejected`), the
+   * per-user localStorage copies (LS_USER_CACHES) and the store's state. Only the light mode
+   * and window light stay, as device settings for the sign-in screen.
+   */
+  private async clearLocalState() {
+    // A sync a reset hook scheduled must not run after this.
+    this.session.bump();
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = null;
+    try {
+      await clearLocalCaches();
+    } catch {
+      // no IndexedDB here: nothing was cached
+    }
+    for (const key of LS_USER_CACHES) localStorage.removeItem(key);
+    const { light_mode, window_light } = this.preferences;
+    this.setPreferencesLocal({ ...DEFAULT_PREFERENCES, light_mode, window_light });
+    this.preferenceEdits = 0;
+
     this.user = null;
     this.profile = null;
     this.targets = null;
     this.diary = null;
+    this.loadingDiary = false;
+    this.activeDate = todayIsoDate();
     this.heroProfile = null;
     this.shopCatalog = [];
     this.tags = [];
@@ -1069,7 +1342,36 @@ class SaloStore {
     this.upcomingReminders = [];
     this.weights = [];
     this.statsSummary = null;
+    this.notifLeadDays = 7;
+    this.notifRemindTags = ['urgent', 'important'];
+    this.queuedCount = 0;
+    this.syncing = false;
+    this.syncFailed = false;
+    this.syncRejectedCount = 0;
+    this.backoffMs = 5000;
     this.setTab('diet');
+  }
+
+  /**
+   * For per-domain stores (Diet, Workout, Plan, Hero): `fn` runs whenever the signed-in user's
+   * data is cleared, on sign-out or when another account signs in on this device. It runs after
+   * the session has ended (`captureSession` checks are false) and before the IndexedDB caches
+   * and localStorage copies are cleared; sign-out waits for a returned promise. Clear the
+   * store's state there. Pending work may be committed there too (`commitMutation`): the op is
+   * stamped to the user being signed out, sign-out sends it with their token before logging
+   * out, and offline it waits in the outbox for their next sign-in. Returns a function that
+   * removes the hook.
+   */
+  onUserReset(fn: ResetHook): () => void {
+    return this.resetHooks.add(fn);
+  }
+
+  /**
+   * The current session, for async work: take it before the first await and check it before
+   * writing a result. It turns false at sign-out and when another account signs in.
+   */
+  captureSession(): () => boolean {
+    return this.session.capture();
   }
 }
 

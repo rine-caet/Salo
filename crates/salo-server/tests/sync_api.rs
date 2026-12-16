@@ -377,7 +377,14 @@ async fn one_bad_op_does_not_reject_the_batch() {
     assert_eq!(res["processed"], 2, "{res}");
     let errors = res["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1, "{res}");
-    assert!(errors[0].as_str().unwrap().starts_with("op-x: "), "{res}");
+    // Per-op errors name the op's position, even when it carries an id.
+    assert!(
+        errors[0]
+            .as_str()
+            .unwrap()
+            .starts_with("op[1]: invalid operation: "),
+        "{res}"
+    );
     let prefs = srv
         .json(Method::GET, "/api/v1/preferences", Some(&tok), None)
         .await;
@@ -394,6 +401,34 @@ async fn one_bad_op_does_not_reject_the_batch() {
     assert_eq!(res["processed"], 0, "{res}");
     assert!(
         res["errors"][0].as_str().unwrap().starts_with("op[0]: "),
+        "{res}"
+    );
+}
+
+/// A malformed op that shares its id with an applied one is named by position, so the client
+/// can tell which of the two the server refused.
+#[tokio::test]
+async fn a_malformed_op_is_named_by_position_not_id() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            { "op": "create_habit", "id": "h1", "title": "Read" },
+            { "op": "update_habit", "id": "h1", "title": 42 }
+        ]}),
+    )
+    .await;
+    assert_eq!(res["processed"], 1, "{res}");
+    let errors = res["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{res}");
+    assert!(
+        errors[0]
+            .as_str()
+            .unwrap()
+            .starts_with("op[1]: invalid operation: "),
         "{res}"
     );
 }

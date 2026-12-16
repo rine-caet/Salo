@@ -286,16 +286,13 @@ pub async fn sync_batch(
     let mut skipped_duplicates = 0;
     let mut errors = Vec::new();
 
+    // Every per-op error starts with `op[{idx}]: `: ops can share an id (a create and an update
+    // of one habit), so only the position tells the client which one was refused.
     for (idx, raw) in req.operations.into_iter().enumerate() {
-        let raw_id = raw
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned);
         let op = match serde_json::from_value::<SyncOperation>(raw) {
             Ok(op) => op,
             Err(e) => {
-                let label = raw_id.unwrap_or_else(|| format!("op[{idx}]"));
-                errors.push(format!("{label}: invalid operation: {e}"));
+                errors.push(format!("op[{idx}]: invalid operation: {e}"));
                 continue;
             }
         };
