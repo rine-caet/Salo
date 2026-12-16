@@ -19,6 +19,7 @@ import {
 } from '../localRpg.ts';
 import { getKvCache, getQueueCount, saveKvCache } from '../offline.ts';
 import type { SyncOpType } from '../offline.ts';
+import { createPendingDeletes } from '../pendingDeletes.ts';
 import {
   cleanTagName,
   dailyCreatePayload,
@@ -28,7 +29,6 @@ import {
   habitPayload,
   habitScoreLocal,
   todoPayload,
-  UNDO_MS,
 } from '../quests.ts';
 import type { DailyInput, HabitInput, TodoInput } from '../quests.ts';
 import { compareText, isDueWithHistory, recordRule, ruleFromEditor } from '../recurrence.ts';
@@ -36,6 +36,17 @@ import { salo } from '../state.svelte.ts';
 import type { HabitDto, TagDto, TaskDto } from '../types.ts';
 import type { QuestItem } from '../types/quests.ts';
 import { todayIsoDate } from '../units.ts';
+import { planUi } from './planUi.svelte.ts';
+
+/** "Delete forever" ops still inside their undo window. */
+const pendingDeletes = createPendingDeletes();
+
+// Nothing of the last user's Plan tab survives a sign-out or account switch: no open sheet, no
+// filters, and no delete still waiting to be queued into the next session.
+salo.onUserReset(() => {
+  pendingDeletes.cancelAll();
+  planUi.reset();
+});
 
 // A new local day: the snapshot's due flags, streaks and completions are reloaded for it.
 onDayChange(() => {
@@ -358,6 +369,8 @@ function archive(item: QuestItem): void {
  */
 function restore(item: QuestItem): void {
   const today = todayIsoDate();
+  // Restored inside a "Delete forever" undo window: the delete is called off.
+  pendingDeletes.cancel(itemId(item));
   if (item.kind === 'habit') {
     salo.habits = reinsert(salo.habits, { ...item.habit, archived: false }, () => true);
     commit('update_habit', { id: item.habit.id, archived: false, today });
@@ -379,34 +392,41 @@ function restore(item: QuestItem): void {
   settle();
 }
 
-/** Hard delete after the undo window. If the app closes inside it, the item stays archived. */
+/**
+ * Hard delete after the undo window. If the app closes inside it, the item stays archived. Undo,
+ * a Restore of the same item, or a sign-out inside the window calls the delete off.
+ */
 function deleteForever(item: QuestItem, onUndo: () => void): void {
   const op: SyncOpType = item.kind === 'habit' ? 'delete_habit' : 'delete_task';
   const id = itemId(item);
-  const timer = setTimeout(() => {
-    commit(op, { id });
-  }, UNDO_MS);
+  pendingDeletes.schedule(id, () => commit(op, { id }));
   salo.toast('Deleted forever', {
     undo: () => {
-      clearTimeout(timer);
+      pendingDeletes.cancel(id);
       onUndo();
     },
   });
 }
 
-/** A server read that is cached on success and served from the cache when it fails. */
+/**
+ * A server read that is cached on success and served from the cache when it fails. A reply that
+ * lands after sign-out is neither cached nor returned: the next account must not see it.
+ */
 async function readThrough<T>(
   key: string,
   fetcher: () => Promise<T>,
 ): Promise<{ data: T | null; fresh: boolean }> {
+  const live = salo.captureSession();
   let data: T;
   try {
     data = await fetcher();
   } catch {
     const cached = await getKvCache<T>(key).catch(() => undefined);
-    return { data: cached ?? null, fresh: false };
+    return { data: live() ? (cached ?? null) : null, fresh: false };
   }
+  if (!live()) return { data: null, fresh: false };
   await saveKvCache(key, data).catch(() => undefined);
+  if (!live()) return { data: null, fresh: false };
   return { data, fresh: true };
 }
 
@@ -422,7 +442,8 @@ export class LiveRead<T> {
  * A Plan read that follows `source` (call during component init). Each new key shows its cached
  * copy at once, then the server's reply through `readThrough`. The same key is fetched again only
  * after a sync that pushed changes, a pull-to-refresh or a new local day, once nothing is pending
- * (`needsRefetch`). `source` returning `null` pauses the read.
+ * (`needsRefetch`). `source` returning `null` pauses the read. Replies that land after sign-out
+ * are dropped.
  */
 export function liveRead<T>(
   source: () => { key: string; fetch: () => Promise<T> } | null,
@@ -447,12 +468,13 @@ export function liveRead<T>(
     seen = stamp;
     const mine = ++seq;
     const version = untrack(() => salo.questsVersion);
+    const live = salo.captureSession();
     let replied = false;
 
     if (untrack(() => read.key) !== src.key) {
       void getKvCache<T>(src.key)
         .then((cached) => {
-          if (mine !== seq || replied || cached === undefined) return;
+          if (mine !== seq || replied || cached === undefined || !live()) return;
           read.key = src.key;
           read.data = cached;
           read.version = null;
@@ -462,7 +484,8 @@ export function liveRead<T>(
 
     void readThrough(src.key, src.fetch).then(async ({ data, fresh }) => {
       const queued = fresh ? await getQueueCount().catch(() => 1) : 0;
-      if (mine !== seq) return;
+      // A reply from a session that has ended belongs to the last user.
+      if (mine !== seq || !live()) return;
       replied = true;
       const current = readIsCurrent({
         fresh,

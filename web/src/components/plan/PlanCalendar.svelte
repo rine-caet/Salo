@@ -113,9 +113,11 @@
   $effect(() => {
     const key = monthKey;
     if (planUi.zoom !== 'month' || key in untrack(() => bases)) return;
+    const live = salo.captureSession();
     void getKvCache<MonthBase>(baseKey(key))
       .then((saved) => {
-        if (!(key in bases)) bases = { ...bases, [key]: saved ?? null };
+        // A copy read for the last user is not this session's base.
+        if (live() && !(key in bases)) bases = { ...bases, [key]: saved ?? null };
       })
       .catch(() => undefined);
   });
