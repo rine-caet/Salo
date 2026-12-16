@@ -139,11 +139,18 @@ pub async fn record_weight_internal(
     }
 
     if let Some(cid) = req.client_uuid.as_deref() {
+        // Stored under this client id, or merged into an entry under it (a replay changes nothing).
         let existing = sqlx::query(
-            "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE client_uuid = ? AND user_id = ?",
+            "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs
+             WHERE user_id = ? AND (client_uuid = ? OR id IN
+               (SELECT weight_log_id FROM weight_log_aliases WHERE user_id = ? AND client_uuid = ?))
+             ORDER BY (client_uuid = ?) DESC LIMIT 1",
         )
+        .bind(user_id)
         .bind(cid)
         .bind(user_id)
+        .bind(cid)
+        .bind(cid)
         .fetch_optional(pool)
         .await?;
 
@@ -152,7 +159,8 @@ pub async fn record_weight_internal(
             return Ok((
                 WeightLogDto {
                     id: r.get("id"),
-                    client_uuid: r.get("client_uuid"),
+                    // Echoed like the merge response does.
+                    client_uuid: Some(cid.to_string()),
                     logged_date: r.get("logged_date"),
                     weight_kg: w,
                     moving_avg_7d: w,
@@ -196,6 +204,18 @@ pub async fn record_weight_internal(
                 .bind(&existing_id)
                 .execute(&mut *tx)
                 .await?;
+            // The client keeps addressing the entry by its own id: record where it went.
+            if let Some(cid) = req.client_uuid.as_deref() {
+                sqlx::query(
+                    "INSERT INTO weight_log_aliases (user_id, client_uuid, weight_log_id) VALUES (?, ?, ?)
+                     ON CONFLICT(user_id, client_uuid) DO UPDATE SET weight_log_id = excluded.weight_log_id",
+                )
+                .bind(user_id)
+                .bind(cid)
+                .bind(&existing_id)
+                .execute(&mut *tx)
+                .await?;
+            }
             existing_id
         }
         None => {
@@ -289,7 +309,7 @@ pub async fn put_weight(
     Path(id): Path<String>,
     Json(req): Json<UpdateWeightRequest>,
 ) -> AppResult<Json<WeightLogDto>> {
-    Ok(Json(update_weight_internal(&state.pool, &auth.user_id, &id, None, req).await?))
+    Ok(Json(update_weight_internal(&state.pool, &auth.user_id, &id, req).await?))
 }
 
 /// `DELETE /api/v1/weight/{id}`
@@ -298,19 +318,14 @@ pub async fn delete_weight(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    delete_weight_internal(&state.pool, &auth.user_id, &id, None).await?;
+    delete_weight_internal(&state.pool, &auth.user_id, &id).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
-/// The entry `id` names (row id or `client_uuid`). When neither matches and `original_date` is
-/// given, the latest entry on that date: a same-date POST merges into the older row, so the
-/// client's uuid may never have been stored (offline sync sends the date it last saw).
-async fn find_entry(
-    conn: &mut SqliteConnection,
-    user_id: &str,
-    id: &str,
-    original_date: Option<&str>,
-) -> AppResult<SqliteRow> {
+/// The entry `id` names: this user's row with that id or `client_uuid`, else the row a same-date
+/// POST under that client id merged into (`weight_log_aliases`). Nothing else: an id whose entry
+/// is gone is not found, so a stale edit or delete never lands on another entry of its date.
+async fn find_entry(conn: &mut SqliteConnection, user_id: &str, id: &str) -> AppResult<SqliteRow> {
     let by_id = sqlx::query(
         "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE user_id = ? AND (id = ? OR client_uuid = ?) ORDER BY (id = ?) DESC LIMIT 1",
     )
@@ -320,30 +335,30 @@ async fn find_entry(
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let row = match (by_id, original_date) {
-        (Some(row), _) => Some(row),
-        (None, Some(date)) => {
+    let row = match by_id {
+        Some(row) => Some(row),
+        None => {
             sqlx::query(
-                "SELECT id, client_uuid, logged_date, weight_kg, note FROM weight_logs WHERE user_id = ? AND logged_date = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                "SELECT w.id, w.client_uuid, w.logged_date, w.weight_kg, w.note
+                 FROM weight_log_aliases a JOIN weight_logs w ON w.id = a.weight_log_id
+                 WHERE a.user_id = ? AND a.client_uuid = ? AND w.user_id = ?",
             )
             .bind(user_id)
-            .bind(date)
+            .bind(id)
+            .bind(user_id)
             .fetch_optional(&mut *conn)
             .await?
         }
-        (None, None) => None,
     };
     row.ok_or_else(|| AppError::NotFound("weight entry not found".to_string()))
 }
 
-/// Edits one entry (matched by row id or `client_uuid`, else `original_date`, see `find_entry`).
-/// Moving it onto a date that already has another entry is a 409. Rewards follow the dates: a
-/// date left empty is reversed, a new date is awarded.
+/// Edits one entry (see `find_entry`). Moving it onto a date that already has another entry is
+/// a 409. Rewards follow the dates: a date left empty is reversed, a new date is awarded.
 pub(crate) async fn update_weight_internal(
     pool: &SqlitePool,
     user_id: &str,
     id: &str,
-    original_date: Option<&str>,
     req: UpdateWeightRequest,
 ) -> AppResult<WeightLogDto> {
     if let Some(kg) = req.weight_kg {
@@ -352,12 +367,9 @@ pub(crate) async fn update_weight_internal(
     if let Some(d) = req.logged_date.as_deref() {
         validate_iso_date(d)?;
     }
-    if let Some(d) = original_date {
-        validate_iso_date(d)?;
-    }
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = find_entry(&mut tx, user_id, id, original_date).await?;
+    let row = find_entry(&mut tx, user_id, id).await?;
     let row_id: String = row.get("id");
     let old_date: String = row.get("logged_date");
     let new_date = req.logged_date.clone().unwrap_or_else(|| old_date.clone());
@@ -429,19 +441,15 @@ pub(crate) async fn update_weight_internal(
     })
 }
 
-/// Hard-deletes one entry (matched by row id or `client_uuid`, else `original_date`, see
-/// `find_entry`). Deleting the last entry of a date reverses that date's weigh-in reward.
+/// Hard-deletes one entry (see `find_entry`); its aliases go with it. Deleting the last entry of
+/// a date reverses that date's weigh-in reward.
 pub(crate) async fn delete_weight_internal(
     pool: &SqlitePool,
     user_id: &str,
     id: &str,
-    original_date: Option<&str>,
 ) -> AppResult<()> {
-    if let Some(d) = original_date {
-        validate_iso_date(d)?;
-    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = find_entry(&mut tx, user_id, id, original_date).await?;
+    let row = find_entry(&mut tx, user_id, id).await?;
     let row_id: String = row.get("id");
     let date: String = row.get("logged_date");
     let max_before: Option<String> =

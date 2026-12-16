@@ -173,16 +173,14 @@ pub enum SyncOperation {
     DeleteSet {
         id: String,
     },
-    /// `original_date`: the entry's date as the client last saw it, used when `id` is unknown.
+    /// `id`: the entry's row id or client id, including one that merged into another entry.
     UpdateWeight {
         id: String,
-        original_date: Option<String>,
         #[serde(flatten)]
         req: UpdateWeightRequest,
     },
     DeleteWeight {
         id: String,
-        original_date: Option<String>,
     },
     CreateMilestone(CreateMilestoneRequest),
     UpdateMilestone {
@@ -467,23 +465,11 @@ pub async fn sync_batch(
             SyncOperation::DeleteSet { id } => {
                 ignore_not_found(delete_set_internal(&state.pool, &auth.user_id, &id).await)
             }
-            SyncOperation::UpdateWeight {
-                id,
-                original_date,
-                req,
-            } => ignore_not_found(
-                update_weight_internal(
-                    &state.pool,
-                    &auth.user_id,
-                    &id,
-                    original_date.as_deref(),
-                    req,
-                )
-                .await,
+            SyncOperation::UpdateWeight { id, req } => ignore_not_found(
+                update_weight_internal(&state.pool, &auth.user_id, &id, req).await,
             ),
-            SyncOperation::DeleteWeight { id, original_date } => ignore_not_found(
-                delete_weight_internal(&state.pool, &auth.user_id, &id, original_date.as_deref())
-                    .await,
+            SyncOperation::DeleteWeight { id } => ignore_not_found(
+                delete_weight_internal(&state.pool, &auth.user_id, &id).await,
             ),
             SyncOperation::CreateMilestone(req) => {
                 ignore_not_found(create_milestone_internal(&state.pool, &auth.user_id, req).await)

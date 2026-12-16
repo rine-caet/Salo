@@ -101,6 +101,15 @@ CREATE TABLE IF NOT EXISTS weight_milestones (
 CREATE INDEX IF NOT EXISTS idx_weight_milestones_user
     ON weight_milestones(user_id);
 
+-- A weigh-in POSTed on a date that already has an entry merges into it; its client id then
+-- names that entry, so later edits and deletes sent with it reach the right row.
+CREATE TABLE IF NOT EXISTS weight_log_aliases (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_uuid TEXT NOT NULL,
+    weight_log_id TEXT NOT NULL REFERENCES weight_logs(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, client_uuid)
+);
+
 ALTER TABLE habits ADD COLUMN reset_frequency TEXT NOT NULL DEFAULT 'daily'
     CHECK (reset_frequency IN ('daily', 'weekly', 'monthly'));
 ALTER TABLE habits ADD COLUMN streak_protection INTEGER NOT NULL DEFAULT 0;

@@ -262,3 +262,53 @@ async fn milestones_crud_and_reached() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn merged_client_id_reaches_its_row() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "password123").await;
+    setup_profile(&srv, &token).await;
+    let before = xp(&srv, &token).await;
+
+    let first = post_weight(&srv, &token, DATE, 76.6, "c-1").await;
+    let row_id = first["id"].as_str().unwrap().to_string();
+    // A second device's weigh-in on the same date merges into the first row.
+    post_weight(&srv, &token, DATE, 76.4, "c-2").await;
+
+    // Its edit, addressed to its own client id, lands on the row it merged into.
+    let edited = srv
+        .json(
+            Method::PUT,
+            "/api/v1/weight/c-2",
+            Some(&token),
+            Some(json!({ "weight_kg": 76.0 })),
+        )
+        .await;
+    assert_eq!(edited["id"], row_id.as_str());
+    assert_eq!(tenths(&srv, &row_id).await, 760);
+    assert_eq!(rows_for(&srv, DATE).await, 1);
+
+    // Replaying the merged POST changes nothing.
+    let replay = post_weight(&srv, &token, DATE, 76.4, "c-2").await;
+    assert_eq!(replay["id"], row_id.as_str());
+    assert_eq!(tenths(&srv, &row_id).await, 760);
+
+    // So does its delete, through offline sync.
+    let res = srv
+        .json(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&token),
+            Some(json!({ "operations": [{ "op": "delete_weight", "id": "c-2" }] })),
+        )
+        .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 1, "{res}");
+    assert_eq!(rows_for(&srv, DATE).await, 0);
+    assert_eq!(xp(&srv, &token).await, before);
+    assert_eq!(
+        srv.sql_i64("SELECT COUNT(*) FROM weight_log_aliases").await,
+        0,
+        "the alias goes with its row"
+    );
+}

@@ -247,49 +247,71 @@ async fn offline_session_joins_one_started_elsewhere() {
     assert_eq!(sets[0]["id"], "set-curl");
 }
 
-#[tokio::test]
-async fn delete_weight_falls_back_to_original_date() {
-    let srv = TestServer::new().await;
-    let (tok, _) = srv.register_admin("alice", "password123").await;
-    for (uuid, kg) in [("w-first", 80.0), ("w-second", 79.5)] {
-        srv.json(
-            Method::POST,
-            "/api/v1/weight",
-            Some(&tok),
-            Some(json!({ "client_uuid": uuid, "logged_date": "2026-12-14", "weight_kg": kg })),
-        )
+/// Two weigh-ins on `2026-12-14` (as an upgraded 0.1.x database can hold), the first of which
+/// another device deletes. Returns the id of the one left.
+async fn one_of_two_weigh_ins_deleted_elsewhere(srv: &TestServer, tok: &str) -> String {
+    let uid = srv.user_id("alice").await;
+    for (i, kg) in [80.0, 79.5].iter().enumerate() {
+        srv.sql_exec(&format!(
+            "INSERT INTO weight_logs (id, client_uuid, user_id, logged_date, weight_kg, note, created_at) \
+             VALUES ('w{i}', 'w-{i}', '{uid}', '2026-12-14', {kg}, NULL, '2026-12-14T0{i}:00:00+00:00')"
+        ))
         .await;
     }
-    // The second weigh-in merged into the first row, so its uuid was never stored.
-    assert_eq!(
-        srv.sql_i64("SELECT COUNT(*) FROM weight_logs WHERE client_uuid = 'w-second'")
-            .await,
-        0
-    );
+    srv.json(Method::DELETE, "/api/v1/weight/w-0", Some(tok), None)
+        .await;
+    "w1".to_string()
+}
 
-    let batch = json!({ "operations": [
-        { "op": "delete_weight", "id": "w-second", "original_date": "2026-12-14" }
-    ]});
-    let res = sync(&srv, &tok, &batch).await;
+// The ops carry `original_date` as a client built against the dropped date fallback would:
+// it is ignored, so a stale op never lands on another entry of that date.
+
+#[tokio::test]
+async fn stale_weight_delete_keeps_the_other_entry() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let left = one_of_two_weigh_ins_deleted_elsewhere(&srv, &tok).await;
+
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            { "op": "delete_weight", "id": "w-0", "original_date": "2026-12-14" }
+        ]}),
+    )
+    .await;
     assert_eq!(res["errors"], json!([]), "{res}");
-    assert_eq!(res["processed"], 1, "{res}");
+    assert_eq!(res["skipped_duplicates"], 1, "{res}");
     assert_eq!(
-        srv.sql_i64("SELECT COUNT(*) FROM weight_logs WHERE logged_date = '2026-12-14'")
+        srv.sql_text("SELECT id FROM weight_logs WHERE logged_date = '2026-12-14'")
             .await,
-        0
+        left
     );
-    assert_eq!(
-        srv.sql_i64(
-            "SELECT COUNT(*) FROM reward_events WHERE kind = 'weigh_in' AND reversed_at IS NULL"
-        )
-        .await,
-        0
-    );
+}
 
-    // Nothing left on that date: the replay is skipped.
-    let again = sync(&srv, &tok, &batch).await;
-    assert_eq!(again["errors"], json!([]), "{again}");
-    assert_eq!(again["skipped_duplicates"], 1, "{again}");
+#[tokio::test]
+async fn stale_weight_update_leaves_other_entries_alone() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let left = one_of_two_weigh_ins_deleted_elsewhere(&srv, &tok).await;
+
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            { "op": "update_weight", "id": "w-0", "original_date": "2026-12-14", "weight_kg": 90.0 }
+        ]}),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["skipped_duplicates"], 1, "{res}");
+    assert_eq!(
+        srv.sql_i64(&format!(
+            "SELECT CAST(weight_kg * 10 AS INTEGER) FROM weight_logs WHERE id = '{left}'"
+        ))
+        .await,
+        795
+    );
 }
 
 #[tokio::test]
