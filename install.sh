@@ -238,6 +238,35 @@ read_env_var() {
   printf '%s' "$fallback"
 }
 
+# Copies the database, its -wal and .jwt_secret from DATA_DIR into a new directory under
+# backups/ and prints its path. In system mode the salo account owns DATA_DIR and backups/,
+# so a fixed name there could be a link that salo planted in advance. mktemp -d makes a name
+# nobody can predict, and the directory is checked from inside before anything is copied:
+# its physical path is the one mktemp printed, it belongs to us, its mode is 0700 and it is
+# empty. Returns 1, after removing only that directory, if a check or a copy fails.
+make_safety_backup() { # <prefix>
+  local data_dir db_name stamp bak_dir
+  data_dir="$(cd -P -- "$DATA_DIR" && pwd -P)" || return 1
+  db_name="$(basename -- "$DB_PATH")"
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  mkdir -p -- "${data_dir}/backups" || return 1
+  bak_dir="$(mktemp -d "${data_dir}/backups/${1}-${stamp}-XXXXXX")" || return 1
+  if ! (
+    cd -- "$bak_dir" || exit 1
+    [[ "$(pwd -P)" == "$bak_dir" && "$(stat -c '%u %a' .)" == "${EUID} 700" && -z "$(ls -A)" ]] || exit 1
+    for f in "$db_name" "${db_name}-wal" .jwt_secret; do
+      if [[ -f "${data_dir}/${f}" ]]; then
+        cp -a -- "${data_dir}/${f}" "./${f}" || exit 1
+      fi
+    done
+    chmod 0755 .
+  ); then
+    rm -rf -- "$bak_dir"
+    return 1
+  fi
+  printf '%s' "$bak_dir"
+}
+
 prepare_binary() {
   local auto_use_prebuilt="${1:-0}"
   SOURCE_BINARY=""
@@ -508,10 +537,15 @@ if [[ $UPDATE_MODE -eq 1 ]]; then
   fi
 
   if [[ -f "$DB_PATH" ]]; then
-    STAMP="$(date +%Y%m%d-%H%M%S)"
-    BAK_DIR="${DATA_DIR}/backups/pre-update-${STAMP}"
-    mkdir -p "$BAK_DIR"
-    cp -a "${DB_PATH}"* "${DATA_DIR}/.jwt_secret" "$BAK_DIR/" 2>/dev/null || true
+    if ! BAK_DIR="$(make_safety_backup pre-update)"; then
+      fail "Could not make a complete pre-update backup (is the disk full?); nothing was updated."
+      if [[ "$MODE" == "system" ]]; then
+        systemctl start salo.service || true
+      else
+        warn "Start the server again with ${INSTALL_DIR}/bin/salo-start"
+      fi
+      exit 1
+    fi
     ok "Pre-update backup saved to ${BAK_DIR}"
   fi
 
@@ -714,10 +748,10 @@ fi
 
 # Perform factory reset if requested
 if [[ $DO_WIPE -eq 1 && -f "$DB_PATH" ]]; then
-  STAMP="$(date +%Y%m%d-%H%M%S)"
-  BAK_DIR="${DATA_DIR}/backups/pre-reset-${STAMP}"
-  mkdir -p "$BAK_DIR"
-  cp -a "${DATA_DIR}/salo.db"* "${DATA_DIR}/.jwt_secret" "$BAK_DIR/" 2>/dev/null || true
+  if ! BAK_DIR="$(make_safety_backup pre-reset)"; then
+    fail "Could not make a complete backup before the factory reset (is the disk full?); nothing was deleted."
+    exit 1
+  fi
   rm -f "${DATA_DIR}/salo.db" "${DATA_DIR}/salo.db-wal" "${DATA_DIR}/salo.db-shm" "${DATA_DIR}/.jwt_secret"
   ok "Factory reset applied (previous files backed up to ${BAK_DIR})"
 fi

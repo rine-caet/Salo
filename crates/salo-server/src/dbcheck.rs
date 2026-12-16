@@ -89,7 +89,10 @@ async fn build_report(
 
     let (integrity_ok, integrity) = match integrity_rows(conn).await {
         Ok(rows) => (rows == ["ok"], rows),
-        Err(e) => (false, vec![e.to_string()]),
+        Err(e) if is_damage(&e) => (false, vec![e.to_string()]),
+        // The file could not be read at all (permissions, a read-only directory without
+        // the WAL index, a lock): that says nothing about its integrity.
+        Err(e) => return Err(e.into()),
     };
 
     let mut tables = Vec::new();
@@ -141,6 +144,16 @@ async fn build_report(
         },
         tables,
     })
+}
+
+/// True for SQLite's SQLITE_CORRUPT (11) and SQLITE_NOTADB (26), the errors that mean the
+/// file itself is damaged, whatever their extended code.
+fn is_damage(e: &sqlx::Error) -> bool {
+    let code = match e {
+        sqlx::Error::Database(db) => db.code().and_then(|c| c.parse::<i32>().ok()),
+        _ => None,
+    };
+    matches!(code.map(|c| c & 0xff), Some(11 | 26))
 }
 
 async fn integrity_rows(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::Error> {

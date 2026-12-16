@@ -253,3 +253,51 @@ async fn cli_prints_json_only() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// A WAL database in a directory the checker cannot write, with no -shm beside it, cannot
+/// be opened read-only. That is an error (exit 1), not an integrity failure.
+#[tokio::test]
+async fn unopenable_database_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let path = fresh_db(&dir).await;
+    assert!(!dir.path().join("salo.db-shm").exists());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::File::create(dir.path().join("probe")).is_ok() {
+        // Running with CAP_DAC_OVERRIDE (root): the directory is still writable.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let result = run_db_check(&path).await;
+    let out = Command::new(env!("CARGO_BIN_EXE_salo-server"))
+        .args(["db-check", "--db"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(
+        matches!(result, Err(DbCheckError::Sqlx(_))),
+        "expected an open error, got {result:?}"
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!out.stderr.is_empty());
+}
+
+/// A file that is not a database at all fails the integrity check (exit 0, integrity_ok false).
+#[tokio::test]
+async fn not_a_database_fails_integrity() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("garbage.db");
+    std::fs::write(&path, vec![0x5au8; 8192]).unwrap();
+    let report = run_db_check(&path).await.unwrap();
+    assert!(!report.integrity_ok);
+    assert!(!report.integrity.is_empty());
+}

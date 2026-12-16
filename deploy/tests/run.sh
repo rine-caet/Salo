@@ -35,12 +35,15 @@ cat >"$STUBS/chown" <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
+# runuser drops every capability before it runs the command. Inside `unshare -r` the files
+# all belong to the mapped uid 0, so the command keeps owner access but loses the
+# DAC override: like the real salo account, it cannot write into a directory of mode 0500.
 cat >"$STUBS/runuser" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_LOG_DIR/runuser.log"
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
 shift
-exec "$@"
+exec setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@"
 EOF
 
 # Extra stub dir that makes `id -u salo` succeed, as on a dedicated install.
@@ -155,7 +158,7 @@ patch_admin() { # <case dir>
   local d="$1"
   printf 'SALO_DB_PATH=%s\n' "$d/data/salo.db" >"$d/salo.env"
   sed -e "s|^ENV_FILE=.*|ENV_FILE=\"$d/salo.env\"|" \
-    -e "s|/usr/local/bin/salo-backup|$d/no-such-salo-backup|g" \
+    -e "s|/usr/local/bin/salo-backup|$d/salo-backup|g" \
     -e "s|/usr/local/bin/salo-server|$SALO_SERVER_BIN|g" \
     -e "s|/var/lib/salo/salo.db|$d/data/salo.db|g" \
     deploy/salo-admin.sh >"$d/salo-admin.sh"
@@ -494,7 +497,8 @@ restore_swapped_dir_case() { # <case name> <mktemp template part to swap> <expec
   cp "$d/data/salo.db" "$d/live-before.db"
   make_good_db "$d/snapshot.db" from-backup
   gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
-  mkdir "$d/outside-dir"
+  # Root-owned, mode 0700 and empty, like /etc/credstore on systemd hosts.
+  mkdir -m 0700 "$d/outside-dir"
   SWAP_MATCH="$2" SWAP_TARGET="$d/outside-dir" EXTRA_STUB_PATH="$SWAP_STUBS" STUB_IS_ACTIVE_EXIT=0 \
     admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
   [[ $status -ne 0 ]] || die "restore exited 0"
@@ -619,6 +623,132 @@ case_admin_db_check_no_server() {
   [[ ! -s "$d/out" ]] || die "unexpected stdout: $(cat "$d/out")"
 }
 
+# A backups/ that the salo account replaced with a link to another directory is refused:
+# root makes no safety backup there, and the live database is unchanged.
+case_restore_backups_dir_symlinked() {
+  local d status=0 left
+  d="$(new_case_dir restore_backups_dir_symlinked)"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  rmdir "$d/data/backups"
+  mkdir -m 0700 "$d/elsewhere"
+  ln -s "$d/elsewhere" "$d/data/backups"
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/elsewhere/salo-20260101-000000.db.gz"
+  admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "restore exited 0"
+  grep -qF 'could not make a complete safety backup' "$d/err" || die "unexpected stderr: $(cat "$d/err")"
+  cmp -s "$d/live-before.db" "$d/data/salo.db" || die "live DB changed"
+  left=("$d"/elsewhere/pre-*)
+  [[ ${#left[@]} -eq 0 ]] || die "a safety backup was made through the link: ${left[*]}"
+  assert_no_staging "$d"
+}
+
+# A data path that runs through a symlink (as an admin may configure) still restores: the
+# checks compare physical paths.
+case_restore_symlinked_data_path() {
+  local d pre
+  d="$(new_case_dir restore_symlinked_data_path)"
+  make_good_db "$d/data/salo.db" live
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  ln -s data "$d/data-link"
+  patch_admin "$d"
+  printf 'SALO_DB_PATH=%s\n' "$d/data-link/salo.db" >"$d/salo.env"
+  admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || die "restore failed: $(cat "$d/err")"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-backup ]] || die "live DB lacks the backup's marker"
+  pre=("$d"/data/backups/pre-restore-*)
+  [[ ${#pre[@]} -eq 1 ]] || die "expected one pre-restore-* safety backup, found ${#pre[@]}"
+  assert_no_staging "$d"
+}
+
+# On a dedicated install, `salo-admin backup` runs as salo, so a link that salo planted at
+# the name the backup is about to write cannot make root write into a root-only directory.
+# <runner> is fallback (the inline snapshot) or salo-backup (deploy/backup.sh installed).
+backup_planted_link_case() { # <case name> <fallback|salo-backup>
+  local d status=0
+  d="$(new_case_dir "$1")"
+  make_good_db "$d/data/salo.db" live
+  patch_admin "$d"
+  [[ "$2" == fallback ]] || install -m 0755 deploy/backup.sh "$d/salo-backup"
+  mkdir -m 0500 "$d/root-only"
+  ln -s "$d/root-only/target.db" "$d/data/backups/salo-20260101-120000.db"
+  EXTRA_STUB_PATH="$SALO_USER_STUBS:$SAME_SECOND_STUBS" admin "$d" backup >"$d/out" 2>"$d/err" || status=$?
+  chmod 0700 "$d/root-only"
+  [[ ! -e "$d/root-only/target.db" ]] || die "root wrote through the planted link"
+  [[ $status -ne 0 ]] || die "backup exited 0: $(cat "$d/out")"
+  grep -q '^-u salo -- ' "$d/runuser.log" || die "backup did not run through runuser -u salo"
+}
+case_admin_backup_as_salo_fallback_link() { backup_planted_link_case admin_backup_as_salo_fallback_link fallback; }
+case_admin_backup_as_salo_script_link() { backup_planted_link_case admin_backup_as_salo_script_link salo-backup; }
+
+# With salo-backup installed and a salo account, the backup runs as salo and works.
+case_admin_backup_as_salo_ok() {
+  local d gz
+  d="$(new_case_dir admin_backup_as_salo_ok)"
+  make_good_db "$d/data/salo.db" as-salo
+  patch_admin "$d"
+  install -m 0755 deploy/backup.sh "$d/salo-backup"
+  EXTRA_STUB_PATH="$SALO_USER_STUBS" admin "$d" backup >"$d/out" 2>"$d/err" ||
+    die "salo-admin backup failed: $(cat "$d/err")"
+  grep -q '^Backup created: ' "$d/out" || die "no success line: $(cat "$d/out")"
+  grep -qxF -- "-u salo -- env SALO_DB_PATH=$d/data/salo.db SALO_BACKUP_DIR=$d/data/backups $d/salo-backup" \
+    "$d/runuser.log" || die "backup did not run salo-backup as salo: $(cat "$d/runuser.log" 2>&1)"
+  gz=("$d"/data/backups/salo-*.db.gz)
+  [[ ${#gz[@]} -eq 1 ]] || die "expected one salo-*.db.gz, found ${#gz[@]}"
+  gzip -dc "${gz[0]}" >"$d/unpacked.db"
+  [[ "$(sql "$d/unpacked.db" 'SELECT v FROM marker;')" == as-salo ]] || die "backup lacks the marker"
+}
+
+# --- install.sh safety backup ------------------------------------------------
+
+# Runs install.sh's make_safety_backup <prefix> with DATA_DIR=<case dir>/data and prints its
+# output. The function is cut out of install.sh, which cannot be sourced.
+install_safety_backup() { # <case dir> <prefix>
+  local fn
+  fn="$(sed -n '/^make_safety_backup() {/,/^}/p' install.sh)"
+  [[ -n "$fn" ]] || die "install.sh has no make_safety_backup function"
+  env PATH="${EXTRA_STUB_PATH:+$EXTRA_STUB_PATH:}$PATH" STUB_LOG_DIR="$1" DATA_DIR="$1/data" \
+    DB_PATH="$1/data/salo.db" bash -c "set -euo pipefail; $fn"$'\n''make_safety_backup "$1"' _ "$2"
+}
+
+# The pre-update backup goes into a new directory with an unpredictable name, so a link that
+# salo planted at the old predictable name is never followed, and only the database files and
+# .jwt_secret are copied (not salo.db.sh, which the old salo.db* glob picked up).
+case_install_safety_backup_ok() {
+  local d out left
+  d="$(new_case_dir install_safety_backup_ok)"
+  make_good_db "$d/data/salo.db" pre-update
+  printf 'jwt\n' >"$d/data/.jwt_secret"
+  printf 'echo planted\n' >"$d/data/salo.db.sh"
+  mkdir -m 0700 "$d/profile.d"
+  ln -s "$d/profile.d" "$d/data/backups/pre-update-20260101-120000"
+  out="$(EXTRA_STUB_PATH="$SAME_SECOND_STUBS" install_safety_backup "$d" pre-update 2>"$d/err")" ||
+    die "make_safety_backup failed: $(cat "$d/err")"
+  [[ "$out" == "$d/data/backups/pre-update-20260101-120000-"?????? && -d "$out" && ! -L "$out" ]] ||
+    die "unexpected backup dir: $out"
+  [[ "$(sql "$out/salo.db" 'SELECT v FROM marker;')" == pre-update ]] || die "backup lacks the marker"
+  [[ "$(cat "$out/.jwt_secret")" == jwt ]] || die "backup lacks .jwt_secret"
+  [[ ! -e "$out/salo.db.sh" ]] || die "salo.db.sh was copied"
+  left=("$d"/profile.d/* "$d"/profile.d/.*)
+  [[ ${#left[@]} -eq 0 ]] || die "written through the planted link: ${left[*]}"
+}
+
+# A new backup directory replaced by a link to a root-only directory before it is entered is
+# refused, and nothing is written there.
+case_install_safety_backup_swapped() {
+  local d status=0 left
+  d="$(new_case_dir install_safety_backup_swapped)"
+  make_good_db "$d/data/salo.db" pre-update
+  printf 'jwt\n' >"$d/data/.jwt_secret"
+  mkdir -m 0700 "$d/outside-dir"
+  SWAP_MATCH=pre-update- SWAP_TARGET="$d/outside-dir" EXTRA_STUB_PATH="$SWAP_STUBS" \
+    install_safety_backup "$d" pre-update >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "make_safety_backup exited 0: $(cat "$d/out")"
+  left=("$d"/outside-dir/* "$d"/outside-dir/.*)
+  [[ ${#left[@]} -eq 0 ]] || die "written through the symlink: ${left[*]}"
+}
+
 # --- runner ------------------------------------------------------------------
 
 failures=0
@@ -642,6 +772,8 @@ run_case() { # <name>
 
 run_case backup_ok
 run_case backup_corrupt
+run_case install_safety_backup_ok
+run_case install_safety_backup_swapped
 
 if unshare -r true 2>/dev/null; then
   mkdir "$TMP/tmpfs-probe"
@@ -658,7 +790,9 @@ if unshare -r true 2>/dev/null; then
     restore_dir_symlinked_wal restore_dir_symlinked_jwt restore_target_is_symlink \
     restore_staging_outside_data_dir restore_staging_fallback restore_staging_swapped \
     restore_safety_dir_swapped restore_stop_fails restore_start_fails \
-    restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
+    restore_dir_with_wal restore_backups_dir_symlinked restore_symlinked_data_path \
+    admin_backup_as_salo_fallback_link admin_backup_as_salo_script_link admin_backup_as_salo_ok \
+    admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
     run_case "$name"
   done
 else

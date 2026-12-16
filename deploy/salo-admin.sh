@@ -28,6 +28,14 @@ ENV_FILE="/etc/salo/salo.env"
 PORT="$(read_env_var "$ENV_FILE" "SALO_PORT" "8080")"
 DB_PATH="$(read_env_var "$ENV_FILE" "SALO_DB_PATH" "/var/lib/salo/salo.db")"
 DATA_DIR="$(dirname "$DB_PATH")"
+# enter_new_dir compares physical paths, so DATA_DIR is resolved once, here. The salo account
+# cannot replace DATA_DIR itself on a standard install (root owns /var/lib). Paths below it,
+# backups/ included, are built by appending text and never resolved, so a link that salo
+# makes there is refused instead of followed.
+if DATA_DIR_PHYSICAL="$(cd -P -- "$DATA_DIR" 2>/dev/null && pwd -P)"; then
+  DATA_DIR="$DATA_DIR_PHYSICAL"
+  DB_PATH="${DATA_DIR}/$(basename -- "$DB_PATH")"
+fi
 BACKUP_DIR="${DATA_DIR}/backups"
 
 ensure_salo_owner() {
@@ -37,12 +45,14 @@ ensure_salo_owner() {
   fi
 }
 
-# cd into a directory that mktemp -d has just made, and check that it is still that one:
-# owned by root, mode 0700 and empty. Where the salo account owns the parent, it could swap
-# the new directory for a symlink or a directory of its own before the cd. After the cd,
-# names relative to the working directory cannot be redirected by renaming any path.
-enter_new_dir() { # <dir>
-  cd -- "$1" && [[ "$(stat -c '%u %a' .)" == "${EUID} 700" && -z "$(ls -A)" ]]
+# cd into a directory that mktemp -d has just made, and check that it is still that one: the
+# physical working directory is the path mktemp printed, owned by root, mode 0700 and empty.
+# Where the salo account owns the parent, it could swap the new directory for a symlink to,
+# or a rename of, another empty root-only directory (such as /etc/credstore) before the cd;
+# pwd -P then names that other directory. After the cd, names relative to the working
+# directory cannot be redirected by renaming any path.
+enter_new_dir() { # <dir>: a physical path that mktemp -d has just printed
+  cd -- "$1" && [[ "$(pwd -P)" == "$1" && "$(stat -c '%u %a' .)" == "${EUID} 700" && -z "$(ls -A)" ]]
 }
 
 # Prints where restore makes its staging directory. That is the parent of DATA_DIR when only
@@ -112,6 +122,27 @@ db_integrity_ok() {
   fi
   DB_INTEGRITY_RESULT="$(sqlite3 -init /dev/null "$1" 'PRAGMA integrity_check;' 2>/dev/null)" || return 1
   [[ "$DB_INTEGRITY_RESULT" == "ok" ]]
+}
+
+# The inline snapshot that `backup` makes when salo-backup is not installed: the same steps
+# as backup.sh, without its retention. It runs in a shell of its own (see `backup`).
+snapshot_backup() { # <db path> <backup dir>
+  local stamp first_line
+  mkdir -p -- "$2"
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  SNAPSHOT_DB="${2}/salo-${stamp}.db"
+  # A failed .backup or gzip must not leave the uncompressed copy behind. After a successful
+  # gzip, which removes it, this does nothing.
+  trap 'rm -f -- "$SNAPSHOT_DB" "${SNAPSHOT_DB}-journal" "${SNAPSHOT_DB}-wal" "${SNAPSHOT_DB}-shm"' EXIT
+  sqlite3 "$1" ".backup '$SNAPSHOT_DB'"
+  if ! db_integrity_ok "$SNAPSHOT_DB"; then
+    echo "Backup copy failed its integrity check; no backup was written." >&2
+    first_line="$(grep -v -m1 '^\*\*\* in database ' <<<"$DB_INTEGRITY_RESULT" || true)"
+    echo "${first_line:-sqlite3 could not read the copy.}" >&2
+    exit 1
+  fi
+  gzip -f "$SNAPSHOT_DB"
+  echo "Backup created: ${SNAPSHOT_DB}.gz"
 }
 
 cmd="${1:-}"
@@ -184,33 +215,24 @@ case "$cmd" in
       echo "Database not found at $DB_PATH" >&2
       exit 1
     fi
-    mkdir -p "$BACKUP_DIR"
+    # The salo account owns backups/ and can plant a link at the name a backup is about to
+    # write, or swap salo.db for a link to another database. So on a dedicated install the
+    # backup runs as salo, as the timer does: it writes only where salo can write and reads
+    # only what salo can read, and its files already belong to salo.
+    as_salo=()
+    if id -u salo >/dev/null 2>&1; then
+      as_salo=(runuser -u salo --)
+    fi
     if [[ -x /usr/local/bin/salo-backup ]]; then
-      out="$(SALO_DB_PATH="$DB_PATH" SALO_BACKUP_DIR="$BACKUP_DIR" /usr/local/bin/salo-backup)"
-      ensure_salo_owner "$BACKUP_DIR"
-      echo "$out"
+      "${as_salo[@]}" env SALO_DB_PATH="$DB_PATH" SALO_BACKUP_DIR="$BACKUP_DIR" /usr/local/bin/salo-backup
     else
       if ! command -v sqlite3 >/dev/null 2>&1; then
         echo "sqlite3 CLI is required for online snapshot backups." >&2
         exit 1
       fi
-      stamp="$(date +%Y%m%d-%H%M%S)"
-      tmp_db="${BACKUP_DIR}/salo-${stamp}.db"
-      out_gz="${tmp_db}.gz"
-      # A failed .backup or gzip must not leave the uncompressed copy behind. After a
-      # successful gzip, which removes it, this does nothing.
-      trap 'rm -f -- "$tmp_db" "${tmp_db}-journal" "${tmp_db}-wal" "${tmp_db}-shm"' EXIT
-      sqlite3 "$DB_PATH" ".backup '$tmp_db'"
-      if ! db_integrity_ok "$tmp_db"; then
-        rm -f "$tmp_db" "${tmp_db}-wal" "${tmp_db}-shm"
-        echo "Backup copy failed its integrity check; no backup was written." >&2
-        first_line="$(grep -v -m1 '^\*\*\* in database ' <<<"$DB_INTEGRITY_RESULT" || true)"
-        echo "${first_line:-sqlite3 could not read the copy.}" >&2
-        exit 1
-      fi
-      gzip -f "$tmp_db"
-      ensure_salo_owner "$BACKUP_DIR"
-      echo "Backup created: ${out_gz}"
+      "${as_salo[@]}" bash -c "set -euo pipefail
+$(declare -f db_integrity_ok snapshot_backup)
+snapshot_backup \"\$@\"" _ "$DB_PATH" "$BACKUP_DIR"
     fi
     ;;
 
