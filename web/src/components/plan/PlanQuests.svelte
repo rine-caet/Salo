@@ -11,6 +11,7 @@
   import Segmented from '../ui/Segmented.svelte';
   import ArchiveSheet from './ArchiveSheet.svelte';
   import HabitRow from './HabitRow.svelte';
+  import TagChip from './TagChip.svelte';
   import TaskRow from './TaskRow.svelte';
 
   const FILTERS = [
@@ -67,23 +68,13 @@
 <div class="tools">
   {#if usedTags.length > 0}
     <div class="chips overflow-x-auto" role="group" aria-label="Tags">
-      <button
-        type="button"
-        class="chip"
-        aria-pressed={tagId === null}
-        onclick={() => (planUi.tagId = null)}
-      >
-        <span class="pill">All tags</span>
-      </button>
+      <TagChip label="All tags" selected={tagId === null} onclick={() => (planUi.tagId = null)} />
       {#each usedTags as tag (tag.id)}
-        <button
-          type="button"
-          class="chip"
-          aria-pressed={tagId === tag.id}
+        <TagChip
+          label={tag.name}
+          selected={tagId === tag.id}
           onclick={() => (planUi.tagId = tagId === tag.id ? null : tag.id)}
-        >
-          <span class="pill">{tag.name}</span>
-        </button>
+        />
       {/each}
     </div>
   {/if}
@@ -208,54 +199,6 @@
 
   .chips::-webkit-scrollbar {
     display: none;
-  }
-
-  /* 44px button around a 36px pill, so the target is full height inside the scroller. */
-  .chip {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    min-height: 44px;
-    padding: 0;
-    border: none;
-    background: none;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 14px;
-    border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    color: color-mix(in srgb, var(--cream) 70%, var(--muted));
-    font-size: 13px;
-    font-weight: 700;
-    white-space: nowrap;
-    transition:
-      transform var(--ease-snappy),
-      background-color var(--ease-cozy),
-      color var(--ease-cozy);
-  }
-
-  .chip[aria-pressed='true'] .pill {
-    background: var(--raised);
-    color: var(--cream);
-  }
-
-  .chip:active .pill {
-    transform: scale(0.97);
-  }
-
-  .chip:focus-visible {
-    outline: none;
-  }
-
-  .chip:focus-visible .pill {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 1px;
   }
 
   .add {
