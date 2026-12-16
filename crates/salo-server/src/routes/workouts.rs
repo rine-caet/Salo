@@ -975,8 +975,19 @@ pub(crate) async fn swap_days_internal(
         (&req.date_a, &plan_b, &req.date_b),
         (&req.date_b, &plan_a, &req.date_a),
     ] {
-        match (other.kind.as_str(), other.routine_id.as_deref()) {
+        // An archived routine is never copied into a new override: that side rests instead.
+        let rid = match (other.kind.as_str(), other.routine_id.as_deref()) {
             ("routine", Some(rid)) => {
+                match fetch_active_routine_row(&mut *tx, user_id, rid).await {
+                    Ok(_) => Some(rid),
+                    Err(AppError::NotFound(_)) => None,
+                    Err(e) => return Err(e),
+                }
+            }
+            _ => None,
+        };
+        match rid {
+            Some(rid) => {
                 write_override(
                     &mut tx,
                     user_id,
@@ -987,7 +998,7 @@ pub(crate) async fn swap_days_internal(
                 )
                 .await?
             }
-            _ => write_override(&mut tx, user_id, date, "rest", None, Some(other_date)).await?,
+            None => write_override(&mut tx, user_id, date, "rest", None, Some(other_date)).await?,
         }
     }
     tx.commit().await?;

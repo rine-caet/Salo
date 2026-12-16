@@ -943,3 +943,44 @@ async fn reorder_uses_today_and_sync_skips_archived_ids() {
         .collect();
     assert_eq!(ids, [push_id, pull_id]);
 }
+
+#[tokio::test]
+async fn swap_never_copies_an_archived_routine() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let push = create(&srv, &tok, "Push Day", json!([1]), "2026-12-01").await;
+    let push_id = push["id"].as_str().unwrap();
+    // Wednesday the 23rd was set to Push Day, which is archived afterwards.
+    srv.json(
+        Method::PUT,
+        "/api/v1/workouts/overrides/2026-12-23",
+        Some(&tok),
+        Some(json!({ "kind": "routine", "routine_id": push_id })),
+    )
+    .await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/workouts/routines/{push_id}?today=2026-12-16"),
+        Some(&tok),
+        None,
+    )
+    .await;
+
+    let plans = srv
+        .json(
+            Method::POST,
+            "/api/v1/workouts/overrides/swap",
+            Some(&tok),
+            Some(json!({ "date_a": "2026-12-21", "date_b": "2026-12-23" })),
+        )
+        .await;
+    assert_eq!(plans[0]["kind"], "rest", "{plans}");
+    assert_eq!(plans[0]["swapped_with_date"], "2026-12-23");
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT COUNT(*) FROM workout_day_overrides WHERE routine_id IS NOT NULL AND date = '2026-12-21'"
+        )
+        .await,
+        0
+    );
+}
