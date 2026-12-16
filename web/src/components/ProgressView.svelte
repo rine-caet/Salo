@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { salo } from '../lib/state.svelte';
-  import { formatWeight } from '../lib/units';
+  import { formatWeight, kgToLb, lbToKg } from '../lib/units';
 
   let inputWeight = $state('');
 
@@ -28,7 +28,7 @@
       salo.toast('Enter a valid weight');
       return;
     }
-    const kg = imperial ? +(raw / 2.20462).toFixed(2) : raw;
+    const kg = imperial ? +lbToKg(raw).toFixed(2) : raw;
     inputWeight = '';
     salo.logWeightLocal(kg, salo.activeDate);
     salo.toast(`Saved ${formatWeight(kg, imperial)}`);
@@ -37,8 +37,8 @@
   const chartPoints = $derived.by(() => {
     const pts = weights.slice(-14).map((w) => ({
       date: w.logged_date.slice(5),
-      val: imperial ? w.weight_kg * 2.20462 : w.weight_kg,
-      avg: imperial ? w.moving_avg_7d * 2.20462 : w.moving_avg_7d,
+      val: imperial ? kgToLb(w.weight_kg) : w.weight_kg,
+      avg: imperial ? kgToLb(w.moving_avg_7d) : w.moving_avg_7d,
     }));
     if (pts.length === 0) return null;
     const allVals = pts.flatMap((p) => [p.val, p.avg]);

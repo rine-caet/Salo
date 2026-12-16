@@ -1,55 +1,46 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import AddSheet, { type AddKind } from './components/AddSheet.svelte';
+  import { onMount, tick } from 'svelte';
+  import AddSheet from './components/AddSheet.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
-  import CalendarView from './components/CalendarView.svelte';
   import DiaryView from './components/DiaryView.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
   import FoodPickerModal from './components/FoodPickerModal.svelte';
-  import HeroStudioView from './components/HeroStudioView.svelte';
+  import HeroTab from './components/hero/HeroTab.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
-  import ProfileView from './components/ProfileView.svelte';
   import ProgressView from './components/ProgressView.svelte';
-  import QuestEditorModal from './components/QuestEditorModal.svelte';
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
-  import TasksView from './components/TasksView.svelte';
+  import ServerTooOld from './components/ServerTooOld.svelte';
+  import SettingsView from './components/SettingsView.svelte';
   import WorkoutView from './components/workout/WorkoutView.svelte';
+  import PlanTab from './components/plan/PlanTab.svelte';
+  import QuestSheet from './components/plan/QuestSheet.svelte';
   import DateSwitcher from './components/ui/DateSwitcher.svelte';
-  import Icon from './components/ui/Icon.svelte';
+  import SyncBanner from './components/ui/SyncBanner.svelte';
   import Segmented from './components/ui/Segmented.svelte';
   import Toast from './components/ui/Toast.svelte';
   import TopNav from './components/ui/TopNav.svelte';
   import WindowLight from './components/ui/WindowLight.svelte';
+  import type { AddKind } from './lib/addKinds';
   import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
+  import { openQuestSheet, planUi } from './lib/stores/planUi.svelte';
+  import { workouts } from './lib/stores/workouts.svelte';
   import type { HabitDto, MealSlot, TaskDto } from './lib/types';
   import { todayIsoDate } from './lib/units';
 
   // Sub-views inside a tab: session-only, not saved.
   type DietView = 'diary' | 'recipes';
-  type PlanView = 'quests' | 'calendar';
   const DIET_VIEWS = [
     { value: 'diary', label: 'Diary' },
     { value: 'recipes', label: 'Recipes' },
   ];
-  const PLAN_VIEWS = [
-    { value: 'quests', label: 'Quests' },
-    { value: 'calendar', label: 'Calendar' },
-  ];
   let dietView = $state<DietView>('diary');
-  let planView = $state<PlanView>('quests');
 
   let addSheetOpen = $state(false);
   let foodModalOpen = $state(false);
   let foodModalMeal = $state<MealSlot>('lunch');
   let exerciseModalOpen = $state(false);
-  let questModalOpen = $state(false);
-  let questModalDate = $state<string | null>(null);
-  let questModalKind = $state<'todo' | 'daily' | 'habit'>('todo');
-  let editingHabit = $state<HabitDto | null>(null);
-  let editingTask = $state<TaskDto | null>(null);
-  let calendarZoomDate = $state<string | null>(null);
 
   let mainEl = $state<HTMLElement | null>(null);
   let pulling = $state(false);
@@ -79,7 +70,7 @@
       addSheetOpen ||
       foodModalOpen ||
       exerciseModalOpen ||
-      questModalOpen
+      planUi.sheet !== null
     ) {
       return;
     }
@@ -127,45 +118,18 @@
     exerciseModalOpen = true;
   }
 
-  function onAddPick(kind: AddKind) {
+  /**
+   * The (+) sheet's one router: close it, then open the kind's own form. One line per kind. The
+   * form opens once the (+) sheet has closed and handed focus back to (+), so closing the form
+   * returns focus there too, not to the vanished tile.
+   */
+  async function openAdd(kind: AddKind) {
     addSheetOpen = false;
-    if (kind === 'food') {
-      focusToday();
-      openFoodPicker('lunch');
-    } else if (kind === 'exercise') {
-      logCardio();
-    } else if (kind === 'quest') {
-      openAddQuest();
-    } else {
-      salo.setTab('weight');
-    }
-  }
-
-  function openAddQuest(presetDate?: string | null, presetKind: 'todo' | 'daily' | 'habit' = 'todo') {
-    editingHabit = null;
-    editingTask = null;
-    questModalDate =
-      presetDate !== undefined
-        ? presetDate
-        : salo.activeTab === 'plan' && planView === 'calendar'
-          ? calendarZoomDate
-          : null;
-    questModalKind = presetKind;
-    questModalOpen = true;
-  }
-
-  function openEditHabit(habit: HabitDto) {
-    editingHabit = habit;
-    editingTask = null;
-    questModalDate = null;
-    questModalOpen = true;
-  }
-
-  function openEditTask(task: TaskDto) {
-    editingHabit = null;
-    editingTask = task;
-    questModalDate = task.due_date;
-    questModalOpen = true;
+    await tick();
+    if (kind === 'quest') openQuestSheet({ mode: 'new', kind: 'todo', date: null });
+    else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
+    else if (kind === 'weight') /* PLAN-4: weight quick log */ salo.setTab('weight');
+    else /* PLAN-5: workout actions */ logCardio();
   }
 </script>
 
@@ -180,6 +144,8 @@
     </div>
   {:else if salo.needsServerSetup}
     <ServerConnectScreen />
+  {:else if salo.serverTooOld}
+    <ServerTooOld />
   {:else if !salo.user}
     <AuthScreen />
   {:else if !salo.profile}
@@ -192,16 +158,7 @@
       onAdd={() => (addSheetOpen = true)}
     />
 
-    {#if !salo.online || salo.queuedCount > 0}
-      <button type="button" class="sync-banner" onclick={() => salo.syncNow()}>
-        <span class="sync-icon"><Icon name="sync" size={16} /></span>
-        <span class="sync-status">
-          {salo.syncing ? 'Syncing…' : salo.online ? 'Not synced' : 'Offline'}{#if salo.queuedCount > 0}
-            · {salo.queuedCount} change{salo.queuedCount === 1 ? '' : 's'} waiting{/if}
-        </span>
-        {#if !salo.syncing}<span class="sync-action">Sync now</span>{/if}
-      </button>
-    {/if}
+    <SyncBanner />
 
     <!-- The only scroller, with pull-to-refresh. -->
     <main
@@ -254,58 +211,27 @@
       {:else if salo.activeTab === 'weight'}
         <ProgressView />
       {:else if salo.activeTab === 'plan'}
-        <div class="tab-head">
-          <Segmented
-            options={PLAN_VIEWS}
-            value={planView}
-            onChange={(v) => (planView = v as PlanView)}
-            ariaLabel="Plan view"
-          />
-        </div>
-        {#if planView === 'quests'}
-          <TasksView
-            onAddQuest={(k) => openAddQuest(null, k)}
-            onEditHabit={openEditHabit}
-            onEditTask={openEditTask}
-          />
-        {:else}
-          <CalendarView
-            onAddForDate={(d) => openAddQuest(d, 'todo')}
-            onEditTask={openEditTask}
-            onDateContextChange={(d) => (calendarZoomDate = d)}
-          />
-        {/if}
+        <PlanTab
+          onSwapWorkout={(d) => {
+            workouts.openOverride(d);
+            salo.setTab('workout');
+          }}
+        />
       {:else if salo.activeTab === 'hero'}
-        <HeroStudioView />
+        <HeroTab />
       {:else}
-        <ProfileView />
+        <SettingsView />
       {/if}
     </main>
 
-    <AddSheet
-      open={addSheetOpen}
-      nutritionOnly={salo.nutritionOnly}
-      onClose={() => (addSheetOpen = false)}
-      onPick={onAddPick}
-    />
+    <AddSheet open={addSheetOpen} nutritionOnly={salo.nutritionOnly} onClose={() => (addSheetOpen = false)} onOpen={openAdd} />
     <FoodPickerModal
       open={foodModalOpen}
       initialMeal={foodModalMeal}
       onClose={() => (foodModalOpen = false)}
     />
     <ExerciseModal open={exerciseModalOpen} onClose={() => (exerciseModalOpen = false)} />
-    <QuestEditorModal
-      open={questModalOpen}
-      initialDate={questModalDate}
-      initialKind={questModalKind}
-      editHabit={editingHabit}
-      editTask={editingTask}
-      onClose={() => {
-        questModalOpen = false;
-        editingHabit = null;
-        editingTask = null;
-      }}
-    />
+    <QuestSheet />
   {/if}
 
   <Toast />
@@ -324,54 +250,6 @@
     contain: paint;
     border-radius: inherit;
     pointer-events: none;
-  }
-
-  .sync-banner {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 8px;
-    min-height: 40px;
-    margin: 8px 16px 0;
-    padding: 0 14px;
-    border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    background: var(--raised);
-    color: var(--cream);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: transform var(--ease-snappy);
-  }
-
-  .sync-banner:active {
-    transform: scale(0.97);
-  }
-
-  .sync-banner:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
-  }
-
-  .sync-icon {
-    flex-shrink: 0;
-    color: var(--muted);
-  }
-
-  .sync-status {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: left;
-  }
-
-  .sync-action {
-    flex-shrink: 0;
-    font-weight: 800;
-    color: var(--sage-ink);
   }
 
   .tab-head {

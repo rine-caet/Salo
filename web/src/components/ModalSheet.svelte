@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { FOCUSABLE, trapTab } from '../lib/focusTrap';
   import Icon from './ui/Icon.svelte';
 
   let {
@@ -13,24 +14,64 @@
     onClose: () => void;
     children: Snippet;
   } = $props();
+
+  const titleId = $props.id();
+  let sheet = $state<HTMLElement | null>(null);
+  // The element focused before the sheet opened (the (+) button, a row): focus returns to it.
+  let returnTo: HTMLElement | null = null;
+
+  // Runs before the sheet is drawn, while the opener still has focus.
+  $effect.pre(() => {
+    if (open) returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  });
+
+  // On open: focus moves into the sheet, unless something in it took focus already. On close:
+  // focus goes back to the opener if it is still on the page.
+  $effect(() => {
+    const el = sheet;
+    if (!open || !el) return;
+    queueMicrotask(() => {
+      if (el.isConnected && !el.contains(document.activeElement)) {
+        (el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus({ preventScroll: true });
+      }
+    });
+    return () => {
+      const back = returnTo;
+      returnTo = null;
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
+  });
+
+  function onKeydown(e: KeyboardEvent) {
+    // Esc while an IME composes cancels the composition, not the sheet.
+    if (e.isComposing) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab' || !sheet) return;
+    // Tab and Shift+Tab stay inside the sheet.
+    const items = [...sheet.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0);
+    const next = trapTab(items.length, items.indexOf(document.activeElement as HTMLElement), e.shiftKey);
+    if (next === null) return;
+    e.preventDefault();
+    (items[next] ?? sheet).focus();
+  }
 </script>
 
 {#if open}
   <div
     class="backdrop"
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
+    role="presentation"
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}
-    onkeydown={(e) => {
-      if (e.key === 'Escape') onClose();
-    }}
+    onkeydown={onKeydown}
   >
-    <div class="sheet">
+    <div class="sheet" bind:this={sheet} role="dialog" aria-modal="true" aria-labelledby={titleId} tabindex="-1">
       <div class="head">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button type="button" class="close" onclick={onClose} aria-label="Close">
           <Icon name="close" size={18} />
         </button>
@@ -55,6 +96,7 @@
   }
 
   .sheet {
+    outline: none;
     display: flex;
     flex-direction: column;
     width: 100%;

@@ -450,3 +450,206 @@ async fn defeated_boss_stays_defeated_after_a_reversal() {
     assert_eq!(b["damage"], b["max_hp"], "{b}");
     assert_eq!(b["hp_remaining"], 0, "{b}");
 }
+
+async fn buy(srv: &TestServer, token: &str, item_id: &str, equip: bool) -> (StatusCode, Value) {
+    srv.req(
+        Method::POST,
+        "/api/v1/hero/shop/buy",
+        Some(token),
+        Some(json!({ "item_id": item_id, "equip": equip })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn shop_buy_spends_and_unlocks_once() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    let uid = srv.user_id("rine").await;
+    srv.sql_exec(&format!(
+        "UPDATE rpg_profiles SET coins = 100 WHERE user_id = '{uid}'"
+    ))
+    .await;
+
+    let (status, body) = buy(&srv, &token, "salakot", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["coins"], 80, "{body}");
+    assert_eq!(body["hat"], "salakot", "{body}");
+    assert!(
+        body["unlocked_items"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("salakot")),
+        "{body}"
+    );
+
+    let (status, body) = buy(&srv, &token, "salakot", true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        srv.sql_i64(&format!(
+            "SELECT coins FROM rpg_profiles WHERE user_id = '{uid}'"
+        ))
+        .await,
+        80
+    );
+
+    srv.sql_exec(&format!(
+        "UPDATE rpg_profiles SET coins = 5 WHERE user_id = '{uid}'"
+    ))
+    .await;
+    let (status, body) = buy(&srv, &token, "straw_hat", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("not enough coins"),
+        "{body}"
+    );
+    let (status, body) = buy(&srv, &token, "no_such_item", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shop_buy_keeps_rewards_landing_concurrently() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    let uid = srv.user_id("rine").await;
+    // Level 50 needs 2550 xp, so six habit rewards (60 xp) cannot level up and add bonus coins.
+    srv.sql_exec(&format!(
+        "UPDATE rpg_profiles SET level = 50, xp = 0, coins = 1000 WHERE user_id = '{uid}'"
+    ))
+    .await;
+    let habit = create_habit(&srv, &token, "positive").await;
+
+    let scores = async {
+        for n in 0..6 {
+            score(&srv, &token, &habit, "up", &format!("log-{n}")).await;
+        }
+    };
+    let ((hat_status, hat_body), (straw_status, straw_body), ()) = tokio::join!(
+        buy(&srv, &token, "salakot", false),
+        buy(&srv, &token, "straw_hat", false),
+        scores,
+    );
+    assert_eq!(hat_status, StatusCode::OK, "{hat_body}");
+    assert_eq!(straw_status, StatusCode::OK, "{straw_body}");
+
+    let profile = srv
+        .json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await["profile"]
+        .clone();
+    assert_eq!(profile["coins"], 1000 - 20 - 25 + 6 * 4, "{profile}");
+    let unlocked = profile["unlocked_items"].as_array().unwrap();
+    assert!(unlocked.contains(&json!("salakot")), "{profile}");
+    assert!(unlocked.contains(&json!("straw_hat")), "{profile}");
+}
+
+#[tokio::test]
+async fn hero_name_limit_counts_characters_not_bytes() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+
+    // 40 CJK characters are 120 bytes: still within the 40-character limit.
+    let cjk: String = "勇".repeat(40);
+    for path in ["/api/v1/hero/avatar", "/api/v1/hero/settings"] {
+        let (status, body) = srv
+            .req(
+                Method::PUT,
+                path,
+                Some(&token),
+                Some(json!({ "hero_name": cjk })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["hero_name"], cjk.as_str(), "{path}: {body}");
+
+        let (status, body) = srv
+            .req(
+                Method::PUT,
+                path,
+                Some(&token),
+                Some(json!({ "hero_name": "勇".repeat(41) })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shop_concurrent_double_buy_of_one_item_charges_once() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    let uid = srv.user_id("rine").await;
+    srv.sql_exec(&format!(
+        "UPDATE rpg_profiles SET coins = 100 WHERE user_id = '{uid}'"
+    ))
+    .await;
+
+    let ((a, a_body), (b, b_body)) = tokio::join!(
+        buy(&srv, &token, "salakot", false),
+        buy(&srv, &token, "salakot", false),
+    );
+    let mut statuses = [a, b];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CONFLICT],
+        "{a_body} {b_body}"
+    );
+    assert_eq!(
+        srv.sql_i64(&format!(
+            "SELECT coins FROM rpg_profiles WHERE user_id = '{uid}'"
+        ))
+        .await,
+        80
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shop_concurrent_buys_never_overspend() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await;
+    let uid = srv.user_id("rine").await;
+    // Enough for either hat (20 and 25 gold), not for both.
+    srv.sql_exec(&format!(
+        "UPDATE rpg_profiles SET coins = 30 WHERE user_id = '{uid}'"
+    ))
+    .await;
+
+    let ((a, a_body), (b, b_body)) = tokio::join!(
+        buy(&srv, &token, "salakot", false),
+        buy(&srv, &token, "straw_hat", false),
+    );
+    let ok = [a, b].iter().filter(|s| **s == StatusCode::OK).count();
+    assert_eq!(ok, 1, "{a_body} {b_body}");
+    assert!(
+        [a, b].contains(&StatusCode::BAD_REQUEST),
+        "{a_body} {b_body}"
+    );
+    let coins = srv
+        .sql_i64(&format!(
+            "SELECT coins FROM rpg_profiles WHERE user_id = '{uid}'"
+        ))
+        .await;
+    assert!(coins == 10 || coins == 5, "coins {coins}");
+    let unlocked = srv
+        .json(Method::GET, "/api/v1/hero", Some(&token), None)
+        .await["profile"]["unlocked_items"]
+        .clone();
+    let bought = ["salakot", "straw_hat"]
+        .iter()
+        .filter(|id| unlocked.as_array().unwrap().contains(&json!(id)))
+        .count();
+    assert_eq!(bought, 1, "{unlocked}");
+}

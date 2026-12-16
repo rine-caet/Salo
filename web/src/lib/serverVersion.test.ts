@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isServerTooOld,
+  REQUIRED_API_LEVEL,
+  SERVER_TOO_OLD_MESSAGE,
+  ServerTooOldError,
+} from './serverVersion.ts';
+
+test('too_old', () => {
+  // A 0.1.x server sends no api_level at all.
+  assert.equal(isServerTooOld({}), true);
+  assert.equal(isServerTooOld({ api_level: null }), true);
+  assert.equal(isServerTooOld({ api_level: 1 }), true);
+  assert.equal(isServerTooOld({ api_level: 2 }), false);
+  assert.equal(isServerTooOld({ api_level: 3 }), false);
+  assert.equal(REQUIRED_API_LEVEL, 2);
+});
+
+test('message_exact', () => {
+  assert.equal(
+    SERVER_TOO_OLD_MESSAGE,
+    'Your Salo server is older than this app — update the server',
+  );
+});
+
+test('too_old_error_carries_message_and_version', () => {
+  const err = new ServerTooOldError('0.1.1');
+  assert.ok(err instanceof Error);
+  assert.equal(err.message, SERVER_TOO_OLD_MESSAGE);
+  assert.equal(err.version, '0.1.1');
+});

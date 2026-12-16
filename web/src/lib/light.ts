@@ -20,6 +20,12 @@ export const LIGHT_VAR_NAMES = [
 
 export type LightVars = Record<(typeof LIGHT_VAR_NAMES)[number], string>;
 
+// The Hero tab's diorama window: sky stops and the sun/moon orb (colours `rgb(r, g, b)`, orb
+// position in %). Phases and blending are the room light's, so the two can never disagree.
+export const SKY_VAR_NAMES = ['--sky-top', '--sky-low', '--orb', '--ox', '--oy'] as const;
+
+export type SkyVars = Record<(typeof SKY_VAR_NAMES)[number], string>;
+
 type Rgb = readonly [number, number, number];
 type Rgba = readonly [number, number, number, number];
 
@@ -37,7 +43,9 @@ interface Look {
   tint: Rgba;
 }
 
-// Surfaces: spec §6.2. Light values: light-and-polish mockup (.t-* rules, blend code).
+// Surfaces: spec §6.2. Light values: light-and-polish mockup (.t-* rules, blend code), except
+// the dawn, day and dusk sun alphas: about 0.3 of the mockup's (.34, .24, .38), so muted text keeps
+// 4.5:1 where the glow and the shaft meet on the canvas (spec §6.3; lightContrast.test.ts).
 const LOOKS: Record<Phase, Look> = {
   night: {
     canvas: [22, 18, 16], card: [32, 26, 22], raised: [42, 35, 29],
@@ -46,17 +54,17 @@ const LOOKS: Record<Phase, Look> = {
   },
   dawn: {
     canvas: [28, 25, 27], card: [37, 32, 35], raised: [46, 40, 44],
-    sun: [242, 170, 135, 0.34], sx: 10, sy: -5, shx: -8, skew: 18, shaftO: 0.55, lamp: 0,
+    sun: [242, 170, 135, 0.1], sx: 10, sy: -5, shx: -8, skew: 18, shaftO: 0.55, lamp: 0,
     tint: [220, 150, 140, 0.11],
   },
   day: {
     canvas: [33, 27, 23], card: [44, 36, 30], raised: [56, 46, 38],
-    sun: [255, 231, 188, 0.24], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.5, lamp: 0,
+    sun: [255, 231, 188, 0.072], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.5, lamp: 0,
     tint: [255, 230, 190, 0.07],
   },
   dusk: {
     canvas: [31, 25, 21], card: [42, 34, 28], raised: [53, 43, 35],
-    sun: [217, 150, 67, 0.38], sx: 94, sy: 8, shx: 86, skew: -22, shaftO: 0.6, lamp: 0.06,
+    sun: [217, 150, 67, 0.11], sx: 94, sy: 8, shx: 86, skew: -22, shaftO: 0.6, lamp: 0.06,
     tint: [217, 150, 67, 0.13],
   },
 };
@@ -66,6 +74,23 @@ const SANDSTONE: Look = {
   canvas: [245, 239, 230], card: [251, 247, 241], raised: [239, 231, 218],
   sun: [255, 226, 170, 0.28], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.3, lamp: 0,
   tint: [255, 230, 190, 0.08],
+};
+
+interface Sky {
+  top: Rgb;
+  low: Rgb;
+  orb: Rgb;
+  ox: number; // %
+  oy: number; // %
+}
+
+// Light-and-polish mockup: the `--sky` stops and the orb of each `.t-*` rule. The dawn orb sits
+// at 29% rather than the reference's 14%: in the window it would be hidden behind the tapestry.
+const SKIES: Record<Phase, Sky> = {
+  dawn: { top: [74, 58, 82], low: [201, 138, 115], orb: [246, 201, 160], ox: 29, oy: 66 },
+  day: { top: [143, 179, 196], low: [233, 216, 184], orb: [255, 241, 201], ox: 50, oy: 30 },
+  dusk: { top: [90, 64, 104], low: [224, 144, 90], orb: [255, 196, 107], ox: 84, oy: 72 },
+  night: { top: [15, 26, 38], low: [38, 58, 74], orb: [232, 228, 208], ox: 72, oy: 34 },
 };
 
 const LAMP_RGB = [217, 150, 67] as const;
@@ -120,20 +145,46 @@ export function phaseAt(minuteOfDay: number): Phase {
   return 'night';
 }
 
-export function lightAt(minuteOfDay: number): LightVars {
+// The two keyframes around a time of day, and how far between them it is.
+function blendAt(minuteOfDay: number): { from: Phase; to: Phase; t: number } {
   const h = wrapMinute(minuteOfDay) / 60;
   let i = 0;
   while (i < KEYFRAMES.length - 2 && h > KEYFRAMES[i + 1][0]) i++;
-  const [h0, k0] = KEYFRAMES[i];
-  const [h1, k1] = KEYFRAMES[i + 1];
+  const [h0, from] = KEYFRAMES[i];
+  const [h1, to] = KEYFRAMES[i + 1];
   const t = h1 === h0 ? 0 : Math.min(1, Math.max(0, (h - h0) / (h1 - h0)));
-  return render(LOOKS[k0], LOOKS[k1], t);
+  return { from, to, t };
+}
+
+export function lightAt(minuteOfDay: number): LightVars {
+  const { from, to, t } = blendAt(minuteOfDay);
+  return render(LOOKS[from], LOOKS[to], t);
 }
 
 export function lightFor(mode: LightMode, minuteOfDay: number): LightVars {
   if (mode === 'auto') return lightAt(minuteOfDay);
   const look = mode === 'sandstone' ? SANDSTONE : LOOKS[mode];
   return render(look, look, 0);
+}
+
+function renderSky(a: Sky, b: Sky, t: number): SkyVars {
+  return {
+    '--sky-top': rgb(mix3(a.top, b.top, t)),
+    '--sky-low': rgb(mix3(a.low, b.low, t)),
+    '--orb': rgb(mix3(a.orb, b.orb, t)),
+    '--ox': `${num(lerp(a.ox, b.ox, t))}%`,
+    '--oy': `${num(lerp(a.oy, b.oy, t))}%`,
+  };
+}
+
+/** The diorama window's sky: 'auto' blends the keyframes, a phase holds it, sandstone is day. */
+export function skyFor(mode: LightMode, minuteOfDay: number): SkyVars {
+  if (mode === 'auto') {
+    const { from, to, t } = blendAt(minuteOfDay);
+    return renderSky(SKIES[from], SKIES[to], t);
+  }
+  const sky = SKIES[mode === 'sandstone' ? 'day' : mode];
+  return renderSky(sky, sky, 0);
 }
 
 export function minuteOfDay(d: Date): number {
