@@ -934,3 +934,83 @@ async fn bad_client_id_rejected() {
         0
     );
 }
+
+/// Registers `name` through an invite from the admin `admin_tok`; returns their access token.
+async fn register_invited(srv: &TestServer, admin_tok: &str, name: &str) -> String {
+    let invite = srv
+        .json(Method::POST, "/api/v1/auth/invites", Some(admin_tok), None)
+        .await;
+    let user = srv
+        .json(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({ "username": name, "password": "password123",
+                         "invite_code": invite["code"] })),
+        )
+        .await;
+    user["access_token"].as_str().unwrap().to_string()
+}
+
+/// Barcodes are unique across users, but a lookup only shows a user their own foods, so a second
+/// user can scan a taken code. Their synced food lands without it, and so does what they logged on it.
+#[tokio::test]
+async fn synced_food_with_a_taken_barcode_lands_without_it() {
+    const CODE: &str = "4800016000017";
+    let srv = TestServer::new().await;
+    let (alice, _) = srv.register_admin("alice", "password123").await;
+    let mut op = create_food_op("cust_aaaaaaaa1111");
+    op["barcode"] = json!(CODE);
+    let res = sync(&srv, &alice, &json!({ "operations": [op] })).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+
+    let bob = register_invited(&srv, &alice, "bob").await;
+    // The REST route stays strict: the person creating the food is there to see the 409.
+    let body = json!({ "name": "Bob's Adobo", "barcode": CODE, "base_unit": "gram",
+                       "nutrients_per_100": nutrients(90), "portions": [] });
+    let (status, res) = srv
+        .req(Method::POST, "/api/v1/foods/custom", Some(&bob), Some(body))
+        .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{res}");
+
+    let mut op = create_food_op("cust_bbbbbbbb2222");
+    op["name"] = json!("Bob's Adobo");
+    op["barcode"] = json!(CODE);
+    let batch = json!({ "operations": [
+        op,
+        { "op": "upsert_diary", "client_uuid": "d-bob", "logged_date": DATE, "meal_slot": "dinner",
+          "food_id": "cust_bbbbbbbb2222", "portion_label": "1 bowl (300g)", "amount": 1,
+          "unit": { "type": "portion", "gram_weight": 300 }, "portion_unit": "serv" }
+    ]});
+    let res = sync(&srv, &bob, &batch).await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 2, "{res}");
+
+    let bob_id = srv.user_id("bob").await;
+    assert_eq!(
+        srv.sql_text(
+            "SELECT name || '|' || owner_user_id || '|' || IFNULL(barcode, 'null') \
+             FROM foods WHERE id = 'cust_bbbbbbbb2222'"
+        )
+        .await,
+        format!("Bob's Adobo|{bob_id}|null")
+    );
+    assert_eq!(
+        srv.sql_text("SELECT barcode FROM foods WHERE id = 'cust_aaaaaaaa1111'")
+            .await,
+        CODE
+    );
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT COUNT(*) FROM diary_entries \
+             WHERE client_uuid = 'd-bob' AND food_id = 'cust_bbbbbbbb2222'"
+        )
+        .await,
+        1
+    );
+
+    // A replay finds bob's food by its id: still one food, one entry.
+    let counts = diet_counts(&srv).await;
+    assert_clean(&sync(&srv, &bob, &batch).await, 2);
+    assert_eq!(diet_counts(&srv).await, counts);
+}

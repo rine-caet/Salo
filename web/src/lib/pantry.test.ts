@@ -4,9 +4,11 @@ import {
   buildRecipe,
   customFoodIssue,
   defaultPortion,
+  detachDeletedFood,
   filterPantry,
   foodFromBody,
   isOwnedFood,
+  isStaleOwnFood,
   newClientId,
   normalizeFoods,
   normalizePantryItems,
@@ -385,4 +387,63 @@ test('normalize_drops_duplicates', () => {
     ]).map((r) => r.name),
     ['A'],
   );
+});
+
+function recipeWith(id: string, foodIds: (string | null)[]): RecipeDto {
+  return {
+    id,
+    food_id: `rfood_${id}`,
+    name: `Recipe ${id}`,
+    servings_count: 2,
+    total_cooked_weight_g: 100 * foodIds.length,
+    notes: null,
+    nutrients_per_100: per100(100),
+    nutrients_per_serving: per100(50 * foodIds.length),
+    ingredients: foodIds.map((fid, i) => ({
+      id: `${id}_i${i}`,
+      ingredient_food_id: fid,
+      ingredient_name: `Ingredient ${i}`,
+      amount: 100,
+      portion_label: '100g',
+      gram_weight: 100,
+    })),
+  };
+}
+
+test('detach_deleted_food', () => {
+  const uses = recipeWith('a', ['cust_gone', 'rice', 'cust_gone']);
+  const other = recipeWith('b', ['rice']);
+  const out = detachDeletedFood([uses, other], 'cust_gone');
+
+  assert.deepEqual(
+    out[0].ingredients.map((i) => i.ingredient_food_id),
+    [null, 'rice', null],
+  );
+  // Names, grams and the rest stay, as the server's SET NULL keeps them.
+  assert.deepEqual(
+    out[0].ingredients.map((i) => [i.ingredient_name, i.gram_weight]),
+    uses.ingredients.map((i) => [i.ingredient_name, i.gram_weight]),
+  );
+  assert.equal(out[1], other);
+  assert.equal(uses.ingredients[0].ingredient_food_id, 'cust_gone');
+  // An edit of the recipe is now held back instead of sending the deleted id.
+  const rows = out[0].ingredients.map((i) => ({ food_id: i.ingredient_food_id, grams: i.gram_weight }));
+  assert.equal(recipeIssue('Recipe a', 2, rows), 'Remove ingredients whose food was deleted');
+  // Nothing uses it: the same list comes back.
+  const none = [other];
+  assert.equal(detachDeletedFood(none, 'cust_gone'), none);
+});
+
+test('stale_own_food_only', () => {
+  const listed = new Set(['cust_kept', 'rfood_kept']);
+  const mine = (id: string, source: FoodDto['source']) => food({ id, source, owner_user_id: 'u1' });
+  assert.equal(isStaleOwnFood(mine('cust_gone', 'custom'), 'u1', listed), true);
+  assert.equal(isStaleOwnFood(mine('rfood_gone', 'recipe'), 'u1', listed), true);
+  assert.equal(isStaleOwnFood(mine('cust_kept', 'custom'), 'u1', listed), false);
+  assert.equal(isStaleOwnFood(mine('rfood_kept', 'recipe'), 'u1', listed), false);
+  // Shared and other people's foods are never this list's to judge.
+  assert.equal(isStaleOwnFood(food({ id: 'seed_rice' }), 'u1', listed), false);
+  assert.equal(isStaleOwnFood(food({ id: 'off_1', source: 'openfoodfacts' }), 'u1', listed), false);
+  assert.equal(isStaleOwnFood(mine('cust_theirs', 'custom'), 'u2', listed), false);
+  assert.equal(isStaleOwnFood(mine('cust_gone', 'custom'), null, listed), false);
 });

@@ -189,7 +189,7 @@
           onScan={() => (scannerOpen = true)}
           onPick={pick}
           onQuickAdd={() => pickMode('quick')}
-          onNewFood={(code) => openFoodForm(null, 'browse', { barcode: code })}
+          onNewFood={(code) => openFoodForm(null, 'browse', { barcode: code ?? undefined })}
         />
       {:else if mode === 'pantry'}
         <PantryPane onPick={pick} {onNew} />

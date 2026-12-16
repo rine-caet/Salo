@@ -36,7 +36,7 @@ pub struct FoodDto {
     pub portions: Vec<FoodPortion>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CreateCustomFoodRequest {
     pub name: String,
     pub brand: Option<String>,
@@ -331,6 +331,28 @@ pub(crate) async fn create_custom_food_internal(
     Ok((created, dup))
 }
 
+/// The sync path's create. Barcodes are unique across users, but a lookup only shows a user their
+/// own foods, so a scanned code can already be taken by someone else's. Then the food is created
+/// once more without the barcode, under the same id, so the diary entries and recipes queued on
+/// it still land. The REST route keeps the 409, since a person is there to see it.
+pub(crate) async fn create_custom_food_synced(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+    req: CreateCustomFoodRequest,
+) -> AppResult<(FoodDto, bool)> {
+    match create_custom_food_internal(pool, user_id, Some(id), req.clone()).await {
+        Err(AppError::Conflict(msg)) if msg == BARCODE_TAKEN => {
+            let req = CreateCustomFoodRequest {
+                barcode: None,
+                ..req
+            };
+            create_custom_food_internal(pool, user_id, Some(id), req).await
+        }
+        other => other,
+    }
+}
+
 /// Replaces a custom food's nutrients and portions; only its owner may edit (copy shared foods first).
 pub async fn update_custom_food(
     auth: AuthUser,
@@ -497,9 +519,11 @@ fn validate_portions(portions: &[FoodPortion]) -> AppResult<()> {
     Ok(())
 }
 
+const BARCODE_TAKEN: &str = "a food with this barcode already exists";
+
 fn barcode_conflict(e: sqlx::Error) -> AppError {
     if e.to_string().contains("UNIQUE") {
-        AppError::Conflict("a food with this barcode already exists".to_string())
+        AppError::Conflict(BARCODE_TAKEN.to_string())
     } else {
         AppError::Sqlx(e)
     }

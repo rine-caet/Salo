@@ -15,7 +15,7 @@ use crate::routes::diary::{
     PatchDiaryEntryRequest, QuickAddDiaryRequest,
 };
 use crate::routes::foods::{
-    copy_food_internal, create_custom_food_internal, delete_custom_food_internal,
+    copy_food_internal, create_custom_food_synced, delete_custom_food_internal,
     update_custom_food_internal, CreateCustomFoodRequest,
 };
 use crate::routes::hero::{
@@ -526,7 +526,7 @@ pub async fn sync_batch(
                 update_custom_food_internal(&state.pool, &auth.user_id, &id, req).await,
             ),
             SyncOperation::CreateCustomFood { id, req } => {
-                create_custom_food_internal(&state.pool, &auth.user_id, Some(&id), req)
+                create_custom_food_synced(&state.pool, &auth.user_id, &id, req)
                     .await
                     .map(|(_, dup)| dup)
             }

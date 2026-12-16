@@ -4,10 +4,13 @@
 
 import { api, ApiError } from '../api';
 import { dietApi } from '../api/diet';
+import { dropCachedFoods } from '../foodCache';
 import { cacheFoods, getKvCache, getQueueCount, saveKvCache, searchCachedFoods } from '../offline';
 import {
   buildRecipe,
+  detachDeletedFood,
   foodFromBody,
+  isStaleOwnFood,
   newClientId,
   normalizeFood,
   normalizeFoods,
@@ -75,6 +78,8 @@ export class PantryStore {
 
   /** Food ids whose delete is waiting out its Undo window: kept out of every list. */
   #hidden = new Set<string>();
+  /** Food ids deleted this session: kept out of search answers that crossed the delete's sync. */
+  #deleted = new Set<string>();
   #restored = false;
   /** Counts local writes, so a server answer that crossed one is dropped. */
   #edits = 0;
@@ -108,8 +113,10 @@ export class PantryStore {
     if ((await getQueueCount()) > 0 || edits !== this.#edits) return;
     const foods: FoodDto[] = [];
     if (items.status === 'fulfilled') {
-      this.#setItems(this.#visibleItems(normalizePantryItems(items.value)));
+      const listed = normalizePantryItems(items.value);
+      this.#setItems(this.#visibleItems(listed));
       foods.push(...this.items.map((i) => i.food));
+      this.#forgetStaleOwnFoods(new Set(listed.map((i) => i.food.id)));
     }
     if (recipes.status === 'fulfilled') {
       this.#setRecipes(this.#visibleRecipes(normalizeRecipes(recipes.value)));
@@ -146,6 +153,23 @@ export class PantryStore {
     } catch {
       // no offline copy
     }
+  }
+
+  /**
+   * The server lists every food of the user's own, so an own food it left out was deleted (here
+   * or on another device): it leaves the offline search cache. Foods made since stay.
+   */
+  #forgetStaleOwnFoods(listed: Set<string>) {
+    const userId = this.userId;
+    void dropCachedFoods(
+      [],
+      (f) => isStaleOwnFood(f, userId, listed) && !this.items.some((i) => i.food.id === f.id),
+    ).catch(() => {});
+  }
+
+  /** Leaves out foods being deleted or deleted this session. */
+  #present(foods: FoodDto[]): FoodDto[] {
+    return foods.filter((f) => !this.#hidden.has(f.id) && !this.#deleted.has(f.id));
   }
 
   #visibleItems(items: PantryItemDto[]): PantryItemDto[] {
@@ -332,6 +356,11 @@ export class PantryStore {
     const undo = undoQueue.schedule(
       () => {
         this.#hidden.delete(foodId);
+        this.#deleted.add(foodId);
+        // As the server's SET NULL does: recipes keep the ingredient, without the deleted food.
+        const detached = detachDeletedFood(this.recipes, foodId);
+        if (detached !== this.recipes) this.#setRecipes(detached);
+        void dropCachedFoods([foodId]).catch(() => {});
         commit();
       },
       () => {
@@ -357,11 +386,11 @@ export class PantryStore {
   /** Salo's own catalog (built-in dishes, cached products, own foods); offline, this device's cache. */
   async searchCatalog(q: string): Promise<FoodDto[]> {
     try {
-      const found = normalizeFoods(await api.searchFoods(q, false));
+      const found = this.#present(normalizeFoods(await api.searchFoods(q, false)));
       void cacheFoods(found).catch(() => {});
       return found;
     } catch {
-      return normalizeFoods(await searchCachedFoods(q).catch(() => []));
+      return this.#present(normalizeFoods(await searchCachedFoods(q).catch(() => [])));
     }
   }
 
@@ -382,13 +411,13 @@ export class PantryStore {
 
   /** A food in this device's search cache, found by name and matched by id. */
   async cachedFood(id: string, name: string): Promise<FoodDto | null> {
-    const found = normalizeFoods(await searchCachedFoods(name).catch(() => []));
+    const found = this.#present(normalizeFoods(await searchCachedFoods(name).catch(() => [])));
     return found.find((f) => f.id === id) ?? null;
   }
 
   /** A food with exactly this barcode in this device's cache. */
   async cachedBarcode(code: string): Promise<FoodDto | null> {
-    const found = normalizeFoods(await searchCachedFoods(code).catch(() => []));
+    const found = this.#present(normalizeFoods(await searchCachedFoods(code).catch(() => [])));
     return found.find((f) => f.barcode === code) ?? null;
   }
 }

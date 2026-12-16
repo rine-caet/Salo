@@ -396,3 +396,27 @@ export function normalizeRecipes(raw: unknown): RecipeDto[] {
   });
   return uniqueBy(recipes, (r) => r.id);
 }
+
+/**
+ * The server's ON DELETE SET NULL: ingredients made from the deleted food lose its id and keep
+ * the rest. Untouched recipes, and the list itself when none changed, come back as they were.
+ */
+export function detachDeletedFood(recipes: RecipeDto[], foodId: string): RecipeDto[] {
+  let changed = false;
+  const next = recipes.map((r) => {
+    if (!r.ingredients.some((i) => i.ingredient_food_id === foodId)) return r;
+    changed = true;
+    return {
+      ...r,
+      ingredients: r.ingredients.map((i) =>
+        i.ingredient_food_id === foodId ? { ...i, ingredient_food_id: null } : i,
+      ),
+    };
+  });
+  return changed ? next : recipes;
+}
+
+/** A food of this user's own that the server's pantry list (which holds them all) left out. */
+export function isStaleOwnFood(food: FoodDto, userId: string | null, listed: Set<string>): boolean {
+  return isOwnedFood(food, userId) && !listed.has(food.id);
+}

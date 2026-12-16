@@ -16,12 +16,18 @@
     onScan: () => void;
     onPick: (food: FoodDto) => void;
     onQuickAdd: () => void;
-    onNewFood: (barcode: string) => void;
+    /** `barcode` is set only when the server said it has no such product. */
+    onNewFood: (barcode: string | null) => void;
   } = $props();
 
   let looking = $state(false);
   /** The last code nothing was found for. */
   let missing = $state<string | null>(null);
+  /**
+   * Whether the server answered 404 for it. Only then does the new item take the barcode: after a
+   * network failure the server may hold the product already, and barcodes are unique.
+   */
+  let notFound = $state(false);
 
   /** Server lookup, then this device's cache; nothing found offers Quick add or a new item. */
   export async function lookup(code: string) {
@@ -29,6 +35,7 @@
     if (!clean || looking) return;
     looking = true;
     missing = null;
+    notFound = false;
     try {
       onPick(await pantry.lookupBarcode(clean));
     } catch (err) {
@@ -38,10 +45,9 @@
         return;
       }
       missing = clean;
+      notFound = err instanceof ApiError && err.status === 404;
       // A 404 is the muted line below; anything else is worth a toast.
-      if (!(err instanceof ApiError && err.status === 404)) {
-        salo.toast(readFailure(err, 'Barcode lookup'));
-      }
+      if (!notFound) salo.toast(readFailure(err, 'Barcode lookup'));
     } finally {
       looking = false;
     }
@@ -60,7 +66,11 @@
     <p class="muted">No product for <span class="tabular">{missing}</span></p>
     <div class="choices">
       <button type="button" class="salo-btn-secondary pill" onclick={onQuickAdd}>Quick add</button>
-      <button type="button" class="salo-btn-secondary pill" onclick={() => onNewFood(missing ?? '')}>
+      <button
+        type="button"
+        class="salo-btn-secondary pill"
+        onclick={() => onNewFood(notFound ? missing : null)}
+      >
         New pantry item
       </button>
     </div>
