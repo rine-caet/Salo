@@ -344,16 +344,25 @@ pub fn apply_hp_damage(
     }
 }
 
-/// Parses `YYYY-MM-DD` and returns `(year, month, day)`.
+/// Parses a date written exactly `YYYY-MM-DD` (zero-padded digits, a real calendar day, a year
+/// in 1900..=2200, which also bounds the day-by-day streak loops) and returns `(year, month, day)`.
 pub fn parse_ymd(date: &str) -> Option<(i32, u8, u8)> {
-    let parts: Vec<&str> = date.split('-').collect();
-    if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+    let bytes = date.as_bytes();
+    let shaped = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    if !shaped {
         return None;
     }
-    let year: i32 = parts[0].parse().ok()?;
-    let month: u8 = parts[1].parse().ok()?;
-    let day: u8 = parts[2].parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let year: i32 = date[0..4].parse().ok()?;
+    let month: u8 = date[5..7].parse().ok()?;
+    let day: u8 = date[8..10].parse().ok()?;
+    if !(1900..=2200).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=crate::schedule::last_day_of_month(year, month)).contains(&day)
+    {
         return None;
     }
     Some((year, month, day))
@@ -441,5 +450,31 @@ mod tests {
         assert!(is_due_on_date(&r, "2027-01-01"));
         assert!(!is_due_on_date(&r, "2026-12-31"));
         assert!(!is_due_on_date(&r, "2026-12-28"));
+    }
+    #[test]
+    fn parse_ymd_takes_only_exact_dates() {
+        assert_eq!(parse_ymd("2026-12-16"), Some((2026, 12, 16)));
+        assert_eq!(parse_ymd("2028-02-29"), Some((2028, 2, 29)));
+        assert_eq!(parse_ymd("1900-01-01"), Some((1900, 1, 1)));
+        assert_eq!(parse_ymd("2200-12-31"), Some((2200, 12, 31)));
+        for bad in [
+            " 2026-12-16",
+            "2026-12-16 ",
+            "2026-1-5",
+            "+2026-12-16",
+            "+202-12-16",
+            "2026-+1-16",
+            "2026/12/16",
+            "9999-12-31",
+            "1899-12-31",
+            "2201-01-01",
+            "2026-02-30",
+            "2027-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-12-00",
+        ] {
+            assert_eq!(parse_ymd(bad), None, "{bad:?}");
+        }
     }
 }

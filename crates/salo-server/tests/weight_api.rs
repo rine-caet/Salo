@@ -312,3 +312,21 @@ async fn merged_client_id_reaches_its_row() {
         "the alias goes with its row"
     );
 }
+
+#[tokio::test]
+async fn dates_must_be_exact() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "password123").await;
+    for bad in [" 2026-12-16", "2026-1-5", "+2026-12-16", "9999-12-31"] {
+        let (status, body) = srv
+            .req(
+                Method::POST,
+                "/api/v1/weight",
+                Some(&token),
+                Some(json!({ "logged_date": bad, "weight_kg": 80.0 })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}: {body}");
+    }
+    assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM weight_logs").await, 0);
+}

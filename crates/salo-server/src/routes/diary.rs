@@ -1099,9 +1099,16 @@ fn meal_slot_str(slot: MealSlot) -> &'static str {
     }
 }
 
-/// Validates a `YYYY-MM-DD` calendar date string.
+/// Validates a calendar date written exactly `YYYY-MM-DD` with a year in 1900..=2200 (the rule
+/// of `salo_core::rpg::parse_ymd`); nothing is normalised.
 pub fn validate_iso_date(date: &str) -> AppResult<()> {
-    NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map(|_| ())
-        .map_err(|_| AppError::BadRequest(format!("invalid date '{date}'; expected YYYY-MM-DD")))
+    if salo_core::rpg::parse_ymd(date).is_some()
+        && NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
+    {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(format!(
+            "invalid date '{date}'; expected YYYY-MM-DD"
+        )))
+    }
 }
