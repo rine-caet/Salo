@@ -878,3 +878,68 @@ async fn history_lists_sessions_and_cardio() {
     assert_eq!(wide["cardio"].as_array().unwrap().len(), 2);
     assert_eq!(wide["cardio"][0]["id"], "c1");
 }
+
+#[tokio::test]
+async fn reorder_uses_today_and_sync_skips_archived_ids() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let push = create(&srv, &tok, "Push Day", json!([1]), "2020-01-01").await;
+    let pull = create(&srv, &tok, "Pull Day", json!([2]), "2020-01-01").await;
+    let legs = create(&srv, &tok, "Leg Day", json!([3]), "2020-01-01").await;
+    let (push_id, pull_id, legs_id) = (
+        push["id"].as_str().unwrap(),
+        pull["id"].as_str().unwrap(),
+        legs["id"].as_str().unwrap(),
+    );
+    // Push Day moves to Fridays from 2020-06-01.
+    srv.json(
+        Method::PUT,
+        &format!("/api/v1/workouts/routines/{push_id}"),
+        Some(&tok),
+        Some(json!({ "weekdays": [5], "today": "2020-06-01" })),
+    )
+    .await;
+
+    // The reorder response reports the weekdays in effect on the client's date.
+    let list = srv
+        .json(
+            Method::PUT,
+            "/api/v1/workouts/routines/order",
+            Some(&tok),
+            Some(json!({ "ids": [pull_id, push_id, legs_id], "today": "2020-03-01" })),
+        )
+        .await;
+    assert_eq!(list[1]["id"], push_id);
+    assert_eq!(list[1]["weekdays"], json!([1]), "{list}");
+
+    // Another device archives Leg Day; an offline reorder naming it still orders the rest.
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/workouts/routines/{legs_id}?today=2020-03-01"),
+        Some(&tok),
+        None,
+    )
+    .await;
+    let res = srv
+        .json(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&tok),
+            Some(json!({ "operations": [
+                { "op": "reorder_routines", "ids": [legs_id, push_id, pull_id] }
+            ]})),
+        )
+        .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 1, "{res}");
+    let list = srv
+        .json(Method::GET, "/api/v1/workouts/routines", Some(&tok), None)
+        .await;
+    let ids: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [push_id, pull_id]);
+}

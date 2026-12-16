@@ -37,7 +37,8 @@ pub struct RoutineExerciseDto {
 pub struct RoutineDto {
     pub id: String,
     pub name: String,
-    /// Weekdays in effect today (server UTC date) as `0 = Sunday … 6`.
+    /// Weekdays in effect on the request's `today` (the client's date; the server's UTC date
+    /// when omitted) as `0 = Sunday … 6`.
     pub weekdays: Vec<u8>,
     pub sort_order: i64,
     pub archived: bool,
@@ -77,6 +78,8 @@ pub struct UpdateRoutineRequest {
 #[derive(Debug, Deserialize)]
 pub struct ReorderRoutinesRequest {
     pub ids: Vec<String>,
+    /// The client's local date, used only for the response's weekdays (default: server date).
+    pub today: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -585,10 +588,28 @@ pub async fn reorder_routines(
     user: AuthUser,
     Json(req): Json<ReorderRoutinesRequest>,
 ) -> AppResult<Json<Vec<RoutineDto>>> {
+    let today = resolve_today(req.today.as_deref())?;
     reorder_routines_internal(&state.pool, &user.user_id, &req.ids).await?;
     Ok(Json(
-        list_routines_internal(&state.pool, &user.user_id, None).await?,
+        list_routines_internal(&state.pool, &user.user_id, Some(&today)).await?,
     ))
+}
+
+/// `ids` without those that do not name one of the user's active routines, order kept. An
+/// offline reorder naming a routine archived on another device still orders the rest.
+pub(crate) async fn retain_active_routine_ids(
+    pool: &SqlitePool,
+    user_id: &str,
+    ids: Vec<String>,
+) -> AppResult<Vec<String>> {
+    let active: std::collections::HashSet<String> =
+        sqlx::query_scalar("SELECT id FROM workout_routines WHERE user_id = ? AND archived = 0")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+    Ok(ids.into_iter().filter(|id| active.contains(id)).collect())
 }
 
 pub(crate) async fn reorder_routines_internal(

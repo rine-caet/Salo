@@ -52,7 +52,8 @@ use crate::routes::weight::{
 };
 use crate::routes::workouts::{
     create_routine_internal, delete_override_internal, delete_routine_internal,
-    put_override_internal, reorder_routines_internal, swap_days_internal, update_routine_internal,
+    put_override_internal, reorder_routines_internal, retain_active_routine_ids,
+    swap_days_internal, update_routine_internal,
     CreateRoutineRequest, DayOverrideRequest, ReorderRoutinesRequest, SwapDaysRequest,
     UpdateRoutineRequest,
 };
@@ -429,9 +430,14 @@ pub async fn sync_batch(
             SyncOperation::DeleteRoutine { id, today } => ignore_not_found(
                 delete_routine_internal(&state.pool, &auth.user_id, &id, today.as_deref()).await,
             ),
-            SyncOperation::ReorderRoutines(req) => ignore_not_found(
-                reorder_routines_internal(&state.pool, &auth.user_id, &req.ids).await,
-            ),
+            SyncOperation::ReorderRoutines(req) => {
+                match retain_active_routine_ids(&state.pool, &auth.user_id, req.ids).await {
+                    Ok(ids) => ignore_not_found(
+                        reorder_routines_internal(&state.pool, &auth.user_id, &ids).await,
+                    ),
+                    Err(e) => Err(e),
+                }
+            }
             SyncOperation::SetDayOverride { date, req } => ignore_not_found(
                 put_override_internal(&state.pool, &auth.user_id, &date, req).await,
             ),
