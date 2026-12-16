@@ -457,3 +457,127 @@ async fn every_new_op_applies_and_replays_cleanly() {
         2
     );
 }
+
+#[tokio::test]
+async fn old_ops_on_deleted_targets_are_skipped() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let habit = srv
+        .json(
+            Method::POST,
+            "/api/v1/habits",
+            Some(&tok),
+            Some(json!({ "title": "Walk" })),
+        )
+        .await;
+    let task = srv
+        .json(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&tok),
+            Some(json!({ "kind": "todo", "title": "Call mum" })),
+        )
+        .await;
+    let (habit_id, task_id) = (habit["id"].as_str().unwrap(), task["id"].as_str().unwrap());
+    // Another device deletes both while this one is offline.
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/habits/{habit_id}"),
+        Some(&tok),
+        None,
+    )
+    .await;
+    srv.json(
+        Method::DELETE,
+        &format!("/api/v1/tasks/{task_id}"),
+        Some(&tok),
+        None,
+    )
+    .await;
+
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            { "op": "update_habit", "id": habit_id, "title": "Walk far" },
+            { "op": "score_habit", "id": habit_id, "direction": "up", "date": DATE,
+              "client_log_id": "hl-1" },
+            { "op": "update_task", "id": task_id, "title": "Call mum today" },
+            { "op": "toggle_task", "id": task_id, "date": DATE, "completed": true },
+            { "op": "patch_diary", "id": "never-synced", "amount": 2.0 }
+        ]}),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["skipped_duplicates"], 5, "{res}");
+    assert_eq!(res["processed"], 0, "{res}");
+}
+
+#[tokio::test]
+async fn offline_session_on_routine_archived_elsewhere_keeps_its_sets() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    srv.json(
+        Method::POST,
+        "/api/v1/workouts/routines",
+        Some(&tok),
+        Some(json!({ "id": "r-pull", "name": "Pull Day", "weekdays": [2],
+                     "today": "2026-12-01", "exercises": [exercise("rx-dl", "Deadlift")] })),
+    )
+    .await;
+    let base = xp(&srv, &tok).await;
+    // Another device deletes (archives) the routine while this one trains offline.
+    srv.json(
+        Method::DELETE,
+        "/api/v1/workouts/routines/r-pull?today=2026-12-14",
+        Some(&tok),
+        None,
+    )
+    .await;
+
+    let mut session_exercise = exercise("se-dl", "Deadlift");
+    session_exercise["source_routine_exercise_id"] = json!("rx-dl");
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            { "op": "start_session", "id": "s-1", "date": DATE, "routine_id": "r-pull",
+              "exercises": [session_exercise] },
+            { "op": "log_set", "session_exercise_id": "se-dl", "id": "set-1",
+              "weight_kg": 100.0, "reps": 5 },
+            { "op": "complete_session", "id": "s-1" }
+        ]}),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(res["processed"], 3, "{res}");
+
+    let trained = day(&srv, &tok, DATE).await;
+    assert_eq!(trained["status"], "done", "{trained}");
+    assert_eq!(trained["session"]["id"], "s-1");
+    assert_eq!(trained["session"]["routine_id"], "r-pull");
+    assert_eq!(trained["session"]["routine_name"], "Pull Day");
+    let sets = trained["session"]["exercises"][0]["sets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0]["id"], "set-1");
+    // One set (3) and the finished session (40).
+    assert_eq!(xp(&srv, &tok).await - base, 43);
+
+    // A routine id that never existed leaves a quick workout.
+    let res = sync(
+        &srv,
+        &tok,
+        &json!({ "operations": [
+            { "op": "start_session", "id": "s-2", "date": "2026-12-16", "routine_id": "r-unknown",
+              "exercises": [exercise("se-sq", "Squat")] }
+        ]}),
+    )
+    .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    let quick = day(&srv, &tok, "2026-12-16").await;
+    assert_eq!(quick["session"]["id"], "s-2");
+    assert!(quick["session"]["routine_id"].is_null(), "{quick}");
+    assert_eq!(quick["session"]["routine_name"], "Quick workout");
+}

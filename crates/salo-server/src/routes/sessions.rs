@@ -462,6 +462,14 @@ pub(crate) async fn start_session_internal(
     }
 
     let routine_id = match clean_id(req.routine_id.as_deref()) {
+        // A client snapshot needs the routine only for its name, so one archived meanwhile (an
+        // offline workout whose routine another device deleted) still names the session, and
+        // one that does not exist leaves it a quick workout.
+        Some(rid) if req.exercises.is_some() => match fetch_routine_row(pool, user_id, &rid).await {
+            Ok(_) => Some(rid),
+            Err(AppError::NotFound(_)) => None,
+            Err(e) => return Err(e),
+        },
         Some(rid) => {
             fetch_active_routine_row(pool, user_id, &rid).await?;
             Some(rid)

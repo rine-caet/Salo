@@ -204,14 +204,18 @@ pub struct SyncBatchResponse {
     pub errors: Vec<String>,
 }
 
-/// Counts an op as processed (`false`), or as skipped (`true`) when its target is missing:
-/// deleted on another device, or already gone when a batch is replayed.
-fn ignore_not_found<T>(res: AppResult<T>) -> AppResult<bool> {
+/// Counts an op as skipped (`true`) when its target is missing: deleted on another device, or
+/// already gone when a batch is replayed. `Ok` keeps the op's own duplicate flag.
+fn skip_if_missing(res: AppResult<bool>) -> AppResult<bool> {
     match res {
-        Ok(_) => Ok(false),
         Err(AppError::NotFound(_)) => Ok(true),
-        Err(e) => Err(e),
+        other => other,
     }
+}
+
+/// For an op without a duplicate flag: processed (`false`), or skipped when its target is missing.
+fn ignore_not_found<T>(res: AppResult<T>) -> AppResult<bool> {
+    skip_if_missing(res.map(|_| false))
 }
 
 /// Replays queued offline client mutations idempotently.
@@ -270,14 +274,11 @@ pub async fn sync_batch(
                     Err(e) => Err(e),
                 }
             }
-            SyncOperation::PatchDiary { id, req } => {
+            SyncOperation::PatchDiary { id, req } => ignore_not_found(
                 patch_diary_entry_internal(&state.pool, &auth.user_id, &id, req)
                     .await
-                    .map(|dto| {
-                        fuel_dates.push(dto.logged_date);
-                        false
-                    })
-            }
+                    .map(|dto| fuel_dates.push(dto.logged_date)),
+            ),
             SyncOperation::DeleteDiary { id } => {
                 let deleted: Vec<(String, String)> = sqlx::query_as(
                     "UPDATE diary_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id, logged_date",
@@ -349,37 +350,31 @@ pub async fn sync_batch(
                     .await
                     .map(|(_, dup)| dup)
             }
-            SyncOperation::UpdateHabit { id, req } => {
-                update_habit_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|_| false)
-            }
+            SyncOperation::UpdateHabit { id, req } => ignore_not_found(
+                update_habit_internal(&state.pool, &auth.user_id, &id, req).await,
+            ),
             SyncOperation::DeleteHabit { id } => {
                 ignore_not_found(delete_habit_internal(&state.pool, &auth.user_id, &id).await)
             }
-            SyncOperation::ScoreHabit { id, req } => {
+            SyncOperation::ScoreHabit { id, req } => skip_if_missing(
                 score_habit_internal(&state.pool, &auth.user_id, &id, req)
                     .await
-                    .map(|(_, dup)| dup)
-            }
+                    .map(|(_, dup)| dup),
+            ),
             SyncOperation::CreateTask(task_req) => {
                 create_task_internal(&state.pool, &auth.user_id, task_req)
                     .await
                     .map(|(_, dup)| dup)
             }
-            SyncOperation::UpdateTask { id, req } => {
-                update_task_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|_| false)
-            }
+            SyncOperation::UpdateTask { id, req } => ignore_not_found(
+                update_task_internal(&state.pool, &auth.user_id, &id, req).await,
+            ),
             SyncOperation::DeleteTask { id } => {
                 ignore_not_found(delete_task_internal(&state.pool, &auth.user_id, &id).await)
             }
-            SyncOperation::ToggleTask { id, req } => {
-                toggle_task_internal(&state.pool, &auth.user_id, &id, req)
-                    .await
-                    .map(|_| false)
-            }
+            SyncOperation::ToggleTask { id, req } => ignore_not_found(
+                toggle_task_internal(&state.pool, &auth.user_id, &id, req).await,
+            ),
             SyncOperation::UpdateHeroAvatar(avatar_req) => {
                 update_avatar_internal(&state.pool, &auth.user_id, avatar_req)
                     .await
