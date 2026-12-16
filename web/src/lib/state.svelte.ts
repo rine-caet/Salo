@@ -129,7 +129,8 @@ class SaloStore {
   notifLeadDays = $state(7);
   notifRemindTags = $state<string[]>(['urgent', 'important']);
   questsVersion = $state(0);
-  syncVersion = $state(0); // +1 when a sync that pushed changes has drained the queue and reloaded
+  // +1 when a sync that sent changes, or had some refused, has drained the queue and reloaded.
+  syncVersion = $state(0);
   nutritionOnly = $derived(this.heroProfile?.nutrition_only_mode ?? false);
 
   toastMsg = $state<string | null>(null);
