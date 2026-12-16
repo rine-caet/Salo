@@ -24,7 +24,7 @@ import {
 } from './localRpg';
 import { syncLocalQuestNotifications } from './notifications';
 import { createProfileSaver } from './profileSaver';
-import { createResetHooks, createSessionEpoch, type ResetHook } from './session';
+import { createResetHooks, createSessionEpoch, signOutSteps, type ResetHook } from './session';
 import { loadServerCopy } from './outbox';
 import {
   cacheDiaryDay,
@@ -399,7 +399,11 @@ class SaloStore {
     // The device caches hold another account's copies (no sign-out between): clear them first.
     // A 0.1.x device has no owner yet; its caches are this user's.
     const owner = localStorage.getItem(LS_CACHE_OWNER);
-    if (userId && owner !== null && owner !== userId) await this.clearUserData();
+    if (userId && owner !== null && owner !== userId) {
+      // Anything the reset hooks queue belongs to the old owner and waits for their sign-in.
+      setOutboxUser(owner);
+      await this.clearUserData();
+    }
     this.user = session.user;
     setOutboxUser(userId);
     if (userId) localStorage.setItem(LS_CACHE_OWNER, userId);
@@ -724,13 +728,13 @@ class SaloStore {
   }
 
   /** One flush of the signed-in user's ops; refused ones update the count and toast once. */
-  private async flushOutbox(): Promise<FlushResult> {
+  private async flushOutbox(announce = true): Promise<FlushResult> {
     const userId = this.user?.id ?? null;
     const live = this.session.capture();
     const result = await flushSyncQueue(userId);
     if (!live()) return result;
     this.queuedCount = result.remaining;
-    if (result.rejected > 0) {
+    if (result.rejected > 0 && announce) {
       this.syncRejectedCount = (await getSyncRejected(userId)).length;
       const n = result.rejected;
       this.notify(`${n} change${n === 1 ? '' : 's'} couldn’t sync`);
@@ -1250,52 +1254,69 @@ class SaloStore {
   }
 
   /**
-   * Signs out, sending this account's waiting changes with its token first. If changes are
-   * still waiting after that (offline, say), nothing else happens and their count comes back,
-   * unless `discardUnsynced` is set: they are then dropped. Signing out clears everything this
-   * device keeps for the account (`clearUserData`).
+   * Signs out (order in `signOutSteps`): this account's waiting changes go out with its token
+   * first. If some are still waiting after that (offline, say), nothing else happens and their
+   * count comes back, unless `discardUnsynced` is set. Then the session ends, the `onUserReset`
+   * hooks run, and what they queued gets one more flush before logout. Everything this device
+   * keeps for the account is cleared, except its outbox entries, which wait for its next
+   * sign-in (dropped only with `discardUnsynced`), and its `sync_rejected` entries.
    */
   async signOut(opts: { discardUnsynced?: boolean } = {}): Promise<{ signedOut: boolean; unsynced: number }> {
     const userId = this.user?.id ?? null;
-    if (this.syncTimer) clearTimeout(this.syncTimer);
-    this.syncTimer = null;
-    let unsynced = 0;
-    if (userId) {
-      if (!this.serverTooOld) {
-        try {
-          await this.flushOutbox();
-        } catch {
-          // offline: counted below
-        }
-      }
-      unsynced = await getQueueCount(userId);
-      if (unsynced > 0 && !opts.discardUnsynced) {
-        this.queuedCount = unsynced;
-        this.scheduleSync(this.backoffMs);
-        return { signedOut: false, unsynced };
-      }
+    const res = await signOutSteps({
+      userId,
+      discardUnsynced: opts.discardUnsynced === true,
+      canFlush: !this.serverTooOld,
+      flush: () => this.flushOutbox(false),
+      queued: () => getQueueCount(userId),
+      endSession: () => this.endSession(),
+      runResetHooks: () => this.resetHooks.run(),
+      logout: () => api.logout(),
+      clearLocal: async () => {
+        clearSession();
+        await this.clearLocalState();
+      },
+      dropQueued: () => (userId ? dropQueuedOps(userId) : Promise.resolve(0)),
+    });
+    if (!res.signedOut) {
+      this.queuedCount = res.unsynced;
+      this.scheduleSync(this.backoffMs);
     }
-    await api.logout();
-    clearSession();
-    await this.clearUserData();
-    if (userId) await dropQueuedOps(userId);
-    return { signedOut: true, unsynced };
+    // After the clear, so the sign-in screen shows it (the record itself is kept).
+    if (res.rejected > 0) this.notify(`${res.rejected} change${res.rejected === 1 ? '' : 's'} couldn’t sync`);
+    return { signedOut: res.signedOut, unsynced: res.unsynced };
   }
 
   /**
-   * Forgets the signed-in user on this device. It ends the session, so answers still on their
-   * way are dropped. It runs the `onUserReset` hooks, then clears the IndexedDB caches
-   * (`clearLocalCaches`), the per-user localStorage copies (LS_USER_CACHES) and the store's
-   * state. The outbox is not touched. Only the light mode and window light stay, as device
-   * settings for the sign-in screen.
+   * Forgets the signed-in user on this device, for an account switch without sign-out: ends
+   * the session, runs the `onUserReset` hooks, then clears the device copies and the store's
+   * state (`clearLocalState`). The outbox and the `sync_rejected` record are not touched.
    */
   private async clearUserData() {
+    this.endSession();
+    await this.resetHooks.run();
+    await this.clearLocalState();
+  }
+
+  /** Ends the session, so answers still on their way are dropped, and stops timers and toasts. */
+  private endSession() {
     this.session.bump();
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = null;
     this.pendingNotice = null;
     this.clearToast();
-    await this.resetHooks.run();
+  }
+
+  /**
+   * Clears the IndexedDB caches (`clearLocalCaches`, which keeps `sync_rejected`), the
+   * per-user localStorage copies (LS_USER_CACHES) and the store's state. Only the light mode
+   * and window light stay, as device settings for the sign-in screen.
+   */
+  private async clearLocalState() {
+    // A sync a reset hook scheduled must not run after this.
+    this.session.bump();
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = null;
     try {
       await clearLocalCaches();
     } catch {
@@ -1336,7 +1357,10 @@ class SaloStore {
    * data is cleared, on sign-out or when another account signs in on this device. It runs after
    * the session has ended (`captureSession` checks are false) and before the IndexedDB caches
    * and localStorage copies are cleared; sign-out waits for a returned promise. Clear the
-   * store's state there. Returns a function that removes the hook.
+   * store's state there. Pending work may be committed there too (`commitMutation`): the op is
+   * stamped to the user being signed out, sign-out sends it with their token before logging
+   * out, and offline it waits in the outbox for their next sign-in. Returns a function that
+   * removes the hook.
    */
   onUserReset(fn: ResetHook): () => void {
     return this.resetHooks.add(fn);

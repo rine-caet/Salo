@@ -231,17 +231,20 @@ export async function clearSyncRejected(userId: string): Promise<void> {
 }
 
 /**
- * Clears what this device keeps for the signed-in user: cached diary days, foods, and all of
- * kv_cache (quests snapshot, weights, stats, `sync_rejected`, and the tab stores' keys). The
- * outbox is left alone.
+ * Clears what this device keeps for the signed-in user: cached diary days, foods, and every
+ * kv_cache key (quests snapshot, weights, stats, and the tab stores' keys) except
+ * `sync_rejected`, whose entries are stamped per user and must outlive sign-out. The outbox is
+ * left alone.
  */
 export async function clearLocalCaches(): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(['diary_cache', 'food_cache', 'kv_cache'], 'readwrite');
+  const kv = tx.objectStore('kv_cache');
+  const keys = (await kv.getAllKeys()).filter((key) => key !== SYNC_REJECTED_KEY);
   await Promise.all([
     tx.objectStore('diary_cache').clear(),
     tx.objectStore('food_cache').clear(),
-    tx.objectStore('kv_cache').clear(),
+    ...keys.map((key) => kv.delete(key)),
     tx.done,
   ]);
 }
@@ -290,10 +293,11 @@ async function flushFor(userId: string): Promise<FlushResult> {
   const outcome = sortBatchOutcome(items, errors);
   const now = new Date().toISOString();
   const refused: RejectedOp[] = [
-    ...outcome.rejected.map(({ op, error }) => ({
+    ...outcome.rejected.map(({ op, error, ambiguous }) => ({
       op: op.op,
       payload: op.payload,
       error,
+      ...(ambiguous ? { ambiguous } : {}),
       user_id: userId,
       queued_at: op.created_at,
       rejected_at: now,
