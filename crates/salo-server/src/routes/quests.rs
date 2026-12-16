@@ -1505,7 +1505,11 @@ pub(crate) async fn update_task_internal(
             let current = current_json
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<RecurrenceRule>(raw).ok());
-            if is_daily && rule != current {
+            // An archived daily keeps its never-due row; the new rule applies on unarchiving.
+            let ends_archived = req
+                .archived
+                .unwrap_or_else(|| existing.get::<i64, _>("archived") != 0);
+            if is_daily && rule != current && !ends_archived {
                 if let Some(json) = &rule_json {
                     record_recurrence(&mut tx, id, &today, json).await?;
                 }

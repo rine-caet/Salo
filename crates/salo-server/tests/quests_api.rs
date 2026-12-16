@@ -948,3 +948,45 @@ async fn completion_pct_stays_within_100_with_unplanned_sessions() {
     assert_eq!(res["days"][0]["level"], 4);
     assert_eq!(res["summary"]["completion_pct"], 100.0);
 }
+
+#[tokio::test]
+async fn rule_edit_on_archived_daily_stays_hidden() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Water the herbs",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+    update_task(&srv, &tok, id, json!({ "archived": true, "today": "2026-12-10" })).await;
+
+    let weekly = json!({ "type": "weekly", "weekday": 1 });
+    for body in [
+        json!({ "recurrence": weekly, "today": "2026-12-12" }),
+        json!({ "recurrence": weekly, "archived": true, "today": "2026-12-12" }),
+    ] {
+        let edited = update_task(&srv, &tok, id, body).await;
+        assert_eq!(edited["recurrence"], weekly);
+        let last = edited["recurrence_history"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["value"], json!({ "type": "weekdays", "days": [] }));
+        assert_eq!(last["effective_from"], "2026-12-10");
+    }
+    let day = srv
+        .json(Method::GET, "/api/v1/tasks?date=2026-12-14", Some(&tok), None)
+        .await;
+    let task = day.as_array().and_then(|l| l.iter().find(|t| t["id"] == id));
+    assert!(task.is_none_or(|t| t["due_on_date"] == false), "{day}");
+    let res = consistency(&srv, &tok, "2026-12-16").await;
+    assert_eq!(res["days"][0]["level"], Value::Null);
+
+    let back = update_task(&srv, &tok, id, json!({ "archived": false, "today": "2026-12-15" })).await;
+    assert_eq!(back["recurrence"], weekly);
+    let last = back["recurrence_history"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["value"], weekly);
+    assert_eq!(last["effective_from"], "2026-12-15");
+}
