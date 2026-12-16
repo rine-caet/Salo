@@ -7,10 +7,13 @@ import {
   claimHearthOp,
   createDefaultTapestry,
   createEmptyTapestry,
+  formatKcal,
+  hearthToast,
   noteLength,
   normalizeNote,
   overlayRecap,
   pct,
+  pendingAfterSync,
   recapGlows,
   recapPath,
   withHearth,
@@ -158,4 +161,36 @@ test('tapestry_presets', () => {
       if (cell !== null) assert.match(cell, /^#[0-9a-f]{6}$/);
     }
   }
+});
+
+test('recap_values_format', () => {
+  assert.equal(formatKcal(1840.4, 2100), '1,840 / 2,100 kcal');
+  assert.equal(formatKcal(0, 0), '0 / 0 kcal');
+});
+
+test('hearth_toast_shows_hp_restored', () => {
+  const toast = (base: Partial<RpgDeltaResult>, prevHp: number) =>
+    hearthToast(withHearth(rpg(base), prevHp));
+  assert.equal(toast({ hp: 10, max_hp: 50 }, 10), 'Rested by the hearth · +20 XP · +4 HP');
+  assert.equal(toast({ hp: 48, max_hp: 50 }, 48), 'Rested by the hearth · +20 XP · +2 HP');
+  assert.equal(toast({ hp: 50, max_hp: 50 }, 50), 'Rested by the hearth · +20 XP');
+  assert.equal(toast({ level: 4, leveled_up: true, hp_delta: 7 }, 43), 'Level up! Lv 4');
+});
+
+test('pending_kept_for_dates_without_recap', () => {
+  const pending = {
+    '2026-12-14': { hearth: true },
+    '2026-12-15': { note: 'walked' },
+    '2026-12-16': { note: null, hearth: true },
+  };
+  // 12-14 and 12-15 have a recap that already shows the change; 12-16 has only `pending`.
+  const recaps = {
+    '2026-12-14': recap({ date: '2026-12-14', hearth_claimed: true }),
+    '2026-12-15': recap({ date: '2026-12-15', note: 'walked' }),
+  };
+  assert.deepEqual(pendingAfterSync(pending, recaps), {
+    '2026-12-16': { note: null, hearth: true },
+  });
+  assert.deepEqual(pendingAfterSync({}, recaps), {});
+  assert.deepEqual(pendingAfterSync(pending, {}), pending);
 });

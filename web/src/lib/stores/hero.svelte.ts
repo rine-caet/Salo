@@ -1,13 +1,14 @@
 import { ApiError, api } from '../api';
 import { heroApi } from '../api/hero';
 import {
-  HEARTH_HP,
   HEARTH_XP,
   NOTE_MAX_CHARS,
   canClaimHearth,
   claimHearthOp,
+  hearthToast,
   normalizeNote,
   overlayRecap,
+  pendingAfterSync,
   withHearth,
 } from '../hero';
 import { applyLocalReward } from '../localRpg';
@@ -117,11 +118,7 @@ class HeroStore {
     };
     void salo.persistQuestsSnapshotLocal();
     void salo.commitMutation('claim_hearth', claimHearthOp(date, today));
-    salo.toast(
-      delta.leveled_up
-        ? `Level up! Lv ${delta.level}`
-        : `Rested by the hearth · +${HEARTH_XP} XP · +${HEARTH_HP} HP`,
-    );
+    salo.toast(hearthToast(delta));
   }
 
   saveTapestry(grid: PixelGrid | null): void {
@@ -152,9 +149,14 @@ class HeroStore {
     }
   }
 
-  /** Once the sync queue is empty the server has every local change, so the overlay can go. */
+  /**
+   * Once the sync queue is empty the server has every local change, so the overlay can go,
+   * except for dates with no recap loaded, where it is the only record (see `pendingAfterSync`).
+   */
   dropPendingIfSynced(): void {
-    if (salo.queuedCount === 0 && Object.keys(this.pending).length > 0) this.pending = {};
+    if (salo.queuedCount !== 0) return;
+    const next = pendingAfterSync(this.pending, this.recaps);
+    if (Object.keys(next).length !== Object.keys(this.pending).length) this.pending = next;
   }
 
   private flashBoss() {

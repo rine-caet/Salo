@@ -80,6 +80,13 @@ export function withHearth(base: RpgDeltaResult, prevHp: number): RpgDeltaResult
   return { ...base, hp, hp_delta: hp - prevHp };
 }
 
+/** HP is capped at the maximum, so the toast names the HP actually restored (none at full HP). */
+export function hearthToast(delta: RpgDeltaResult): string {
+  if (delta.leveled_up) return `Level up! Lv ${delta.level}`;
+  const hp = delta.hp_delta > 0 ? ` · +${delta.hp_delta} HP` : '';
+  return `Rested by the hearth · +${HEARTH_XP} XP${hp}`;
+}
+
 // --- Recap --------------------------------------------------------------------------------
 
 /**
@@ -95,6 +102,18 @@ export function overlayRecap(server: RecapDto, pending: PendingRecap | undefined
     out.hearth_claimed = true;
   }
   return out;
+}
+
+/**
+ * What `pending` keeps once the sync queue is empty. The server then has every queued note and
+ * hearth. A date whose recap is loaded already shows them, so its entry goes; a date with no
+ * recap loaded has only its entry to show them (and to block a second hearth claim), so it stays.
+ */
+export function pendingAfterSync(
+  pending: Record<string, PendingRecap>,
+  recaps: Record<string, RecapDto>,
+): Record<string, PendingRecap> {
+  return Object.fromEntries(Object.entries(pending).filter(([date]) => !recaps[date]));
 }
 
 export function workoutLabel(status: string): {
@@ -115,6 +134,12 @@ export function workoutLabel(status: string): {
     default:
       return { label: 'No plan', tone: 'muted' };
   }
+}
+
+/** The recap's calorie tile: whole kcal with `en-US` grouping, e.g. `1,840 / 2,100 kcal`. */
+export function formatKcal(kcal: number, target: number): string {
+  const whole = (v: number) => Math.round(v).toLocaleString('en-US');
+  return `${whole(kcal)} / ${whole(target)} kcal`;
 }
 
 /** Whole percent of `value` in `max`, clamped to 0..100; a non-positive `max` is 0. */

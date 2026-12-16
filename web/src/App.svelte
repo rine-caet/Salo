@@ -6,7 +6,7 @@
   import DiaryView from './components/DiaryView.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
   import FoodPickerModal from './components/FoodPickerModal.svelte';
-  import HeroStudioView from './components/HeroStudioView.svelte';
+  import HeroTab from './components/hero/HeroTab.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
   import ProfileView from './components/ProfileView.svelte';
   import ProgressView from './components/ProgressView.svelte';
@@ -276,7 +276,7 @@
           />
         {/if}
       {:else if salo.activeTab === 'hero'}
-        <HeroStudioView />
+        <HeroTab />
       {:else}
         <ProfileView />
       {/if}
