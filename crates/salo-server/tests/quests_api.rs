@@ -811,3 +811,140 @@ async fn year_view_has_every_day() {
         .await;
     assert_eq!(leap["days"].as_array().unwrap().len(), 366);
 }
+
+async fn consistency(srv: &TestServer, tok: &str, end: &str) -> Value {
+    srv.json(
+        Method::GET,
+        &format!("/api/v1/consistency?end={end}&weeks=1"),
+        Some(tok),
+        None,
+    )
+    .await
+}
+
+fn levels(res: &Value) -> Vec<Value> {
+    res["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["level"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn archiving_a_daily_keeps_past_squares() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Water the herbs",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+    for date in ["2026-12-14", "2026-12-15", "2026-12-16"] {
+        srv.json(
+            Method::POST,
+            &format!("/api/v1/tasks/{id}/toggle"),
+            Some(&tok),
+            Some(json!({ "date": date })),
+        )
+        .await;
+    }
+    let n = Value::Null;
+    let before = consistency(&srv, &tok, "2026-12-20").await;
+    assert_eq!(
+        levels(&before),
+        vec![json!(4), json!(4), json!(4), json!(0), json!(0), json!(0), json!(0)]
+    );
+
+    let archived = update_task(
+        &srv,
+        &tok,
+        id,
+        json!({ "archived": true, "today": "2026-12-17" }),
+    )
+    .await;
+    assert_eq!(archived["recurrence"], json!({ "type": "daily" }));
+    let after = consistency(&srv, &tok, "2026-12-20").await;
+    assert_eq!(
+        levels(&after),
+        vec![json!(4), json!(4), json!(4), n.clone(), n.clone(), n.clone(), n.clone()]
+    );
+    assert_eq!(after["summary"]["best_streak"], 3);
+
+    update_task(
+        &srv,
+        &tok,
+        id,
+        json!({ "archived": false, "today": "2026-12-19" }),
+    )
+    .await;
+    let back = consistency(&srv, &tok, "2026-12-20").await;
+    assert_eq!(
+        levels(&back),
+        vec![json!(4), json!(4), json!(4), n.clone(), n, json!(0), json!(0)]
+    );
+}
+
+#[tokio::test]
+async fn archived_habit_logs_still_count() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let habit = create_habit(
+        &srv,
+        &tok,
+        json!({ "title": "Stretch", "polarity": "positive", "today": "2026-12-01" }),
+    )
+    .await;
+    let id = habit["id"].as_str().unwrap();
+    score(&srv, &tok, id, "up", "2026-12-15").await;
+    srv.json(
+        Method::PUT,
+        &format!("/api/v1/habits/{id}"),
+        Some(&tok),
+        Some(json!({ "archived": true })),
+    )
+    .await;
+    let res = consistency(&srv, &tok, "2026-12-16").await;
+    assert_eq!(res["days"][1]["date"], "2026-12-15");
+    assert_eq!(res["days"][1]["level"], 4);
+}
+
+#[tokio::test]
+async fn completion_pct_stays_within_100_with_unplanned_sessions() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Water the herbs",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+    for date in ["2026-12-14", "2026-12-15"] {
+        srv.json(
+            Method::POST,
+            &format!("/api/v1/tasks/{id}/toggle"),
+            Some(&tok),
+            Some(json!({ "date": date })),
+        )
+        .await;
+        finish_session(&srv, &tok, date).await;
+    }
+    let res = consistency(&srv, &tok, "2026-12-15").await;
+    assert_eq!(res["summary"]["completion_pct"], 100.0);
+
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    finish_session(&srv, &tok, "2026-12-14").await;
+    let res = consistency(&srv, &tok, "2026-12-16").await;
+    assert_eq!(res["days"][0]["level"], 4);
+    assert_eq!(res["summary"]["completion_pct"], 100.0);
+}

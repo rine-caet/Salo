@@ -43,6 +43,7 @@ pub(crate) fn workout_status_for_day(
     let status = match (session, plan_kind) {
         (Some("done"), _) => "done",
         (Some("in_progress"), _) if date >= today => "in_progress",
+        (Some("rest"), _) => "rest",
         (_, "rest") => "rest",
         (_, "routine") if date < today => "missed",
         (_, "routine") => "scheduled",
@@ -80,7 +81,7 @@ pub(crate) async fn load_day_facts(
         "SELECT h.task_id, h.effective_from, h.recurrence_json
          FROM task_recurrence_history h
          JOIN tasks t ON t.id = h.task_id
-         WHERE t.user_id = ? AND t.kind = 'daily' AND t.archived = 0
+         WHERE t.user_id = ? AND t.kind = 'daily'
          ORDER BY h.task_id, h.effective_from",
     )
     .bind(user_id)
@@ -101,7 +102,7 @@ pub(crate) async fn load_day_facts(
         "SELECT tc.task_id, tc.completed_date
          FROM task_completions tc
          JOIN tasks t ON t.id = tc.task_id
-         WHERE t.user_id = ? AND t.kind = 'daily' AND t.archived = 0
+         WHERE t.user_id = ? AND t.kind = 'daily'
            AND tc.completed_date >= ? AND tc.completed_date <= ?",
     )
     .bind(user_id)
@@ -115,7 +116,7 @@ pub(crate) async fn load_day_facts(
 
     // Habit id -> polarity, then (habit, date) -> (ups, downs).
     let polarities: HashMap<String, HabitPolarity> =
-        sqlx::query("SELECT id, polarity FROM habits WHERE user_id = ? AND archived = 0")
+        sqlx::query("SELECT id, polarity FROM habits WHERE user_id = ?")
             .bind(user_id)
             .fetch_all(pool)
             .await?
@@ -311,7 +312,8 @@ fn summarize(days: &[ConsistencyDayDto], end: &str) -> ConsistencySummary {
             Some(_) => break,
         }
     }
-    let scheduled: u32 = counted.iter().map(|d| d.scheduled).sum();
+    // Same denominator as `consistency_level`, so unplanned sessions cannot push it past 100.
+    let scheduled: u32 = counted.iter().map(|d| d.scheduled.max(d.completed)).sum();
     let completed: u32 = counted.iter().map(|d| d.completed).sum();
     let completion_pct = if scheduled == 0 {
         0.0
@@ -366,4 +368,34 @@ pub async fn get_consistency(
         days,
         summary,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::workout_status_for_day as status;
+
+    #[test]
+    fn session_statuses_shape_the_workout_status() {
+        let today = "2026-12-16";
+        assert_eq!(
+            status("none", Some("rest"), "2026-12-10", today).as_deref(),
+            Some("rest")
+        );
+        assert_eq!(
+            status("routine", Some("not_started"), "2026-12-10", today).as_deref(),
+            Some("missed")
+        );
+        assert_eq!(
+            status("none", Some("not_started"), "2026-12-10", today),
+            None
+        );
+        assert_eq!(
+            status("routine", Some("in_progress"), "2026-12-10", today).as_deref(),
+            Some("missed")
+        );
+        assert_eq!(
+            status("routine", Some("in_progress"), today, today).as_deref(),
+            Some("in_progress")
+        );
+    }
 }

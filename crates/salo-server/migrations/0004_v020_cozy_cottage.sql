@@ -183,6 +183,11 @@ SELECT id, substr(created_at, 1, 10), recurrence_json
 FROM tasks
 WHERE kind = 'daily' AND recurrence_json IS NOT NULL;
 
+-- A daily archived under 0.1.x has no archive row: stop it from being due from its last update on.
+INSERT OR REPLACE INTO task_recurrence_history (task_id, effective_from, recurrence_json)
+SELECT id, substr(updated_at, 1, 10), '{"type":"weekdays","days":[]}'
+FROM tasks WHERE kind = 'daily' AND archived = 1 AND recurrence_json IS NOT NULL;
+
 UPDATE tasks SET priority = 'urgent'
 WHERE id IN (
     SELECT tt.task_id FROM task_tags tt

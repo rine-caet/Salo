@@ -25,7 +25,7 @@ use crate::routes::notifications::{
     compute_upcoming_reminders, load_notification_settings, UpcomingReminderDto,
 };
 use crate::routes::quest_streaks::{daily_streak, habit_progress, DayLog};
-use crate::routes::consistency::load_day_facts;
+use crate::routes::consistency::{load_day_facts, workout_status_for_day};
 use crate::routes::sessions::{load_workout_day, WorkoutDayResponse};
 use crate::routes::workouts::{resolve_today, TodayQuery};
 use crate::AppState;
@@ -224,6 +224,8 @@ pub struct CalendarDayResponse {
     pub undated_todos: Vec<TaskDto>,
     pub habit_logs_count: i64,
     pub workout: WorkoutDayResponse,
+    /// Same value the month view shows for this date.
+    pub workout_status: Option<String>,
 }
 
 pub(crate) fn today_iso() -> String {
@@ -339,6 +341,10 @@ pub async fn load_recurrence_history(
     .await?;
     Ok(rows.iter().filter_map(dated_rule).collect())
 }
+
+/// Internal rule for an archived daily: weekdays with no days is never due. Clients cannot send
+/// it (`validate_recurrence` rejects empty `days`), so only the server writes it.
+pub(crate) const NEVER_DUE_RULE: &str = r#"{"type":"weekdays","days":[]}"#;
 
 /// Makes `rule_json` a daily's rule from `effective_from` on. Rows dated later are dropped first,
 /// so a change made today is not overridden by a row written earlier with a later client date.
@@ -1512,6 +1518,15 @@ pub(crate) async fn update_task_internal(
         Some(a) => if a { 1_i64 } else { 0_i64 },
         None => existing.get("archived"),
     };
+    // Archiving freezes the past: a never-due row from `today` on, so earlier days keep the rule
+    // they had. Unarchiving makes the daily's current rule apply again from `today`.
+    if is_daily && archived != existing.get::<i64, _>("archived") {
+        if archived == 1 {
+            record_recurrence(&mut tx, id, &today, NEVER_DUE_RULE).await?;
+        } else if let Some(json) = &recurrence_json {
+            record_recurrence(&mut tx, id, &today, json).await?;
+        }
+    }
     let priority: String = match priority {
         Some(p) => p.to_string(),
         None => existing.get("priority"),
@@ -1803,7 +1818,7 @@ pub async fn get_calendar_day(
     Query(q): Query<TodayQuery>,
 ) -> AppResult<Json<CalendarDayResponse>> {
     validate_iso_date(&date)?;
-    resolve_today(q.today.as_deref())?;
+    let today = resolve_today(q.today.as_deref())?;
 
     let rows = sqlx::query(
         "SELECT * FROM tasks WHERE user_id = ? AND archived = 0 ORDER BY created_at DESC",
@@ -1840,6 +1855,12 @@ pub async fn get_calendar_day(
     .await?;
 
     let workout = load_workout_day(&state.pool, &user.user_id, &date).await?;
+    let workout_status = workout_status_for_day(
+        &workout.plan.kind,
+        workout.session.as_ref().map(|s| s.status.as_str()),
+        &date,
+        &today,
+    );
     Ok(Json(CalendarDayResponse {
         date,
         todos_due,
@@ -1847,6 +1868,7 @@ pub async fn get_calendar_day(
         undated_todos,
         habit_logs_count,
         workout,
+        workout_status,
     }))
 }
 
