@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -89,6 +89,9 @@ pub struct HostSnapshot {
     pub db_size_bytes: Option<u64>,
     pub api_healthy: bool,
     pub api_has_users: Option<bool>,
+    pub server_version: Option<String>,
+    pub api_level: Option<u32>,
+    pub schema_version: Option<i64>,
     pub cpu_percent: f32,
     pub mem_used_bytes: u64,
     pub mem_total_bytes: u64,
@@ -121,6 +124,9 @@ impl Default for HostSnapshot {
             db_size_bytes: None,
             api_healthy: false,
             api_has_users: None,
+            server_version: None,
+            api_level: None,
+            schema_version: None,
             cpu_percent: 0.0,
             mem_used_bytes: 0,
             mem_total_bytes: 0,
@@ -245,9 +251,12 @@ pub fn collect_snapshot(cpu_sampler: &mut CpuSampler) -> HostSnapshot {
             });
     }
 
-    let (healthy, has_users) = probe_health(snap.port);
-    snap.api_healthy = healthy;
-    snap.api_has_users = has_users;
+    let health = probe_health(snap.port);
+    snap.api_healthy = health.healthy;
+    snap.api_has_users = health.has_users;
+    snap.server_version = health.version;
+    snap.api_level = health.api_level;
+    snap.schema_version = health.schema_version;
 
     let (mem_used, mem_total) = read_meminfo();
     snap.mem_used_bytes = mem_used;
@@ -361,17 +370,55 @@ fn read_monotonic_uptime_us() -> Option<u64> {
     Some((secs * 1_000_000.0) as u64)
 }
 
+/// The API level this build of salo-control expects from the server.
+pub const EXPECTED_API_LEVEL: u32 = 2;
+
+/// What `/api/v1/health` says. A 0.1.x server sends no `api_level` or `schema_version`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HealthInfo {
+    pub healthy: bool,
+    pub has_users: Option<bool>,
+    pub version: Option<String>,
+    pub api_level: Option<u32>,
+    pub schema_version: Option<i64>,
+}
+
 #[derive(Deserialize)]
 struct HealthPayload {
     status: String,
     #[serde(default)]
     has_users: Option<bool>,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    api_level: Option<u32>,
+    #[serde(default)]
+    schema_version: Option<i64>,
 }
 
-fn probe_health(port: u16) -> (bool, Option<bool>) {
+/// Parses a `/api/v1/health` body. Anything that is not a health payload reads as unhealthy.
+pub fn parse_health_body(body: &str) -> HealthInfo {
+    match serde_json::from_str::<HealthPayload>(body.trim()) {
+        Ok(h) => HealthInfo {
+            healthy: h.status == "ok",
+            has_users: h.has_users,
+            version: h.version,
+            api_level: h.api_level,
+            schema_version: h.schema_version,
+        },
+        Err(_) => HealthInfo::default(),
+    }
+}
+
+/// True when the server is older than this salo-control. A missing level means 0.1.x (level 1).
+pub fn needs_update(api_level: Option<u32>) -> bool {
+    api_level.unwrap_or(1) < EXPECTED_API_LEVEL
+}
+
+fn probe_health(port: u16) -> HealthInfo {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
-        return (false, None);
+        return HealthInfo::default();
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
@@ -379,20 +426,17 @@ fn probe_health(port: u16) -> (bool, Option<bool>) {
         "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() {
-        return (false, None);
+        return HealthInfo::default();
     }
     let mut buf = Vec::new();
     if stream.read_to_end(&mut buf).is_err() {
-        return (false, None);
+        return HealthInfo::default();
     }
     let resp = String::from_utf8_lossy(&buf);
     let Some((_, body)) = resp.split_once("\r\n\r\n") else {
-        return (false, None);
+        return HealthInfo::default();
     };
-    if let Ok(parsed) = serde_json::from_str::<HealthPayload>(body.trim()) {
-        return (parsed.status == "ok", parsed.has_users);
-    }
-    (false, None)
+    parse_health_body(body)
 }
 
 fn read_meminfo() -> (u64, u64) {
@@ -822,6 +866,174 @@ pub fn run_admin_action(args: &[String]) -> Result<String, String> {
     }
 }
 
+/// The report `salo-server db-check` prints. Every field defaults, so a report from a newer
+/// or older server still parses; unknown fields are ignored.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct DbCheckReport {
+    #[serde(default)]
+    pub checked_at: String,
+    #[serde(default)]
+    pub integrity_ok: bool,
+    #[serde(default)]
+    pub integrity: Vec<String>,
+    #[serde(default)]
+    pub schema_version: i64,
+    #[serde(default)]
+    pub bundled_version: i64,
+    #[serde(default)]
+    pub migrations: DbMigrations,
+    #[serde(default)]
+    pub tables: Vec<DbTableCount>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct DbMigrations {
+    #[serde(default)]
+    pub applied: Vec<DbAppliedMigration>,
+    #[serde(default)]
+    pub bundled: Vec<DbBundledMigration>,
+    #[serde(default)]
+    pub pending: Vec<i64>,
+    #[serde(default)]
+    pub failed: Vec<i64>,
+    #[serde(default)]
+    pub unknown: Vec<i64>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct DbAppliedMigration {
+    #[serde(default)]
+    pub version: i64,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub success: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct DbBundledMigration {
+    #[serde(default)]
+    pub version: i64,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct DbTableCount {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub rows: i64,
+}
+
+impl DbCheckReport {
+    /// Bundled migrations that are applied successfully: the n of "n of m applied".
+    pub fn applied_bundled_count(&self) -> usize {
+        self.migrations
+            .bundled
+            .iter()
+            .filter(|b| {
+                self.migrations
+                    .applied
+                    .iter()
+                    .any(|a| a.success && a.version == b.version)
+            })
+            .count()
+    }
+
+    /// "4 (v020 cozy cottage)": a version with the description the report gives for it.
+    pub fn migration_label(&self, version: i64) -> String {
+        let m = &self.migrations;
+        let description = m
+            .bundled
+            .iter()
+            .find(|b| b.version == version)
+            .map(|b| b.description.as_str())
+            .or_else(|| {
+                m.applied
+                    .iter()
+                    .find(|a| a.version == version)
+                    .map(|a| a.description.as_str())
+            })
+            .filter(|d| !d.is_empty());
+        match description {
+            Some(d) => format!("{version} ({d})"),
+            None => version.to_string(),
+        }
+    }
+
+    /// `checked_at` (RFC 3339) in local time, or the raw text if it does not parse.
+    pub fn checked_at_local(&self) -> String {
+        chrono::DateTime::parse_from_rfc3339(&self.checked_at)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_else(|_| self.checked_at.clone())
+    }
+}
+
+pub fn parse_db_check(json: &str) -> Result<DbCheckReport, String> {
+    serde_json::from_str(json.trim())
+        .map_err(|e| format!("Could not read the db-check report: {e}"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbCheckRoute {
+    /// Run this salo-server binary as the current user.
+    Direct(PathBuf),
+    /// Run `salo-admin db-check` (through pkexec unless already root).
+    Admin,
+}
+
+pub fn choose_db_check_route(db_readable: bool, server_bin: Option<PathBuf>) -> DbCheckRoute {
+    match server_bin {
+        Some(bin) if db_readable => DbCheckRoute::Direct(bin),
+        _ => DbCheckRoute::Admin,
+    }
+}
+
+pub fn find_server_binary() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("/usr/local/bin/salo-server")];
+    if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(PathBuf::from(home).join(".local/share/salo/bin/salo-server"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Runs the read-only database check. It never runs on its own: each Admin run may ask
+/// for a password.
+pub fn run_db_check(db_path: &str) -> Result<DbCheckReport, String> {
+    let db_readable = fs::File::open(db_path).is_ok();
+    match choose_db_check_route(db_readable, find_server_binary()) {
+        DbCheckRoute::Direct(bin) => {
+            let out = Command::new(&bin)
+                .arg("db-check")
+                .arg("--db")
+                .arg(db_path)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("Could not run {}: {e}", bin.display()))?;
+            if out.status.success() {
+                return parse_db_check(&String::from_utf8_lossy(&out.stdout));
+            }
+            // Exit 1 means SQLite could not open the file as this user, for example a WAL
+            // database whose directory only salo can write. salo-admin reads it as salo.
+            if out.status.code() == Some(1) && Path::new("/usr/local/bin/salo-admin").is_file() {
+                return parse_db_check(&run_admin_action(&["db-check".to_string()])?);
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(if stderr.is_empty() {
+                format!("db-check exited with status {}", out.status)
+            } else {
+                stderr
+            })
+        }
+        DbCheckRoute::Admin => parse_db_check(&run_admin_action(&["db-check".to_string()])?),
+    }
+}
+
 pub fn pick_bundle_file() -> Option<String> {
     if let Ok(out) = Command::new("zenity")
         .args([
@@ -897,5 +1109,90 @@ pub fn format_duration(secs: u64) -> String {
         format!("{mins}m {rem}s")
     } else {
         format!("{rem}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn health_old_server() {
+        let h = parse_health_body(r#"{"status":"ok","version":"0.1.1","has_users":true}"#);
+        assert!(h.healthy);
+        assert_eq!(h.api_level, None);
+        assert_eq!(h.version.as_deref(), Some("0.1.1"));
+        assert_eq!(h.has_users, Some(true));
+        assert!(needs_update(None));
+    }
+
+    #[test]
+    fn health_new_server() {
+        let h = parse_health_body(
+            r#"{"status":"ok","version":"0.2.0","has_users":false,"api_level":2,"schema_version":4}"#,
+        );
+        assert!(h.healthy);
+        assert_eq!(h.api_level, Some(2));
+        assert_eq!(h.schema_version, Some(4));
+        assert!(!needs_update(Some(2)));
+        assert!(!needs_update(Some(3)));
+        assert!(needs_update(Some(1)));
+    }
+
+    #[test]
+    fn health_garbage() {
+        let h = parse_health_body("not json");
+        assert!(!h.healthy);
+        assert_eq!(h.api_level, None);
+    }
+
+    #[test]
+    fn db_check_parses_server_output() {
+        let json = r#"{
+            "checked_at": "2026-12-16T21:25:49Z",
+            "db_path": "/var/lib/salo/salo.db",
+            "integrity_ok": true,
+            "integrity": ["ok"],
+            "schema_version": 4,
+            "bundled_version": 4,
+            "migrations": {
+                "applied": [
+                    {"version": 1, "description": "initial schema", "success": true},
+                    {"version": 2, "description": "server settings", "success": true},
+                    {"version": 3, "description": "quests and pixel hero", "success": true},
+                    {"version": 4, "description": "v020 cozy cottage", "success": true}
+                ],
+                "bundled": [
+                    {"version": 1, "description": "initial schema"},
+                    {"version": 2, "description": "server settings"},
+                    {"version": 3, "description": "quests and pixel hero"},
+                    {"version": 4, "description": "v020 cozy cottage"}
+                ],
+                "pending": [],
+                "failed": [],
+                "unknown": []
+            },
+            "tables": [{"name": "users", "rows": 2}],
+            "from_the_future": {"x": 1}
+        }"#;
+        let report = parse_db_check(json).unwrap();
+        assert!(report.integrity_ok);
+        assert_eq!(report.integrity, vec!["ok".to_string()]);
+        assert_eq!(report.tables[0].rows, 2);
+        assert_eq!(report.migrations.bundled.len(), 4);
+        assert_eq!(report.applied_bundled_count(), 4);
+        assert!(parse_db_check("oops").is_err());
+    }
+
+    #[test]
+    fn route_choice() {
+        let p = PathBuf::from("/usr/local/bin/salo-server");
+        assert_eq!(
+            choose_db_check_route(true, Some(p.clone())),
+            DbCheckRoute::Direct(p.clone())
+        );
+        assert_eq!(choose_db_check_route(true, None), DbCheckRoute::Admin);
+        assert_eq!(choose_db_check_route(false, Some(p)), DbCheckRoute::Admin);
     }
 }

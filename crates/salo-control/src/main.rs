@@ -11,9 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use system::{
-    collect_snapshot, fetch_backups_local, fetch_logs, format_bytes, format_duration, open_url,
-    parse_backups_output, pick_bundle_file, run_admin_action, BackupEntry, CpuSampler,
-    HostSnapshot, ServiceState, TailscaleMode,
+    collect_snapshot, fetch_backups_local, fetch_logs, format_bytes, format_duration, needs_update,
+    open_url, parse_backups_output, pick_bundle_file, run_admin_action, run_db_check, BackupEntry,
+    CpuSampler, DbCheckReport, HostSnapshot, ServiceState, TailscaleMode,
 };
 use theme::{Palette, ThemeMode};
 
@@ -23,6 +23,7 @@ enum Tab {
     Network,
     Logs,
     Backups,
+    Database,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,9 @@ enum WorkerRequest {
         db_path: String,
         use_admin: bool,
     },
+    DbCheck {
+        db_path: String,
+    },
 }
 
 enum WorkerEvent {
@@ -71,6 +75,7 @@ enum WorkerEvent {
         permission_denied: bool,
         error: Option<String>,
     },
+    DbCheckDone(Result<DbCheckReport, String>),
 }
 
 struct ToastBanner {
@@ -112,6 +117,9 @@ struct SaloControlApp {
     backups: Vec<BackupEntry>,
     backups_perm_denied: bool,
     backups_loaded_once: bool,
+
+    db_check_running: bool,
+    db_report: Option<DbCheckReport>,
 
     bundle_path: String,
 }
@@ -205,6 +213,9 @@ impl SaloControlApp {
                             }
                         }
                     }
+                    WorkerRequest::DbCheck { db_path } => {
+                        WorkerEvent::DbCheckDone(run_db_check(&db_path))
+                    }
                 };
                 if worker_ev_tx.send(ev).is_err() {
                     break;
@@ -236,6 +247,8 @@ impl SaloControlApp {
             backups: Vec::new(),
             backups_perm_denied: false,
             backups_loaded_once: false,
+            db_check_running: false,
+            db_report: None,
             bundle_path: detect_default_bundle_path(),
         };
         app.request_logs(false);
@@ -274,6 +287,18 @@ impl SaloControlApp {
         let _ = self.worker_tx.send(WorkerRequest::FetchBackups {
             db_path: self.snap.db_path.clone(),
             use_admin,
+        });
+    }
+
+    /// Starts a database check. Only the "Check now" button calls this: a check through
+    /// salo-admin asks for a password, so it never runs on its own.
+    fn request_db_check(&mut self) {
+        if self.db_check_running {
+            return;
+        }
+        self.db_check_running = true;
+        let _ = self.worker_tx.send(WorkerRequest::DbCheck {
+            db_path: self.snap.db_path.clone(),
         });
     }
 
@@ -361,6 +386,19 @@ impl SaloControlApp {
                         });
                     }
                 }
+                WorkerEvent::DbCheckDone(result) => {
+                    self.db_check_running = false;
+                    match result {
+                        Ok(report) => self.db_report = Some(report),
+                        Err(err) => {
+                            self.toast = Some(ToastBanner {
+                                is_error: true,
+                                message: format!("Database check failed: {err}"),
+                                action_url: None,
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -427,12 +465,13 @@ impl eframe::App for SaloControlApp {
                     Tab::Network => self.render_network(ui, ctx, &p),
                     Tab::Logs => self.render_logs(ui, ctx, &p),
                     Tab::Backups => self.render_backups(ui, &p),
+                    Tab::Database => self.render_database(ui, &p),
                 }
             });
 
         self.render_confirm_modal(ctx, &p);
 
-        if self.busy_label.is_some() {
+        if self.busy_label.is_some() || self.db_check_running {
             ctx.request_repaint_after(Duration::from_millis(150));
         } else if self.tab == Tab::Logs && self.log_auto_refresh {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -472,7 +511,12 @@ impl SaloControlApp {
                     (Tab::Dashboard, "Dashboard", "Power, telemetry & URLs"),
                     (Tab::Network, "Network & Tailscale", "Exposure & phone QR"),
                     (Tab::Logs, "Live Logs", "Systemd service journal"),
-                    (Tab::Backups, "Backups & Updates", "Snapshots, restore & reset"),
+                    (
+                        Tab::Backups,
+                        "Backups & Updates",
+                        "Snapshots, restore & reset",
+                    ),
+                    (Tab::Database, "Database", "Health, migrations & integrity"),
                 ];
 
                 for (tab, title, sub) in nav_items {
@@ -552,6 +596,7 @@ impl SaloControlApp {
                 Tab::Network => "Network & Tailscale",
                 Tab::Logs => "Live Server Logs",
                 Tab::Backups => "Backups, Updates & Reset",
+                Tab::Database => "Database Health",
             };
             ui.label(
                 RichText::new(title)
@@ -1436,6 +1481,170 @@ impl SaloControlApp {
                 });
             });
         });
+    }
+
+    fn render_database(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let mut check_clicked = false;
+
+        ScrollArea::vertical().show(ui, |ui| {
+            // 1. Server Card: what the running server reports on /api/v1/health.
+            theme::card_frame(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Server")
+                            .strong()
+                            .size(16.0)
+                            .color(p.text_primary),
+                    );
+                    if !self.snap.api_healthy {
+                        theme::status_pill(ui, "Server not reachable", p.rose, p.is_dark);
+                    } else if needs_update(self.snap.api_level) {
+                        theme::status_pill(ui, "Needs update", p.amber, p.is_dark);
+                    }
+                });
+                ui.add_space(6.0);
+                let dash = || "—".to_string();
+                ui.label(
+                    RichText::new(format!(
+                        "Version: {}  ·  API level: {}  ·  Schema version: {}",
+                        self.snap.server_version.clone().unwrap_or_else(dash),
+                        self.snap
+                            .api_level
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(dash),
+                        self.snap
+                            .schema_version
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(dash),
+                    ))
+                    .color(p.text_muted)
+                    .size(12.5),
+                );
+            });
+
+            ui.add_space(12.0);
+
+            // 2. Check Card: runs only when asked.
+            theme::card_frame(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Database Check")
+                                .strong()
+                                .size(16.0)
+                                .color(p.text_primary),
+                        );
+                        let last = match &self.db_report {
+                            Some(report) => format!("Last checked: {}", report.checked_at_local()),
+                            None => "Not checked yet".to_string(),
+                        };
+                        ui.label(RichText::new(last).color(p.text_muted).size(12.5));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if self.db_check_running {
+                            "Checking…"
+                        } else {
+                            "Check now"
+                        };
+                        ui.add_enabled_ui(!self.db_check_running, |ui| {
+                            if ui
+                                .button(RichText::new(label).color(p.accent).strong())
+                                .clicked()
+                            {
+                                check_clicked = true;
+                            }
+                        });
+                    });
+                });
+
+                let Some(report) = &self.db_report else {
+                    return;
+                };
+
+                // Integrity
+                ui.add_space(10.0);
+                ui.label(RichText::new("Integrity").strong().color(p.text_primary));
+                if report.integrity_ok {
+                    ui.label(RichText::new("OK").color(p.green).strong());
+                } else {
+                    for line in &report.integrity {
+                        ui.label(RichText::new(line).color(p.rose).size(12.5));
+                    }
+                }
+
+                // Migrations
+                ui.add_space(10.0);
+                ui.label(RichText::new("Migrations").strong().color(p.text_primary));
+                ui.label(
+                    RichText::new(format!(
+                        "{} of {} applied  ·  schema version {} (this server bundles {})",
+                        report.applied_bundled_count(),
+                        report.migrations.bundled.len(),
+                        report.schema_version,
+                        report.bundled_version
+                    ))
+                    .color(p.text_muted),
+                );
+                let join = |v: &[i64]| {
+                    v.iter()
+                        .map(|&n| report.migration_label(n))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                if !report.migrations.pending.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Pending: {} (applied when the server next starts)",
+                            join(&report.migrations.pending)
+                        ))
+                        .color(p.amber),
+                    );
+                }
+                if !report.migrations.failed.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Failed: {}", join(&report.migrations.failed)))
+                            .color(p.rose),
+                    );
+                }
+                if !report.migrations.unknown.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "From a newer server: {}",
+                            join(&report.migrations.unknown)
+                        ))
+                        .color(p.amber),
+                    );
+                }
+
+                // Tables
+                ui.add_space(10.0);
+                ui.label(RichText::new("Tables").strong().color(p.text_primary));
+                if !report.integrity_ok {
+                    ui.label(
+                        RichText::new("Row counts skipped (integrity check failed)")
+                            .color(p.text_muted),
+                    );
+                } else {
+                    egui::Grid::new("db_table_counts")
+                        .num_columns(2)
+                        .spacing([24.0, 4.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for table in &report.tables {
+                                ui.label(RichText::new(&table.name).color(p.text_primary));
+                                ui.label(RichText::new(table.rows.to_string()).color(p.text_muted));
+                                ui.end_row();
+                            }
+                        });
+                }
+            });
+        });
+
+        if check_clicked {
+            self.request_db_check();
+        }
     }
 
     fn render_confirm_modal(&mut self, ctx: &egui::Context, p: &Palette) {
