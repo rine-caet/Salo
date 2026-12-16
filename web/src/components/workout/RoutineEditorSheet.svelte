@@ -6,11 +6,11 @@
   import { salo } from '../../lib/state.svelte';
   import { workouts } from '../../lib/stores/workouts.svelte';
   import type { RoutineExerciseInput } from '../../lib/types/workouts';
+  import { LB_PER_KG } from '../../lib/units';
   import {
     clampExercise,
     clashWeekdays,
     cleanName,
-    LB_PER_KG,
     loadValue,
     moveItem,
     routinePatch,
@@ -304,7 +304,7 @@
                 <label class="salo-label" for="{uid}-{b.id}-sets">Sets</label>
                 <input
                   id="{uid}-{b.id}-sets"
-                  class="salo-input tabular"
+                  class="salo-input salo-num"
                   type="number"
                   inputmode="numeric"
                   min={L.setsMin}
@@ -317,7 +317,7 @@
                 <label class="salo-label" for="{uid}-{b.id}-reps">Reps</label>
                 <input
                   id="{uid}-{b.id}-reps"
-                  class="salo-input tabular"
+                  class="salo-input salo-num"
                   type="number"
                   inputmode="numeric"
                   min={L.targetRepsMin}
@@ -330,7 +330,7 @@
                 <label class="salo-label" for="{uid}-{b.id}-weight">{unit}</label>
                 <input
                   id="{uid}-{b.id}-weight"
-                  class="salo-input tabular"
+                  class="salo-input salo-num"
                   type="number"
                   inputmode="decimal"
                   min="0"
@@ -343,7 +343,7 @@
                 <label class="salo-label" for="{uid}-{b.id}-rest">Rest s</label>
                 <input
                   id="{uid}-{b.id}-rest"
-                  class="salo-input tabular"
+                  class="salo-input salo-num"
                   type="number"
                   inputmode="numeric"
                   min="0"
@@ -394,9 +394,6 @@
     white-space: nowrap;
   }
 
-  .salo-input {
-    min-height: 44px;
-  }
 
   .note {
     margin: 0;
@@ -480,19 +477,8 @@
     gap: 8px;
   }
 
-  /*
-   * No spin buttons: in these narrow fields they cover the value (`122.5`, `507.5`), and a phone
-   * shows its number pad anyway. The arrow keys still step the value.
-   */
   .grid .salo-input {
     padding: 10px 8px;
-    appearance: textfield;
-  }
-
-  .grid .salo-input::-webkit-outer-spin-button,
-  .grid .salo-input::-webkit-inner-spin-button {
-    margin: 0;
-    -webkit-appearance: none;
   }
 
   .pill {

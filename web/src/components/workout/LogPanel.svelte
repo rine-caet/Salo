@@ -2,11 +2,12 @@
   // The Log sub-tab (spec 8.5): every session (with its status) and cardio entry, newest first,
   // as rows on the canvas. A row opens its sheet; delete lives there, behind an Undo toast.
   import { onMount } from 'svelte';
+  import { currentDay } from '../../lib/currentDay.svelte';
   import { salo } from '../../lib/state.svelte';
   import { workouts } from '../../lib/stores/workouts.svelte';
   import type { ExerciseEntryDto } from '../../lib/types';
   import type { SessionSummaryDto } from '../../lib/types/workouts';
-  import { formatFriendlyDate, todayIsoDate } from '../../lib/units';
+  import { formatFriendlyDate } from '../../lib/units';
   import { formatVolume, historyRows, sessionStatusLabel } from '../../lib/workout';
   import ExerciseModal from '../ExerciseModal.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
@@ -17,19 +18,14 @@
   const history = $derived(workouts.history);
   const rows = $derived(history ? historyRows(history.sessions, history.cardio) : []);
 
-  /** Re-read when the app comes back, so "Today" and "Yesterday" move past midnight. */
-  let today = $state(todayIsoDate());
+  /** Moves past midnight, so "Today" and "Yesterday" stay right. */
+  const today = $derived(currentDay.value);
   let session = $state<SessionSummaryDto | null>(null);
   let cardio = $state<ExerciseEntryDto | null>(null);
   let logging = $state(false);
 
   onMount(() => {
     void workouts.loadHistory();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') today = todayIsoDate();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
   });
 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

@@ -15,6 +15,7 @@ import type {
   WorkoutDayResponse,
 } from './types/workouts.ts';
 import type { ExerciseEntryDto } from './types.ts';
+import { LB_PER_KG } from './units.ts';
 
 /** The server's bounds (workouts.rs `validate_exercise_fields`, sessions.rs `validate_set_fields`). */
 export const WORKOUT_LIMITS = {
@@ -283,8 +284,7 @@ export function shortDate(iso: string): string {
 
 // --- Session -----------------------------------------------------------------------
 
-/** Pounds per kilogram, as `units.ts` converts. */
-export const LB_PER_KG = 2.20462;
+export { LB_PER_KG };
 
 /** Rounds away float residue (`60.3 + 2.5`), keeping far more precision than any input has. */
 const tidy = (n: number) => Math.round(n * 1e6) / 1e6;

@@ -4,7 +4,8 @@
   import { untrack } from 'svelte';
   import { salo } from '../../lib/state.svelte';
   import { workouts } from '../../lib/stores/workouts.svelte';
-  import { clampExercise, LB_PER_KG, loadValue, WORKOUT_LIMITS } from '../../lib/workout';
+  import { LB_PER_KG } from '../../lib/units';
+  import { clampExercise, loadValue, WORKOUT_LIMITS } from '../../lib/workout';
   import ModalSheet from '../ModalSheet.svelte';
 
   /** `index` null adds an exercise; a number edits that one. */
@@ -25,8 +26,8 @@
   let weight = $state<number | null>(null);
   let rest = $state<number | null>(null);
   let submitting = $state(false);
-  /** The exercise as opened, so untouched fields keep their stored values. */
-  let original = { kg: 0, shown: 0, restSec: 0 };
+  /** The exercise as opened, so untouched or cleared fields keep their stored values. */
+  let original = { sets: 3, reps: 8, kg: 0, shown: 0, restSec: 0 };
 
   function exercisesNow() {
     const day = workouts.day;
@@ -42,10 +43,16 @@
       const defaultRest = salo.preferences.default_rest_sec;
       editing = ex !== undefined;
       name = ex?.name ?? '';
-      sets = ex?.target_sets ?? 3;
-      reps = ex?.target_reps ?? 8;
       const kg = ex?.weight_kg ?? 0;
-      original = { kg, shown: Number(loadValue(kg, imperial)), restSec: ex?.rest_sec ?? defaultRest };
+      original = {
+        sets: ex?.target_sets ?? 3,
+        reps: ex?.target_reps ?? 8,
+        kg,
+        shown: Number(loadValue(kg, imperial)),
+        restSec: ex?.rest_sec ?? defaultRest,
+      };
+      sets = original.sets;
+      reps = original.reps;
       weight = original.shown;
       rest = original.restSec;
       submitting = false;
@@ -62,8 +69,8 @@
     const kg = shown === original.shown ? original.kg : imperial ? shown / LB_PER_KG : shown;
     const valid = clampExercise({
       name,
-      target_sets: num(sets, 3),
-      target_reps: num(reps, 8),
+      target_sets: num(sets, original.sets),
+      target_reps: num(reps, original.reps),
       weight_kg: kg,
       rest_sec: num(rest, original.restSec),
     });
@@ -103,7 +110,7 @@
         <label class="salo-label" for="{uid}-sets">Sets</label>
         <input
           id="{uid}-sets"
-          class="salo-input tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="numeric"
           min={L.setsMin}
@@ -116,7 +123,7 @@
         <label class="salo-label" for="{uid}-reps">Reps</label>
         <input
           id="{uid}-reps"
-          class="salo-input tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="numeric"
           min={L.targetRepsMin}
@@ -129,7 +136,7 @@
         <label class="salo-label" for="{uid}-weight">Weight ({unit})</label>
         <input
           id="{uid}-weight"
-          class="salo-input tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="decimal"
           min="0"
@@ -142,7 +149,7 @@
         <label class="salo-label" for="{uid}-rest">Rest s</label>
         <input
           id="{uid}-rest"
-          class="salo-input tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="numeric"
           min="0"
@@ -184,9 +191,6 @@
     white-space: nowrap;
   }
 
-  .salo-input {
-    min-height: 44px;
-  }
 
   .grid .salo-input {
     padding: 10px 8px;

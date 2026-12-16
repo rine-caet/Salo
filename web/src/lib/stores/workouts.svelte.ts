@@ -3,6 +3,7 @@
 // from the server only while nothing local is waiting to sync; the server's copy then replaces the
 // local one outright (a merged session may carry other exercise ids than the ones made here).
 import { workoutsApi } from '../api/workouts';
+import { onDayChange } from '../currentDay.svelte';
 import { applyLocalReward } from '../localRpg';
 import { enqueueSyncOp, getKvCache, getQueueCount, saveKvCache } from '../offline';
 import { cancelRestNotification, scheduleRestNotification } from '../restNotify';
@@ -90,6 +91,8 @@ class WorkoutStore {
   /** The earliest date the Log has read. */
   historyFrom = $state<string | null>(null);
   historyLoading = $state(false);
+  /** A date whose override sheet should open once its day shows (from the Plan tab). */
+  overrideRequest = $state<string | null>(null);
 
   /** Every day loaded or changed this session, by date: what the reducers read. */
   private days = new Map<string, WorkoutDayResponse>();
@@ -118,6 +121,13 @@ class WorkoutStore {
   private historyEdits = 0;
   private historySeq = 0;
 
+  /** True while the session and this store's state are the ones the async work started under. */
+  private capture(): () => boolean {
+    const generation = this.generation;
+    const session = salo.captureSession();
+    return () => generation === this.generation && session();
+  }
+
   private get user(): string {
     return salo.user?.id ?? 'anon';
   }
@@ -140,20 +150,40 @@ class WorkoutStore {
 
   // --- Loading -------------------------------------------------------------------
 
+  constructor() {
+    // Sign-out or another account: the pending deletes go out (stamped to the leaving user; a
+    // "Sign out anyway" drops them with the rest of their outbox), then nothing of theirs stays.
+    salo.onUserReset(async () => {
+      this.flushDeferred();
+      await this.chain;
+      this.reset();
+    });
+    // An app left open past midnight follows "today" when it was showing today.
+    onDayChange((day, previous) => {
+      if (this.initUser !== null && this.date === previous) void this.load(day);
+    });
+  }
+
+  /** The user the store holds data for; null until `init()` or after `reset()`. */
+  get loadedUser(): string | null {
+    return this.initUser;
+  }
+
   init(): Promise<void> {
     const user = this.user;
     if (this.initPromise && this.initUser === user) return this.initPromise;
+    if (this.initUser !== null) this.reset();
     this.initUser = user;
     this.listenForHide();
     this.restoreRestTimer();
-    const generation = this.generation;
+    const live = this.capture();
     const edits = this.edits;
     this.initPromise = (async () => {
       const [routines, overrides] = await Promise.all([
         getKvCache<RoutineDto[]>(this.routinesKey),
         getKvCache<Record<string, LocalOverride>>(this.overridesKey),
       ]);
-      if (generation !== this.generation) return;
+      if (!live()) return;
       if (this.edits === edits) {
         if (routines) this.routines = sortRoutines(routines);
         if (overrides) this.overrides = overrides;
@@ -180,6 +210,7 @@ class WorkoutStore {
     this.history = null;
     this.historyFrom = null;
     this.historyLoading = false;
+    this.overrideRequest = null;
     this.serverHistory = null;
     this.historyFetched = false;
     this.dirtyDates.clear();
@@ -192,9 +223,17 @@ class WorkoutStore {
     return this.load(iso);
   }
 
+  /** Shows `date` on the Session sub-tab with its override sheet open. */
+  openOverride(date: string): void {
+    if (!isIsoDate(date)) return;
+    this.subTab = 'session';
+    this.overrideRequest = date;
+    void this.load(date);
+  }
+
   async load(date: string): Promise<void> {
     const seq = ++this.loadSeq;
-    const generation = this.generation;
+    const live = this.capture();
     if (date !== this.date) {
       this.date = date;
       this.focus = 0;
@@ -202,13 +241,13 @@ class WorkoutStore {
     this.showDay(date);
     if (!this.days.has(date)) {
       const cached = await getKvCache<WorkoutDayResponse>(this.dayKey(date));
-      if (generation !== this.generation) return;
+      if (!live()) return;
       if (cached && !this.days.has(date)) this.days.set(date, this.fromCache(cached));
       this.showDay(date);
     }
 
     if (await this.hasLocalWork()) {
-      if (generation !== this.generation) return;
+      if (!live()) return;
       if (!this.days.has(date)) this.putDay(this.localDay(date), false);
       if (seq === this.loadSeq) this.loading = false;
       return;
@@ -218,7 +257,7 @@ class WorkoutStore {
     if (seq === this.loadSeq) this.loading = true;
     try {
       const fresh = await workoutsApi.getDay(date);
-      if (generation !== this.generation) return;
+      if (!live()) return;
       if (this.edits === edits) {
         this.recordPlan(fresh.plan);
         this.putDay(fresh);
@@ -228,7 +267,7 @@ class WorkoutStore {
       }
     } catch {
       // Offline: keep what is shown. With nothing cached, the local routines say what the day is.
-      if (generation === this.generation && !this.days.has(date)) {
+      if (live() && !this.days.has(date)) {
         this.putDay(this.localDay(date), false);
       }
     } finally {
@@ -237,12 +276,12 @@ class WorkoutStore {
   }
 
   async loadRoutines(): Promise<void> {
-    const generation = this.generation;
+    const live = this.capture();
     if (await this.hasLocalWork()) return;
     const edits = this.edits;
     try {
       const list = await workoutsApi.listRoutines(todayIsoDate());
-      if (generation !== this.generation || this.edits !== edits) return;
+      if (!live() || this.edits !== edits) return;
       this.routines = sortRoutines(list);
       void saveKvCache(this.routinesKey, list);
     } catch {
@@ -260,20 +299,20 @@ class WorkoutStore {
   }
 
   async planFor(date: string): Promise<DayPlanDto> {
-    const generation = this.generation;
+    const live = this.capture();
     const known = this.days.get(date);
     if (known) return known.plan;
     const stored = await getKvCache<WorkoutDayResponse>(this.dayKey(date));
     if (stored) {
       const cached = this.fromCache(stored);
-      if (generation === this.generation && !this.days.has(date)) this.days.set(date, cached);
+      if (live() && !this.days.has(date)) this.days.set(date, cached);
       return cached.plan;
     }
     if (!(await this.hasLocalWork())) {
       const edits = this.edits;
       try {
         const fresh = await workoutsApi.getDay(date);
-        if (generation === this.generation && this.edits === edits) {
+        if (live() && this.edits === edits) {
           this.recordPlan(fresh.plan);
           this.putDay(fresh);
         }
@@ -294,19 +333,7 @@ class WorkoutStore {
     const change = reduce.logSet(day, exerciseIndex, set.weight_kg, set.reps, newId, nowIso());
     if (!this.commitDay(change)) return;
     // Silent: the set chip is the feedback. The server's snapshot reconciles after sync.
-    const hero = salo.heroProfile;
-    if (hero) {
-      const d = applyLocalReward(hero, SET_XP, SET_COINS);
-      salo.heroProfile = {
-        ...hero,
-        level: d.level,
-        xp: d.xp,
-        xp_to_next: d.xp_to_next,
-        coins: d.coins,
-        hp: d.hp,
-        max_hp: d.max_hp,
-      };
-    }
+    this.rewardSilently(SET_XP, SET_COINS);
   }
 
   updateSet(setId: string, patch: { weight_kg?: number; reps?: number }): void {
@@ -325,8 +352,8 @@ class WorkoutStore {
   }
 
   /**
-   * Removed at once; the delete is queued after the Undo window. Undo puts the same set back in
-   * its place and queues nothing, so no reward is reversed or granted again.
+   * Removed at once; the delete is queued after the Undo window, and the set's reward comes off
+   * then. Undo puts the same set back in its place and queues nothing.
    */
   deleteSet(setId: string): void {
     const date = this.date;
@@ -341,12 +368,18 @@ class WorkoutStore {
     this.edits += 1;
     this.dirtyDates.add(date);
     this.putDay(change.day);
-    this.defer('Set removed', change.ops, () => {
-      const now = this.days.get(date);
-      if (!now?.session || now.session.id !== session.id) return;
-      this.edits += 1;
-      this.putDay(reduce.restoreSet(now, exercise.id, position, removed));
-    });
+    this.defer(
+      'Set removed',
+      change.ops,
+      () => {
+        const now = this.days.get(date);
+        if (!now?.session || now.session.id !== session.id) return;
+        this.edits += 1;
+        this.putDay(reduce.restoreSet(now, exercise.id, position, removed));
+      },
+      // The server takes the set's reward back with the delete.
+      () => this.rewardSilently(-SET_XP, -SET_COINS),
+    );
   }
 
   markDone(): void {
@@ -365,9 +398,11 @@ class WorkoutStore {
     }
   }
 
+  /** The server takes the session's reward back on reopen (Mark Done grants it again). */
   reopen(): void {
     const day = this.current();
-    if (day?.session?.status === 'done') this.commitDay(reduce.reopen(day));
+    if (day?.session?.status !== 'done') return;
+    if (this.commitDay(reduce.reopen(day))) this.rewardSilently(-SESSION_XP, -SESSION_COINS);
   }
 
   addExercise(input: Omit<SessionExerciseInput, 'id' | 'source_routine_exercise_id'>): void {
@@ -508,14 +543,14 @@ class WorkoutStore {
     // The server refuses a bad date and skips a routine it does not hold as active.
     if (!isIsoDate(date) || (choice.kind === 'swap' && !isIsoDate(choice.other))) return;
     if (choice.kind === 'routine' && !this.routines.some((r) => r.id === choice.routine_id)) return;
-    const generation = this.generation;
+    const live = this.capture();
     const plan = await this.planFor(date);
     const swapBack = choice.kind === 'swap' && choice.other === plan.swapped_with_date;
     const otherPlan =
       choice.kind === 'swap' && !swapBack && choice.other !== date
         ? await this.planFor(choice.other)
         : null;
-    if (generation !== this.generation) return;
+    if (!live()) return;
     const ops = reduce.overrideOps(plan, choice);
     if (ops.length === 0) return;
 
@@ -619,11 +654,11 @@ class WorkoutStore {
    * the 90 days before `historyFrom`) only while nothing local waits to sync.
    */
   async loadHistory(extend = false): Promise<void> {
-    const generation = this.generation;
+    const live = this.capture();
     const seq = ++this.historySeq;
     if (this.serverHistory === null) {
       const cached = cleanHistory(await getKvCache<unknown>(this.historyKey));
-      if (generation !== this.generation) return;
+      if (!live()) return;
       if (cached && !this.historyFetched) {
         // Cardio logged while the cache was being read stays in front of it.
         const meanwhile = this.serverHistory as LogLists | null;
@@ -639,7 +674,7 @@ class WorkoutStore {
       }
     }
     if (await this.hasLocalWork()) {
-      if (generation !== this.generation) return;
+      if (!live()) return;
       // The cache may predate sets logged here in an earlier app session: lay every known day over it.
       for (const [date, day] of this.days) if (day.session) this.dirtyDates.add(date);
       this.serverHistory ??= { sessions: [], cardio: [] };
@@ -660,7 +695,7 @@ class WorkoutStore {
     if (seq === this.historySeq) this.historyLoading = true;
     try {
       const fresh = await workoutsApi.getHistory({ ...range, today });
-      if (generation !== this.generation) return;
+      if (!live()) return;
       if (this.historyEdits !== historyEdits) {
         // Changed here meanwhile, so this copy may be stale; the next sync reads it again.
         this.showHistory();
@@ -675,10 +710,15 @@ class WorkoutStore {
       this.historyFetched = true;
       if (this.historyFrom === null || range.from < this.historyFrom) this.historyFrom = range.from;
       // The server holds every change made before the request: only later ones need laying over.
-      if (!extend && this.edits === edits) this.dirtyDates.clear();
+      if (!extend && this.edits === edits) {
+        this.dirtyDates.clear();
+        // Nothing waits to sync, so a delete the server refused shows again.
+        this.deletedSessions.clear();
+        this.deletedCardio.clear();
+      }
       this.saveHistory();
     } catch {
-      if (generation !== this.generation) return;
+      if (!live()) return;
       // Offline with nothing cached: an empty Log, not an endless "Loading".
       this.serverHistory ??= { sessions: [], cardio: [] };
       if (extend) salo.toast('Could not load earlier history');
@@ -690,20 +730,20 @@ class WorkoutStore {
 
   /** The day for a date: from memory or the cache, else the server, else the local routines. */
   async dayFor(date: string): Promise<WorkoutDayResponse> {
-    const generation = this.generation;
+    const live = this.capture();
     const known = this.days.get(date);
     if (known) return known;
     const stored = await getKvCache<WorkoutDayResponse>(this.dayKey(date));
     if (stored) {
       const cached = this.fromCache(stored);
-      if (generation === this.generation && !this.days.has(date)) this.days.set(date, cached);
+      if (live() && !this.days.has(date)) this.days.set(date, cached);
       return this.days.get(date) ?? cached;
     }
     if (!(await this.hasLocalWork())) {
       const edits = this.edits;
       try {
         const fresh = await workoutsApi.getDay(date);
-        if (generation === this.generation && this.edits === edits) {
+        if (live() && this.edits === edits) {
           this.recordPlan(fresh.plan);
           this.putDay(fresh);
         }
@@ -795,7 +835,7 @@ class WorkoutStore {
   private dropSessionFromDay(date: string, sessionId: string): () => void {
     const strip = (day: WorkoutDayResponse) =>
       this.replan(reduce.deleteSession(day, []).day, false);
-    const generation = this.generation;
+    const live = this.capture();
     const known = this.days.get(date);
     if (known) {
       if (known.session?.id !== sessionId) return () => {};
@@ -803,21 +843,21 @@ class WorkoutStore {
       this.putDay(strip(known));
       return () => {
         const now = this.days.get(date);
-        if (generation !== this.generation || !now || now.session) return;
+        if (!live() || !now || now.session) return;
         this.edits += 1;
         this.putDay(known);
       };
     }
     let stored: WorkoutDayResponse | undefined;
     const patched = getKvCache<WorkoutDayResponse>(this.dayKey(date)).then(async (day) => {
-      if (generation !== this.generation || this.days.has(date)) return;
+      if (!live() || this.days.has(date)) return;
       if (day?.session?.id !== sessionId || !this.deletedSessions.has(sessionId)) return;
       stored = day;
       await saveKvCache(this.dayKey(date), strip(this.fromCache(day)));
     });
     return () => {
       void patched.then(() => {
-        if (!stored || generation !== this.generation || this.days.has(date)) return;
+        if (!stored || !live() || this.days.has(date)) return;
         void saveKvCache(this.dayKey(date), stored);
       });
     };
@@ -844,6 +884,22 @@ class WorkoutStore {
   }
 
   // --- Internals ------------------------------------------------------------------------
+
+  /** A local XP and coin change with no toast; the server's snapshot reconciles after sync. */
+  private rewardSilently(xp: number, coins: number) {
+    const hero = salo.heroProfile;
+    if (!hero) return;
+    const d = applyLocalReward(hero, xp, coins);
+    salo.heroProfile = {
+      ...hero,
+      level: d.level,
+      xp: d.xp,
+      xp_to_next: d.xp_to_next,
+      coins: d.coins,
+      hp: d.hp,
+      max_hp: d.max_hp,
+    };
+  }
 
   private current(): WorkoutDayResponse | null {
     return this.days.get(this.date) ?? null;

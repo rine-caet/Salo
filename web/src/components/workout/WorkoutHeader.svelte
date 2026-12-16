@@ -30,6 +30,14 @@
 
   let sheetOpen = $state(false);
 
+  // The Plan tab asked for this day's override sheet.
+  $effect(() => {
+    if (workouts.overrideRequest !== null && workouts.overrideRequest === day.plan.date) {
+      workouts.overrideRequest = null;
+      sheetOpen = true;
+    }
+  });
+
   const plan = $derived(day.plan);
   const action = $derived(completionAction(day.status));
   const exerciseCount = $derived((day.session?.exercises ?? day.preview).length);

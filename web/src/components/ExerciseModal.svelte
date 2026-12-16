@@ -1,11 +1,12 @@
 <script lang="ts">
-  // Log cardio. Reached from the (+) sheet (for the Diet tab's date, today when opened there) and
+  // Log cardio. Reached from the (+) sheet (for today) and
   // from the Workout Log (for the Workout date). Either way it is an `upsert_exercise` through
   // `salo`, so cardio keeps feeding the calorie budget.
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { salo } from '../lib/state.svelte';
   import type { ExerciseEntryDto, MetActivity } from '../lib/types';
+  import { todayIsoDate } from '../lib/units';
   import ModalSheet from './ModalSheet.svelte';
   import Icon from './ui/Icon.svelte';
 
@@ -17,7 +18,7 @@
   }: {
     open: boolean;
     onClose: () => void;
-    /** The day to log on; `salo.activeDate` when left out. Read when saving. */
+    /** The day to log on; today when left out. Read when saving. */
     date?: string;
     onLogged?: (e: ExerciseEntryDto) => void;
   } = $props();
@@ -74,7 +75,7 @@
     if (submitting || !selectedAct) return;
     submitting = true;
     const clientUuid = crypto.randomUUID();
-    const loggedDate = date ?? salo.activeDate;
+    const loggedDate = date ?? todayIsoDate();
     const payload = {
       client_uuid: clientUuid,
       logged_date: loggedDate,

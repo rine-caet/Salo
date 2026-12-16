@@ -4,7 +4,8 @@
   import { salo } from '../../lib/state.svelte';
   import { workouts } from '../../lib/stores/workouts.svelte';
   import type { WorkoutSetDto } from '../../lib/types/workouts';
-  import { LB_PER_KG, loadValue, WORKOUT_LIMITS } from '../../lib/workout';
+  import { LB_PER_KG } from '../../lib/units';
+  import { loadValue, WORKOUT_LIMITS } from '../../lib/workout';
   import ModalSheet from '../ModalSheet.svelte';
 
   let { set, n, onClose }: { set: WorkoutSetDto | null; n: number; onClose: () => void } = $props();
@@ -63,7 +64,7 @@
         <label class="salo-label" for="{uid}-weight">Weight ({unit})</label>
         <input
           id="{uid}-weight"
-          class="salo-input tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="decimal"
           min="0"
@@ -76,7 +77,7 @@
         <label class="salo-label" for="{uid}-reps">Reps</label>
         <input
           id="{uid}-reps"
-          class="salo-input tabular"
+          class="salo-input salo-num"
           type="number"
           inputmode="numeric"
           min={L.setRepsMin}
@@ -117,9 +118,6 @@
     min-width: 0;
   }
 
-  .salo-input {
-    min-height: 44px;
-  }
 
   .wide {
     width: 100%;

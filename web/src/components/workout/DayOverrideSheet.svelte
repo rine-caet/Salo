@@ -5,7 +5,8 @@
   import { salo } from '../../lib/state.svelte';
   import { workouts } from '../../lib/stores/workouts.svelte';
   import type { DayPlanDto, OverrideChoice } from '../../lib/types/workouts';
-  import { formatFriendlyDate, todayIsoDate } from '../../lib/units';
+  import { currentDay } from '../../lib/currentDay.svelte';
+  import { formatFriendlyDate } from '../../lib/units';
   import { shortDate } from '../../lib/workout';
   import ModalSheet from '../ModalSheet.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -118,7 +119,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <p class="muted">
-      {formatFriendlyDate(date, todayIsoDate())} · {plan.source === 'override' ? 'override' : 'weekly default'}
+      {formatFriendlyDate(date, currentDay.value)} · {plan.source === 'override' ? 'override' : 'weekly default'}
     </p>
 
     <div class="choices" role="radiogroup" aria-label="Workout for this day">
@@ -266,9 +267,6 @@
     min-width: 0;
   }
 
-  .swap-row .salo-input {
-    min-height: 44px;
-  }
 
   .ghost {
     flex-shrink: 0;
