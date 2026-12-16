@@ -70,3 +70,11 @@ test('minute_of_day_local', () => {
   assert.equal(minuteOfDay(new Date(2026, 0, 1, 23, 59)), 1439);
   assert.equal(minuteOfDay(new Date(2026, 0, 1, 0, 0)), 0);
 });
+
+test('light_never_throws', () => {
+  for (const m of [-1, 1440, NaN]) {
+    const vars = lightAt(m);
+    assert.equal(typeof vars['--canvas'], 'string', `minute ${m}`);
+    channels(vars['--canvas']);
+  }
+});

@@ -1,4 +1,7 @@
-// Pure helpers for the app shell's appearance and navigation. No imports, no DOM.
+// Pure helpers for the app shell's appearance and navigation. Type-only imports, no DOM.
+
+import type { LightMode } from './light';
+import type { PreferencesDto } from './types';
 
 export type TabId = 'workout' | 'diet' | 'weight' | 'plan' | 'hero' | 'settings';
 
@@ -19,4 +22,40 @@ export function migrateLegacyAppearance(legacyTheme: string | null): 'auto' | 's
 export function coerceTab(saved: string | null, nutritionOnly: boolean): TabId {
   const found = navTabs(nutritionOnly).find((t) => t === saved);
   return found ?? 'diet';
+}
+
+const LIGHT_MODES: readonly LightMode[] = ['auto', 'dawn', 'day', 'dusk', 'night', 'sandstone'];
+
+/** The server's defaults for a user with no saved preferences. */
+export const DEFAULT_PREFERENCES: Readonly<PreferencesDto> = {
+  light_mode: 'auto',
+  window_light: true,
+  default_rest_sec: 90,
+  goal_weight_kg: null,
+  updated_at: '1970-01-01T00:00:00+00:00',
+};
+
+/**
+ * The preferences to start with: the device's saved copy (`salo_prefs`), field by field, or
+ * the defaults. With no saved copy, a 0.1.x `salo_theme` key picks the light mode.
+ */
+export function restorePreferences(saved: string | null, legacyTheme: string | null): PreferencesDto {
+  let raw: unknown = null;
+  try {
+    raw = saved === null ? null : JSON.parse(saved);
+  } catch {
+    raw = null;
+  }
+  if (typeof raw !== 'object' || raw === null) {
+    return { ...DEFAULT_PREFERENCES, light_mode: migrateLegacyAppearance(legacyTheme) };
+  }
+  const r = raw as Record<string, unknown>;
+  const d = DEFAULT_PREFERENCES;
+  return {
+    light_mode: LIGHT_MODES.find((m) => m === r.light_mode) ?? d.light_mode,
+    window_light: typeof r.window_light === 'boolean' ? r.window_light : d.window_light,
+    default_rest_sec: Number.isFinite(r.default_rest_sec) ? (r.default_rest_sec as number) : d.default_rest_sec,
+    goal_weight_kg: Number.isFinite(r.goal_weight_kg) ? (r.goal_weight_kg as number) : d.goal_weight_kg,
+    updated_at: typeof r.updated_at === 'string' ? r.updated_at : d.updated_at,
+  };
 }

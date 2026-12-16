@@ -28,6 +28,7 @@
   let serverUrlDraft = $state(getServerUrl());
 
   const imperial = $derived(salo.profile?.unit_system === 'imperial');
+  const sandstone = $derived(salo.preferences.light_mode === 'sandstone');
 
   async function toggleUnits() {
     if (!salo.profile) return;
@@ -209,16 +210,16 @@
 <div class="salo-card py-1">
   <div class="flex items-center justify-between border-b border-[var(--border)]/50 py-3">
     <div>
-      <div class="text-sm font-semibold">Oasis Dusk (Dark Mode)</div>
+      <div class="text-sm font-semibold">Sandstone (Light Theme)</div>
       <div class="text-xs text-[var(--text-dim)]">
-        {salo.theme === 'dark' ? 'Warm dusk palette active' : 'Oasis Sandstone light active'}
+        {sandstone ? 'Light palette active' : 'Light follows the time of day'}
       </div>
     </div>
     <button
       type="button"
-      aria-label="Toggle Dark Mode"
-      class="salo-switch {salo.theme === 'dark' ? 'on' : ''}"
-      onclick={() => salo.applyTheme(salo.theme === 'dark' ? 'light' : 'dark')}
+      aria-label="Toggle Sandstone Light Theme"
+      class="salo-switch {sandstone ? 'on' : ''}"
+      onclick={() => void salo.savePreferences({ light_mode: sandstone ? 'auto' : 'sandstone' })}
     ></button>
   </div>
 

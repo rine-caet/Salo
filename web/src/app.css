@@ -68,6 +68,7 @@
   --sage-btn: #557548;
   --sage-soft: rgba(107, 142, 91, 0.16);
   --amber: #d99643;
+  --amber-ink: var(--amber);
   --espresso: #1b1612;
   --amber-soft: rgba(217, 150, 67, 0.16);
   --teal: #3b7a75;
@@ -159,6 +160,14 @@
   --radius: var(--r-card);
 }
 
+/* Sandstone readability: amber text and icons take a dark amber (5.1:1 on raised, 5.9:1 on
+   the card); old accent buttons (--accent is the sage button shade here) keep light text. */
+[data-theme="sandstone"],
+[data-theme="sandstone"] .salo-shell {
+  --amber-ink: #8a5410;
+  --on-accent: var(--on-sage);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -199,6 +208,8 @@ h3 {
     flex-direction: column;
     position: relative;
     overflow: hidden;
+    /* Own stacking context: the window light sits at z-index -1 behind every child. */
+    isolation: isolate;
   }
 
   @media (min-width: 600px) {
@@ -214,6 +225,12 @@ h3 {
       border-radius: 30px;
       border: 1px solid var(--hair-strong);
       box-shadow: var(--shadow-card);
+    }
+  }
+
+  @media (min-width: 900px) {
+    .salo-shell {
+      max-width: 1040px;
     }
   }
 
