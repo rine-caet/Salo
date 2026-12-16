@@ -3,7 +3,7 @@
   import AddSheet, { type AddKind } from './components/AddSheet.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import CalendarView from './components/CalendarView.svelte';
-  import DiaryView from './components/DiaryView.svelte';
+  import DietTab from './components/diet/DietTab.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
   import FoodPickerModal from './components/FoodPickerModal.svelte';
   import HeroStudioView from './components/HeroStudioView.svelte';
@@ -11,11 +11,9 @@
   import ProfileView from './components/ProfileView.svelte';
   import ProgressView from './components/ProgressView.svelte';
   import QuestEditorModal from './components/QuestEditorModal.svelte';
-  import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
   import TasksView from './components/TasksView.svelte';
   import WorkoutInterim from './components/WorkoutInterim.svelte';
-  import DateSwitcher from './components/ui/DateSwitcher.svelte';
   import Icon from './components/ui/Icon.svelte';
   import Segmented from './components/ui/Segmented.svelte';
   import Toast from './components/ui/Toast.svelte';
@@ -27,17 +25,11 @@
   import { todayIsoDate } from './lib/units';
 
   // Sub-views inside a tab: session-only, not saved.
-  type DietView = 'diary' | 'recipes';
   type PlanView = 'quests' | 'calendar';
-  const DIET_VIEWS = [
-    { value: 'diary', label: 'Diary' },
-    { value: 'recipes', label: 'Recipes' },
-  ];
   const PLAN_VIEWS = [
     { value: 'quests', label: 'Quests' },
     { value: 'calendar', label: 'Calendar' },
   ];
-  let dietView = $state<DietView>('diary');
   let planView = $state<PlanView>('quests');
 
   let addSheetOpen = $state(false);
@@ -231,26 +223,7 @@
       {#if salo.activeTab === 'workout'}
         <WorkoutInterim onLogCardio={logCardio} />
       {:else if salo.activeTab === 'diet'}
-        <div class="tab-head">
-          <div class="date-row">
-            <DateSwitcher
-              date={salo.activeDate}
-              today={todayIsoDate()}
-              onChange={(iso) => void salo.loadDiary(iso)}
-            />
-          </div>
-          <Segmented
-            options={DIET_VIEWS}
-            value={dietView}
-            onChange={(v) => (dietView = v as DietView)}
-            ariaLabel="Diet view"
-          />
-        </div>
-        {#if dietView === 'diary'}
-          <DiaryView onAddFood={openFoodPicker} onAddExercise={() => (exerciseModalOpen = true)} />
-        {:else}
-          <RecipesView />
-        {/if}
+        <DietTab onLogFood={openFoodPicker} />
       {:else if salo.activeTab === 'weight'}
         <ProgressView />
       {:else if salo.activeTab === 'plan'}
@@ -379,10 +352,5 @@
     flex-direction: column;
     gap: 8px;
     margin-bottom: 12px;
-  }
-
-  .date-row {
-    display: flex;
-    justify-content: center;
   }
 </style>
