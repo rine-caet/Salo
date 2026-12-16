@@ -405,6 +405,17 @@ h3 {
     animation: none !important;
     scroll-behavior: auto !important;
   }
+
+  /* A spinner that stops looks frozen: slow it instead. */
+  .animate-spin {
+    animation: salo-spin-slow 2.4s linear infinite !important;
+  }
+
+  @keyframes salo-spin-slow {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 }
 
 html.salo-native-scan,

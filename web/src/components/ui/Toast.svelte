@@ -31,6 +31,13 @@
     pointer-events: none;
   }
 
+  /* While a sheet is open the toast moves to the top, clear of its action buttons. */
+  :global(body:has([aria-modal='true'])) .toast-host {
+    bottom: auto;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    z-index: 80;
+  }
+
   .pill {
     display: flex;
     align-items: center;

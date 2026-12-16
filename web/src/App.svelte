@@ -66,6 +66,8 @@
     ) {
       return;
     }
+    // Any open sheet or modal (ModalSheet, scanner) owns the touch.
+    if (document.querySelector('[aria-modal="true"]')) return;
     startY = e.touches[0].clientY;
     pulling = true;
   }

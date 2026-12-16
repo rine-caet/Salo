@@ -9,19 +9,7 @@ import {
 } from './api';
 import { coerceTab, DEFAULT_PREFERENCES, restorePreferences, type TabId } from './appearance';
 import { isServerTooOld, ServerTooOldError } from './serverVersion';
-import {
-  applyLocalHpDamage,
-  applyLocalReward,
-  computeLocalUpcomingReminders,
-  DAILY_COINS,
-  DAILY_XP,
-  HABIT_COINS,
-  HABIT_XP,
-  isDueOnDate,
-  NEGATIVE_HP_DAMAGE,
-  TODO_COINS,
-  TODO_XP,
-} from './localRpg';
+import { computeLocalUpcomingReminders } from './localRpg';
 import { syncLocalQuestNotifications } from './notifications';
 import { createProfileSaver } from './profileSaver';
 import { createResetHooks, createSessionEpoch, signOutSteps, type ResetHook } from './session';
@@ -51,7 +39,6 @@ import type {
   DiaryEntryDto,
   ExerciseEntryDto,
   HabitDto,
-  HabitPolarity,
   HealthResponse,
   HeroProfileDto,
   NutritionTargets,
@@ -59,12 +46,10 @@ import type {
   PreferencesDto,
   ProfileDto,
   QuestsSnapshotResponse,
-  RecurrenceRule,
   RpgDeltaResult,
   StatsSummaryResponse,
   TagDto,
   TaskDto,
-  TaskKind,
   UpcomingReminderDto,
   WeightLogDto,
 } from './types';
