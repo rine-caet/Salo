@@ -1,7 +1,8 @@
 // Pure Hero rules: request paths, note and hearth rules, the recap overlay and the tapestry
 // presets. Imports are type-only so `node --test` runs this file directly.
 
-import type { HeroDraft, PendingRecap, PixelGrid, RecapDto } from './types/hero.ts';
+import type { RejectedOp } from './outbox.ts';
+import type { BossStatusDto, HeroDraft, PendingRecap, PixelGrid, RecapDto } from './types/hero.ts';
 import type { RpgDeltaResult } from './types.ts';
 
 export const HEARTH_XP = 20;
@@ -46,6 +47,18 @@ export function addDaysIso(iso: string, n: number): string {
   const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
   const nd = String(dt.getUTCDate()).padStart(2, '0');
   return `${ny}-${nm}-${nd}`;
+}
+
+/** The Monday of the week `today` is in: the server's `week_start` for the weekly boss. */
+export function weekStartIso(today: string): string {
+  const [y, m, d] = today.split('-').map(Number);
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 is Sunday
+  return addDaysIso(today, -((weekday + 6) % 7));
+}
+
+/** A boss kept on the device, if it is this week's; last week's boss is not shown in a new week. */
+export function bossForWeek(boss: BossStatusDto | undefined | null, today: string): BossStatusDto | null {
+  return boss && boss.week_start === weekStartIso(today) ? boss : null;
 }
 
 // --- Note ---------------------------------------------------------------------------------
@@ -169,6 +182,64 @@ export function pendingAfterSync(
   return Object.fromEntries(Object.entries(pending).filter(([date]) => !recaps[date]));
 }
 
+/**
+ * Reads a recap from the server, unless queued changes were dropped while the read was out
+ * (`drops` counts them). Such a read can predate a change the overlay was still showing, so it
+ * could un-claim the hearth; it is read once more, and given up (undefined) if that read is
+ * overtaken too. A failed read rejects.
+ */
+export async function loadUnlessDropped<T>(
+  fetch: () => Promise<T>,
+  drops: () => number,
+): Promise<T | undefined> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = drops();
+    const copy = await fetch();
+    if (drops() === before) return copy;
+  }
+  return undefined;
+}
+
+/** Which queued recap fields the server refused, per date. */
+export type RefusedRecap = Record<string, { note?: true; hearth?: true }>;
+
+/**
+ * The recap changes (`save_recap_note`, `claim_hearth`) in the record of refused ops that were
+ * refused after `seen` (null: all of them), and the newest refusal time, to pass as `seen` next.
+ */
+export function refusedRecapChanges(
+  rejected: readonly RejectedOp[],
+  seen: string | null,
+): { changes: RefusedRecap; latest: string | null } {
+  const changes: RefusedRecap = {};
+  let latest = seen;
+  for (const entry of rejected) {
+    if (seen !== null && entry.rejected_at <= seen) continue;
+    if (latest === null || entry.rejected_at > latest) latest = entry.rejected_at;
+    const date = entry.payload?.date;
+    if (typeof date !== 'string' || !ISO_DATE.test(date)) continue;
+    const field = entry.op === 'claim_hearth' ? 'hearth' : entry.op === 'save_recap_note' ? 'note' : null;
+    if (field) changes[date] = { ...changes[date], [field]: true };
+  }
+  return { changes, latest };
+}
+
+/** `pending` without the refused fields; an entry left with no field goes. */
+export function withoutRefused(
+  pending: Record<string, PendingRecap>,
+  refused: RefusedRecap,
+): Record<string, PendingRecap> {
+  if (Object.keys(refused).length === 0) return pending;
+  const out: Record<string, PendingRecap> = {};
+  for (const [date, entry] of Object.entries(pending)) {
+    const next: PendingRecap = { ...entry };
+    if (refused[date]?.note) delete next.note;
+    if (refused[date]?.hearth) delete next.hearth;
+    if (Object.keys(next).length > 0) out[date] = next;
+  }
+  return out;
+}
+
 export function workoutLabel(status: string): {
   label: string;
   tone: 'sage' | 'teal' | 'terra' | 'muted';
@@ -193,6 +264,11 @@ export function workoutLabel(status: string): {
 export function formatKcal(kcal: number, target: number): string {
   const whole = (v: number) => Math.round(v).toLocaleString('en-US');
   return `${whole(kcal)} / ${whole(target)} kcal`;
+}
+
+/** The recap's XP tile, grouped like the calories: `+1,230 XP`. */
+export function formatXpEarned(xp: number): string {
+  return `+${Math.round(xp).toLocaleString('en-US')} XP`;
 }
 
 /** Whole percent of `value` in `max`, clamped to 0..100; a non-positive `max` is 0. */
@@ -235,6 +311,17 @@ export function draftFromHero(hero: HeroDraft): HeroDraft {
     accessory: slot(hero.accessory),
     pet: slot(hero.pet),
   };
+}
+
+/**
+ * What "Save appearance" sends: the look, and the name only when it changed (trimmed; blank is
+ * the default name). An unchanged name is left out, so a name the server would refuse can never
+ * cost the owner a look change.
+ */
+export function appearancePatch(draft: HeroDraft, savedName: string): Partial<HeroDraft> {
+  const { hero_name, ...look } = draft;
+  const name = hero_name.trim() || DEFAULT_HERO_NAME;
+  return name === savedName ? look : { ...look, hero_name: name };
 }
 
 /**

@@ -2,7 +2,7 @@
   // The Hero tab (spec §12). Left: the hero card and the weekly boss. Right: Customize, Gear Shop
   // and Painter, whose drafts the diorama follows as they change.
   import { untrack } from 'svelte';
-  import { createDefaultTapestry, DEFAULT_HERO_NAME, draftFromHero, syncStudio } from '../../lib/hero';
+  import { appearancePatch, createDefaultTapestry, draftFromHero, syncStudio } from '../../lib/hero';
   import {
     cloneGrid,
     composeHeroGrid16,
@@ -105,13 +105,13 @@
     untrack(() => syncDrafts(p));
   });
 
-  /** Saves the look only. Saved hero art is never touched here; "Use composed hero" clears it. */
+  /**
+   * Saves the look, and the name only if it changed. Saved hero art is never touched here;
+   * "Use composed hero" clears it.
+   */
   function saveAppearance() {
     if (!salo.heroProfile) return;
-    salo.updateHeroAvatarLocal({
-      ...draft,
-      hero_name: draft.hero_name.trim() || DEFAULT_HERO_NAME,
-    });
+    salo.updateHeroAvatarLocal(appearancePatch(draft, salo.heroProfile.hero_name));
     salo.toast('Appearance saved');
   }
 
@@ -129,23 +129,34 @@
     untrack(reloadBoss);
   });
 
-  // XP or level moved (a reward synced, or arrived from another device): reload the boss once
-  // the queue is empty, so the server has already counted the damage. Debounced.
+  // XP or level moved (a reward made here, synced, or from another device): the boss may have
+  // taken damage. It is reloaded once the queue is empty, so the server has counted the damage:
+  // when the debounce timer fires with the queue empty, else once the queue empties.
   let seenProgress: string | undefined;
+  let bossStale = false;
   let bossTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleBossReload() {
+    clearTimeout(bossTimer);
+    bossTimer = setTimeout(() => {
+      if (!bossStale || salo.queuedCount !== 0) return;
+      bossStale = false;
+      reloadBoss();
+    }, BOSS_RELOAD_DELAY_MS);
+  }
+
   $effect(() => {
     const p = salo.heroProfile;
-    const idle = salo.queuedCount === 0;
     if (!p) return;
     const progress = `${p.level}:${p.xp}`;
-    if (seenProgress === undefined) {
-      seenProgress = progress;
-      return;
-    }
-    if (progress === seenProgress || !idle) return;
+    if (seenProgress === undefined) seenProgress = progress;
+    if (progress === seenProgress) return;
     seenProgress = progress;
-    clearTimeout(bossTimer);
-    bossTimer = setTimeout(reloadBoss, BOSS_RELOAD_DELAY_MS);
+    bossStale = true;
+    untrack(scheduleBossReload);
+  });
+  $effect(() => {
+    if (salo.queuedCount === 0 && bossStale) untrack(scheduleBossReload);
   });
   $effect(() => () => clearTimeout(bossTimer));
 

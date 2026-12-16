@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   addDaysIso,
   addPending,
+  appearancePatch,
+  bossForWeek,
   bossPath,
   canClaimHearth,
   claimHearthOp,
@@ -11,9 +13,11 @@ import {
   DEFAULT_HERO_NAME,
   draftFromHero,
   formatKcal,
+  formatXpEarned,
   hearthOffered,
   hearthToast,
   isHearthClaimed,
+  loadUnlessDropped,
   mergeDraft,
   noteLength,
   normalizeNote,
@@ -22,13 +26,17 @@ import {
   pendingAfterSync,
   recapGlows,
   recapPath,
+  refusedRecapChanges,
   restoreArt,
   restorePending,
   syncStudio,
+  weekStartIso,
   withHearth,
+  withoutRefused,
   workoutLabel,
 } from './hero.ts';
-import type { HeroDraft, PendingRecap, RecapDto } from './types/hero.ts';
+import type { RejectedOp } from './outbox.ts';
+import type { BossStatusDto, HeroDraft, PendingRecap, RecapDto } from './types/hero.ts';
 import type { RpgDeltaResult } from './types.ts';
 
 function recap(over: Partial<RecapDto> = {}): RecapDto {
@@ -372,4 +380,148 @@ test('restore_art_is_an_exact_copy', () => {
   art[1][0] = '#ffffff';
   assert.equal(art[0][0], '#aabbcc');
   assert.equal(patch.custom_pixel_grid[1][0], '#112233');
+});
+
+// --- Final fix wave ---------------------------------------------------------------------------
+
+test('a_recap_read_out_while_the_queue_emptied_cannot_unclaim_the_hearth', async () => {
+  const date = '2026-12-14';
+  // The sheet is open: today's recap is loaded and a read of it is on its way.
+  let recaps: Record<string, RecapDto> = { [date]: recap({ hearth_claimed: false, xp_earned: 50 }) };
+  let pending: Record<string, PendingRecap> = {};
+  let drops = 0;
+  // The server answers each read with what it has when the read arrives.
+  let serverClaimed = false;
+  const reads: boolean[] = [];
+  let resolveFirst!: () => void;
+  const firstArrives = new Promise<void>((r) => (resolveFirst = r));
+  const fetch = async () => {
+    const claimed = serverClaimed;
+    reads.push(claimed);
+    if (reads.length === 1) await firstArrives;
+    return recap({ hearth_claimed: claimed, xp_earned: claimed ? 70 : 50 });
+  };
+  const load = loadUnlessDropped(fetch, () => drops);
+
+  // The owner rests by the hearth; the claim syncs; the queue empties and the overlay goes.
+  pending = addPending(pending, date, { hearth: true });
+  recaps = { ...recaps, [date]: overlayRecap(recaps[date], pending[date]) };
+  serverClaimed = true;
+  const next = pendingAfterSync(pending, recaps);
+  if (Object.keys(next).length !== Object.keys(pending).length) drops += 1;
+  pending = next;
+
+  // The first read, sent before the claim, lands now: it is dropped and read again.
+  resolveFirst();
+  const copy = await load;
+  assert.deepEqual(reads, [false, true]);
+  assert.ok(copy);
+  recaps = { ...recaps, [date]: overlayRecap(copy, pending[date]) };
+  assert.equal(recaps[date].hearth_claimed, true);
+  assert.equal(hearthOffered(date, date, recaps[date], pending[date]), false);
+});
+
+test('a_recap_read_is_used_when_nothing_was_dropped_and_given_up_after_two_stale_reads', async () => {
+  let drops = 0;
+  let calls = 0;
+  assert.equal(await loadUnlessDropped(async () => ++calls, () => drops), 1);
+  assert.equal(calls, 1);
+
+  calls = 0;
+  const always = await loadUnlessDropped(async () => {
+    calls += 1;
+    drops += 1;
+    return calls;
+  }, () => drops);
+  assert.equal(always, undefined);
+  assert.equal(calls, 2);
+
+  await assert.rejects(
+    loadUnlessDropped(async () => {
+      throw new Error('offline');
+    }, () => drops),
+    /offline/,
+  );
+});
+
+test('the_week_starts_on_monday', () => {
+  assert.equal(weekStartIso('2026-12-14'), '2026-12-14'); // Monday
+  assert.equal(weekStartIso('2026-12-17'), '2026-12-14'); // Thursday
+  assert.equal(weekStartIso('2026-12-20'), '2026-12-14'); // Sunday
+  assert.equal(weekStartIso('2026-12-21'), '2026-12-21');
+  assert.equal(weekStartIso('2027-01-01'), '2026-12-28'); // across the year
+});
+
+test('a_boss_from_another_week_is_not_shown', () => {
+  const boss = { week_start: '2026-12-14', name: 'Slime' } as BossStatusDto;
+  assert.equal(bossForWeek(boss, '2026-12-20'), boss);
+  assert.equal(bossForWeek(boss, '2026-12-21'), null);
+  assert.equal(bossForWeek(undefined, '2026-12-20'), null);
+  assert.equal(bossForWeek({ name: 'old' } as BossStatusDto, '2026-12-20'), null);
+});
+
+function refusal(over: Partial<RejectedOp>): RejectedOp {
+  return {
+    op: 'claim_hearth',
+    payload: { date: '2026-12-14', today: '2026-12-14' },
+    error: 'op[0]: bad',
+    user_id: 'u1',
+    queued_at: '2026-12-14T10:00:00.000Z',
+    rejected_at: '2026-12-14T10:00:05.000Z',
+    ...over,
+  };
+}
+
+test('refused_recap_changes_are_read_once_from_the_record', () => {
+  const list = [
+    refusal({ rejected_at: '2026-12-14T09:00:00.000Z', payload: { date: '2026-12-13' } }),
+    refusal({}),
+    refusal({ op: 'save_recap_note', payload: { date: '2026-12-14', note: 'x' } }),
+    refusal({ op: 'toggle_task', payload: { id: 't', date: '2026-12-14' } }),
+    refusal({ op: null, payload: null }),
+    refusal({ op: 'save_recap_note', payload: { date: 'not a date' } }),
+  ];
+  const all = refusedRecapChanges(list, null);
+  assert.deepEqual(all.changes, {
+    '2026-12-13': { hearth: true },
+    '2026-12-14': { hearth: true, note: true },
+  });
+  assert.equal(all.latest, '2026-12-14T10:00:05.000Z');
+
+  const later = refusedRecapChanges(list, '2026-12-14T09:00:00.000Z');
+  assert.deepEqual(later.changes, { '2026-12-14': { hearth: true, note: true } });
+  assert.deepEqual(refusedRecapChanges(list, all.latest).changes, {});
+  assert.equal(refusedRecapChanges([], 'x').latest, 'x');
+});
+
+test('a_refused_change_leaves_the_queued_overlay', () => {
+  const pending: Record<string, PendingRecap> = {
+    '2026-12-13': { hearth: true },
+    '2026-12-14': { hearth: true, note: 'kept' },
+    '2026-12-15': { note: 'refused' },
+  };
+  assert.deepEqual(
+    withoutRefused(pending, { '2026-12-13': { hearth: true }, '2026-12-15': { note: true } }),
+    { '2026-12-14': { hearth: true, note: 'kept' } },
+  );
+  assert.deepEqual(withoutRefused(pending, { '2026-12-14': { hearth: true } }), {
+    '2026-12-13': { hearth: true },
+    '2026-12-14': { note: 'kept' },
+    '2026-12-15': { note: 'refused' },
+  });
+  assert.equal(withoutRefused(pending, {}), pending);
+});
+
+test('xp_earned_is_grouped_like_calories', () => {
+  assert.equal(formatXpEarned(1230), '+1,230 XP');
+  assert.equal(formatXpEarned(20), '+20 XP');
+});
+
+test('save_appearance_sends_the_name_only_when_it_changed', () => {
+  const draft = draftFromHero({ hero_name: '  Rine  ' } as HeroDraft);
+  assert.equal('hero_name' in appearancePatch(draft, 'Rine'), false);
+  assert.equal(appearancePatch(draft, 'Old').hero_name, 'Rine');
+  assert.equal(appearancePatch({ ...draft, hero_name: '   ' }, 'Rine').hero_name, DEFAULT_HERO_NAME);
+  assert.equal('hero_name' in appearancePatch({ ...draft, hero_name: ' ' }, DEFAULT_HERO_NAME), false);
+  assert.equal(appearancePatch(draft, 'Rine').outfit, draft.outfit);
 });

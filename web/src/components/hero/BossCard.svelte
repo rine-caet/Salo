@@ -25,7 +25,9 @@
     </div>
     <div class="reward tabular">Reward: {boss.reward_coins} gold · {boss.badge_name}</div>
     {#if boss.badges.length > 0}
-      <ul class="badges flex flex-nowrap overflow-x-auto" aria-label="Badges">
+      <!-- Focusable so the row scrolls by keyboard too. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <ul class="badges flex flex-nowrap overflow-x-auto" aria-label="Badges" tabindex="0">
         {#each boss.badges as badge (`${badge.badge_key}:${badge.week_start}`)}
           <li class="font-pixel badge" title="{badge.badge_name} · week of {badge.week_start}">
             {badge.badge_name}
@@ -33,8 +35,10 @@
         {/each}
       </ul>
     {/if}
-  {:else}
+  {:else if heroStore.bossSettled}
     <p class="offline">The weekly boss appears once you're online.</p>
+  {:else}
+    <p class="offline">Loading…</p>
   {/if}
 </section>
 
@@ -107,6 +111,7 @@
 
   .badges {
     gap: 6px;
+    border-radius: 999px;
     margin: 2px 0 0;
     padding: 0;
     list-style: none;
@@ -122,6 +127,11 @@
     font-size: 9px;
     letter-spacing: 0.03em;
     white-space: nowrap;
+  }
+
+  .badges:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
   }
 
   .offline {
