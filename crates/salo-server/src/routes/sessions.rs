@@ -753,7 +753,17 @@ pub(crate) async fn delete_session_internal(
     id: &str,
 ) -> AppResult<()> {
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    fetch_session_row(&mut tx, user_id, id).await?;
+    match fetch_session_row(&mut tx, user_id, id).await {
+        Ok(_) => {}
+        Err(AppError::NotFound(msg)) => {
+            tx.rollback().await?;
+            // Still a 404, but a retry whose first attempt deleted the session and then failed
+            // takes its completion reward back now (its sets' ids are gone with it).
+            ledger::reverse(pool, user_id, RewardKind::SessionDone, id).await?;
+            return Err(AppError::NotFound(msg));
+        }
+        Err(e) => return Err(e),
+    }
     let set_ids = collect_set_ids(&mut tx, "e.session_id", id).await?;
     sqlx::query(
         "DELETE FROM workout_sets WHERE session_exercise_id IN
@@ -845,11 +855,9 @@ pub(crate) async fn complete_session_internal(
         .await?;
     }
     tx.commit().await?;
-    let rpg = if was_done {
-        None
-    } else {
-        ledger::award(pool, user_id, RewardKind::SessionDone, id, &date).await?
-    };
+    // Also when already done: the award is idempotent, so a reward the first completion failed
+    // to grant after its commit is granted now.
+    let rpg = ledger::award(pool, user_id, RewardKind::SessionDone, id, &date).await?;
     let mut conn = pool.acquire().await?;
     let session = load_session(&mut conn, user_id, id).await?;
     let weight_changes = weight_changes(&mut conn, user_id, &session).await?;
@@ -1139,9 +1147,14 @@ pub(crate) async fn log_set_internal(
         let row = fetch_set_ctx(&mut tx, user_id, &id)
             .await?
             .ok_or_else(|| AppError::Conflict("set id already exists".to_string()))?;
+        tx.rollback().await?;
+        // A replay grants the set's reward again (idempotent), in case the first attempt
+        // committed the set but failed before granting it.
+        let date: String = row.get("session_date");
+        let rpg = ledger::award(pool, user_id, RewardKind::WorkoutSet, &id, &date).await?;
         return Ok(LogSetResponse {
             set: set_from_row(&row),
-            rpg: None,
+            rpg,
         });
     }
     let set_index: i64 = sqlx::query_scalar(
@@ -1233,9 +1246,13 @@ pub(crate) async fn delete_set_internal(
     id: &str,
 ) -> AppResult<()> {
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
-    fetch_set_ctx(&mut tx, user_id, id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("set not found".to_string()))?;
+    if fetch_set_ctx(&mut tx, user_id, id).await?.is_none() {
+        tx.rollback().await?;
+        // Still a 404, but a retry whose first attempt deleted the set and then failed takes
+        // its reward back now.
+        ledger::reverse(pool, user_id, RewardKind::WorkoutSet, id).await?;
+        return Err(AppError::NotFound("set not found".to_string()));
+    }
     sqlx::query("DELETE FROM workout_sets WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)

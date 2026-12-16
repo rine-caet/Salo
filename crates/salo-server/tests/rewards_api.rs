@@ -424,3 +424,107 @@ async fn hp_events_store_and_reverse_the_applied_hp() {
         .unwrap();
     assert_eq!((back.level, back.hp, back.xp), (2, 50, 0));
 }
+
+#[tokio::test]
+async fn replayed_create_of_a_deleted_entry_stays_reversed() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    let (xp0, _) = hero(&srv, &token).await;
+    let create = json!({ "operations": [
+        { "op": "quick_add_diary", "client_uuid": "qa-1", "logged_date": DATE,
+          "meal_slot": "snack", "kcal": 200.0 }
+    ]});
+    let sync = |body: Value| srv.json(Method::POST, "/api/v1/sync/batch", Some(&token), Some(body));
+    sync(create.clone()).await;
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 5);
+    sync(json!({ "operations": [{ "op": "delete_diary", "id": "qa-1" }] })).await;
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 0);
+
+    let res = sync(create).await;
+    assert_eq!(res["skipped_duplicates"], 1, "{res}");
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 0);
+    assert_eq!(
+        srv.sql_i64(
+            "SELECT COUNT(*) FROM reward_events WHERE kind = 'meal' AND reversed_at IS NULL"
+        )
+        .await,
+        0
+    );
+}
+
+/// Each write below committed but its reward call did not run; the client's retry settles it.
+#[tokio::test]
+async fn diary_retries_settle_lost_rewards() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    let uid = srv.user_id("rine").await;
+    let (xp0, _) = hero(&srv, &token).await;
+
+    // A create whose insert committed: the retry, a duplicate, awards it.
+    srv.sql_exec(&format!(
+        "INSERT INTO diary_entries (id, client_uuid, user_id, logged_date, meal_slot, food_name_snapshot, \
+         food_source_snapshot, portion_label, amount, gram_weight, snapshot_kcal, snapshot_protein, \
+         snapshot_carbs, snapshot_fat, snapshot_fiber, snapshot_sugar, snapshot_sodium_mg, created_at) \
+         VALUES ('d-lost', 'qa-lost', '{uid}', '{DATE}', 'lunch', 'Quick Add', 'quick_add', 'Quick Add', \
+         1, 0, 300, 0, 0, 0, 0, 0, 0, '2026-12-16T08:00:00+00:00')"
+    ))
+    .await;
+    let retried = srv
+        .json(
+            Method::POST,
+            "/api/v1/diary/quick-add",
+            Some(&token),
+            Some(
+                json!({ "client_uuid": "qa-lost", "logged_date": DATE, "meal_slot": "lunch",
+                         "kcal": 300.0 }),
+            ),
+        )
+        .await;
+    assert_eq!(retried["id"], "d-lost");
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 5);
+
+    // A delete whose soft-delete committed: the retry still answers 404 and reverses.
+    srv.sql_exec(
+        "UPDATE diary_entries SET deleted_at = '2026-12-16T09:00:00+00:00' WHERE id = 'd-lost'",
+    )
+    .await;
+    let (status, _) = srv
+        .req(
+            Method::DELETE,
+            "/api/v1/diary/entries/qa-lost",
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 0);
+
+    // The same for cardio.
+    let walk = srv
+        .json(
+            Method::POST,
+            "/api/v1/exercise/entries",
+            Some(&token),
+            Some(
+                json!({ "logged_date": DATE, "activity_name": "Walk", "duration_min": 30.0,
+                         "calories_burned": 120.0 }),
+            ),
+        )
+        .await;
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 15);
+    let walk_id = walk["id"].as_str().unwrap();
+    srv.sql_exec(&format!(
+        "UPDATE exercise_entries SET deleted_at = '2026-12-16T09:00:00+00:00' WHERE id = '{walk_id}'"
+    ))
+    .await;
+    let (status, _) = srv
+        .req(
+            Method::DELETE,
+            &format!("/api/v1/exercise/entries/{walk_id}"),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(hero(&srv, &token).await.0 - xp0, 0);
+}

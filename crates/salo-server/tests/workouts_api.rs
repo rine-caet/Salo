@@ -997,3 +997,65 @@ async fn swap_never_copies_an_archived_routine() {
         0
     );
 }
+
+/// Each write below committed but its reward call did not run; the client's retry settles it.
+#[tokio::test]
+async fn workout_retries_settle_lost_rewards() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    pull_day(&srv, &tok).await;
+    let session = start(&srv, &tok, TUESDAY).await;
+    let sid = session["id"].as_str().unwrap();
+    let ex = session["exercises"][0]["id"].as_str().unwrap();
+    let base = xp(&srv, &tok).await;
+
+    // A set whose insert committed: the replay awards it.
+    srv.sql_exec(&format!(
+        "INSERT INTO workout_sets (id, session_exercise_id, set_index, weight_kg, reps, logged_at)
+         VALUES ('set-lost', '{ex}', 0, 100.0, 5, '2026-12-15T08:00:00+00:00')"
+    ))
+    .await;
+    let replay = log_set(&srv, &tok, ex, Some("set-lost"), 100.0, 5).await;
+    assert_eq!(replay["set"]["id"], "set-lost");
+    assert_eq!(xp(&srv, &tok).await - base, 3);
+
+    // A completion whose status update committed: completing again awards it.
+    srv.sql_exec(&format!(
+        "UPDATE workout_sessions SET status = 'done' WHERE id = '{sid}'"
+    ))
+    .await;
+    srv.json(
+        Method::POST,
+        &format!("/api/v1/workouts/sessions/{sid}/done"),
+        Some(&tok),
+        None,
+    )
+    .await;
+    assert_eq!(xp(&srv, &tok).await - base, 43);
+
+    // Deletes whose rows are already gone still answer 404, and reverse what they can name.
+    srv.sql_exec("DELETE FROM workout_sets WHERE id = 'set-lost'")
+        .await;
+    let (status, _) = srv
+        .req(
+            Method::DELETE,
+            "/api/v1/workouts/sets/set-lost",
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(status.as_u16(), 404);
+    assert_eq!(xp(&srv, &tok).await - base, 40);
+    srv.sql_exec(&format!("DELETE FROM workout_sessions WHERE id = '{sid}'"))
+        .await;
+    let (status, _) = srv
+        .req(
+            Method::DELETE,
+            &format!("/api/v1/workouts/sessions/{sid}"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(status.as_u16(), 404);
+    assert_eq!(xp(&srv, &tok).await - base, 0);
+}

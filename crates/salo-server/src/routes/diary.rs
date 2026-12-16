@@ -442,26 +442,21 @@ pub(crate) async fn patch_diary_entry_internal(
     Ok(current)
 }
 
-/// Soft-deletes a food diary entry and reverses its logging reward.
+/// Soft-deletes a food diary entry and reverses its logging reward. A missing or already deleted
+/// entry is a 404, as in 0.1.x, though a retry still reverses a reward its first attempt left.
 pub async fn delete_diary_entry(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let deleted: Vec<(String, String)> = sqlx::query_as(
-        "UPDATE diary_entries SET deleted_at = ? WHERE (id = ? OR client_uuid = ?) AND user_id = ? AND deleted_at IS NULL RETURNING id, logged_date",
+    let deleted = delete_diary_entry_internal(&state.pool, &auth.user_id, &id).await?;
+    finish_entry_delete(
+        &state.pool,
+        &auth.user_id,
+        &deleted,
+        "diary entry not found",
     )
-    .bind(Utc::now().to_rfc3339())
-    .bind(&id)
-    .bind(&id)
-    .bind(&auth.user_id)
-    .fetch_all(&state.pool)
     .await?;
-
-    if deleted.is_empty() {
-        return Err(AppError::NotFound("diary entry not found".to_string()));
-    }
-    finish_diary_delete(&state.pool, &auth.user_id, &deleted).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
@@ -566,31 +561,81 @@ pub async fn create_exercise_entry(
     Ok(Json(dto))
 }
 
-/// Soft-deletes an exercise log entry and reverses its cardio reward.
+/// Soft-deletes an exercise log entry and reverses its cardio reward; a 404 as for diary entries.
 pub async fn delete_exercise_entry(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let deleted: Vec<(String, String)> = sqlx::query_as(
-        "UPDATE exercise_entries SET deleted_at = ? WHERE (id = ? OR client_uuid = ?) AND user_id = ? AND deleted_at IS NULL RETURNING id, logged_date",
+    let deleted = delete_exercise_entry_internal(&state.pool, &auth.user_id, &id).await?;
+    finish_entry_delete(
+        &state.pool,
+        &auth.user_id,
+        &deleted,
+        "exercise entry not found",
     )
-    .bind(Utc::now().to_rfc3339())
-    .bind(&id)
-    .bind(&id)
-    .bind(&auth.user_id)
-    .fetch_all(&state.pool)
     .await?;
-
-    if deleted.is_empty() {
-        return Err(AppError::NotFound("exercise entry not found".to_string()));
-    }
-    finish_exercise_delete(&state.pool, &auth.user_id, &deleted).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
+/// An entry a soft-delete matched: its date, and whether this call deleted it (`false` when it
+/// was deleted before).
+pub(crate) struct DeletedEntry {
+    pub logged_date: String,
+    pub newly: bool,
+}
+
+/// Soft-deletes the food entries `id` names (row id or client id) and reverses their meal rewards.
+pub(crate) async fn delete_diary_entry_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+) -> AppResult<Vec<DeletedEntry>> {
+    soft_delete_entries(pool, user_id, "diary_entries", RewardKind::Meal, id).await
+}
+
+/// Soft-deletes the exercise entries `id` names and reverses their cardio rewards.
+pub(crate) async fn delete_exercise_entry_internal(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+) -> AppResult<Vec<DeletedEntry>> {
+    soft_delete_entries(pool, user_id, "exercise_entries", RewardKind::Cardio, id).await
+}
+
+/// Sets `deleted_at` on the entries `id` names (keeping an earlier one) and reverses their
+/// rewards. Entries deleted before match too, so a retried delete reverses a reward its first
+/// attempt left behind; the reversal is idempotent.
+async fn soft_delete_entries(
+    pool: &SqlitePool,
+    user_id: &str,
+    table: &str,
+    kind: RewardKind,
+    id: &str,
+) -> AppResult<Vec<DeletedEntry>> {
+    let now = Utc::now().to_rfc3339();
+    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        "UPDATE {table} SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id, logged_date, deleted_at"
+    ))
+    .bind(&now)
+    .bind(id)
+    .bind(id)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    let ids: Vec<String> = rows.iter().map(|(id, _, _)| id.clone()).collect();
+    reverse_entry_rewards(pool, user_id, kind, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(_, logged_date, deleted_at)| DeletedEntry {
+            logged_date,
+            newly: deleted_at == now,
+        })
+        .collect())
+}
+
 /// Reverses the logging reward of each soft-deleted entry; entries never rewarded are skipped.
-pub(crate) async fn reverse_entry_rewards(
+async fn reverse_entry_rewards(
     pool: &SqlitePool,
     user_id: &str,
     kind: RewardKind,
@@ -602,40 +647,25 @@ pub(crate) async fn reverse_entry_rewards(
     Ok(())
 }
 
-/// After soft-deleting food entries (`(id, logged_date)`): reverse meal rewards, re-check fuel goal.
-async fn finish_diary_delete(
+/// After a REST soft-delete: re-checks the fuel goal of every matched date, then answers 404
+/// when nothing was newly deleted.
+async fn finish_entry_delete(
     pool: &SqlitePool,
     user_id: &str,
-    deleted: &[(String, String)],
+    deleted: &[DeletedEntry],
+    not_found: &str,
 ) -> AppResult<()> {
-    let ids: Vec<String> = deleted.iter().map(|(id, _)| id.clone()).collect();
-    reverse_entry_rewards(pool, user_id, RewardKind::Meal, &ids).await?;
-    evaluate_dates(pool, user_id, deleted).await
-}
-
-/// Same as [`finish_diary_delete`] for exercise entries, which move the budget instead.
-async fn finish_exercise_delete(
-    pool: &SqlitePool,
-    user_id: &str,
-    deleted: &[(String, String)],
-) -> AppResult<()> {
-    let ids: Vec<String> = deleted.iter().map(|(id, _)| id.clone()).collect();
-    reverse_entry_rewards(pool, user_id, RewardKind::Cardio, &ids).await?;
-    evaluate_dates(pool, user_id, deleted).await
-}
-
-async fn evaluate_dates(
-    pool: &SqlitePool,
-    user_id: &str,
-    deleted: &[(String, String)],
-) -> AppResult<()> {
-    let mut dates: Vec<&str> = deleted.iter().map(|(_, d)| d.as_str()).collect();
+    let mut dates: Vec<&str> = deleted.iter().map(|e| e.logged_date.as_str()).collect();
     dates.sort_unstable();
     dates.dedup();
     for date in dates {
         evaluate_fuel_goal(pool, user_id, date).await?;
     }
-    Ok(())
+    if deleted.iter().any(|e| e.newly) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(not_found.to_string()))
+    }
 }
 
 /// The day's calorie budget: the target, plus burned calories when the profile counts them (0 without targets).
@@ -709,7 +739,7 @@ pub(crate) async fn insert_diary_entry_internal(
     if let Some(cid) = req.client_uuid.as_deref() {
         let existing = sqlx::query(
             entry_sql!(r#"
-            FROM diary_entries
+            , deleted_at FROM diary_entries
             WHERE client_uuid = ? AND user_id = ?
             "#),
         )
@@ -719,7 +749,18 @@ pub(crate) async fn insert_diary_entry_internal(
         .await?;
 
         if let Some(row) = existing {
-            return Ok((row_to_diary_dto(row), true));
+            let deleted = row.get::<Option<String>, _>("deleted_at").is_some();
+            let dto = row_to_diary_dto(row);
+            settle_replayed_reward(
+                pool,
+                user_id,
+                RewardKind::Meal,
+                &dto.id,
+                &dto.logged_date,
+                deleted,
+            )
+            .await?;
+            return Ok((dto, true));
         }
     }
 
@@ -815,7 +856,7 @@ pub(crate) async fn insert_quick_add_internal(
     if let Some(cid) = req.client_uuid.as_deref() {
         let existing = sqlx::query(
             entry_sql!(r#"
-            FROM diary_entries
+            , deleted_at FROM diary_entries
             WHERE client_uuid = ? AND user_id = ?
             "#),
         )
@@ -825,7 +866,18 @@ pub(crate) async fn insert_quick_add_internal(
         .await?;
 
         if let Some(row) = existing {
-            return Ok((row_to_diary_dto(row), true));
+            let deleted = row.get::<Option<String>, _>("deleted_at").is_some();
+            let dto = row_to_diary_dto(row);
+            settle_replayed_reward(
+                pool,
+                user_id,
+                RewardKind::Meal,
+                &dto.id,
+                &dto.logged_date,
+                deleted,
+            )
+            .await?;
+            return Ok((dto, true));
         }
     }
 
@@ -894,6 +946,23 @@ pub(crate) async fn insert_quick_add_internal(
     ))
 }
 
+/// A create retried after its insert committed: grants the entry's reward in case the first
+/// attempt failed before granting it (idempotent per entry). An entry deleted since keeps its
+/// reward reversed.
+async fn settle_replayed_reward(
+    pool: &SqlitePool,
+    user_id: &str,
+    kind: RewardKind,
+    entry_id: &str,
+    date: &str,
+    deleted: bool,
+) -> AppResult<()> {
+    if !deleted {
+        ledger::award(pool, user_id, kind, entry_id, date).await?;
+    }
+    Ok(())
+}
+
 fn validate_optional_nonneg(val: Option<f64>, field: &str) -> AppResult<f64> {
     let v = val.unwrap_or(0.0);
     if !v.is_finite() || v < 0.0 {
@@ -918,7 +987,8 @@ pub(crate) async fn insert_exercise_internal(
     if let Some(cid) = req.client_uuid.as_deref() {
         let existing = sqlx::query(
             r#"
-            SELECT id, client_uuid, logged_date, activity_name, met_value, duration_min, calories_burned
+            SELECT id, client_uuid, logged_date, activity_name, met_value, duration_min, calories_burned,
+                   deleted_at
             FROM exercise_entries
             WHERE client_uuid = ? AND user_id = ?
             "#,
@@ -929,18 +999,26 @@ pub(crate) async fn insert_exercise_internal(
         .await?;
 
         if let Some(r) = existing {
-            return Ok((
-                ExerciseEntryDto {
-                    id: r.get("id"),
-                    client_uuid: r.get("client_uuid"),
-                    logged_date: r.get("logged_date"),
-                    activity_name: r.get("activity_name"),
-                    met_value: r.get("met_value"),
-                    duration_min: r.get("duration_min"),
-                    calories_burned: r.get("calories_burned"),
-                },
-                true,
-            ));
+            let dto = ExerciseEntryDto {
+                id: r.get("id"),
+                client_uuid: r.get("client_uuid"),
+                logged_date: r.get("logged_date"),
+                activity_name: r.get("activity_name"),
+                met_value: r.get("met_value"),
+                duration_min: r.get("duration_min"),
+                calories_burned: r.get("calories_burned"),
+            };
+            let deleted = r.get::<Option<String>, _>("deleted_at").is_some();
+            settle_replayed_reward(
+                pool,
+                user_id,
+                RewardKind::Cardio,
+                &dto.id,
+                &dto.logged_date,
+                deleted,
+            )
+            .await?;
+            return Ok((dto, true));
         }
     }
 

@@ -4,16 +4,15 @@
 
 use axum::extract::State;
 use axum::Json;
-use chrono::Utc;
-use salo_core::RewardKind;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::routes::diary::{
-    evaluate_fuel_goal, insert_diary_entry_internal, insert_exercise_internal,
-    insert_quick_add_internal, patch_diary_entry_internal, reverse_entry_rewards,
-    CreateDiaryEntryRequest, CreateExerciseRequest, PatchDiaryEntryRequest, QuickAddDiaryRequest,
+    delete_diary_entry_internal, delete_exercise_entry_internal, evaluate_fuel_goal,
+    insert_diary_entry_internal, insert_exercise_internal, insert_quick_add_internal,
+    patch_diary_entry_internal, CreateDiaryEntryRequest, CreateExerciseRequest,
+    PatchDiaryEntryRequest, QuickAddDiaryRequest,
 };
 use crate::routes::foods::{update_custom_food_internal, CreateCustomFoodRequest};
 use crate::routes::hero::{
@@ -316,20 +315,12 @@ pub async fn sync_batch(
                     .map(|dto| fuel_dates.push(dto.logged_date)),
             ),
             SyncOperation::DeleteDiary { id } => {
-                let deleted: Vec<(String, String)> = sqlx::query_as(
-                    "UPDATE diary_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id, logged_date",
-                )
-                .bind(Utc::now().to_rfc3339())
-                .bind(&id)
-                .bind(&id)
-                .bind(&auth.user_id)
-                .fetch_all(&state.pool)
-                .await?;
-                fuel_dates.extend(deleted.iter().map(|(_, d)| d.clone()));
-                let ids: Vec<String> = deleted.into_iter().map(|(id, _)| id).collect();
-                reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Meal, &ids)
+                delete_diary_entry_internal(&state.pool, &auth.user_id, &id)
                     .await
-                    .map(|_| false)
+                    .map(|deleted| {
+                        fuel_dates.extend(deleted.into_iter().map(|e| e.logged_date));
+                        false
+                    })
             }
             SyncOperation::UpsertExercise(ex) => {
                 match insert_exercise_internal(&state.pool, &auth.user_id, ex).await {
@@ -353,20 +344,12 @@ pub async fn sync_batch(
                 }
             }
             SyncOperation::DeleteExercise { id } => {
-                let deleted: Vec<(String, String)> = sqlx::query_as(
-                    "UPDATE exercise_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id, logged_date",
-                )
-                .bind(Utc::now().to_rfc3339())
-                .bind(&id)
-                .bind(&id)
-                .bind(&auth.user_id)
-                .fetch_all(&state.pool)
-                .await?;
-                fuel_dates.extend(deleted.iter().map(|(_, d)| d.clone()));
-                let ids: Vec<String> = deleted.into_iter().map(|(id, _)| id).collect();
-                reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Cardio, &ids)
+                delete_exercise_entry_internal(&state.pool, &auth.user_id, &id)
                     .await
-                    .map(|_| false)
+                    .map(|deleted| {
+                        fuel_dates.extend(deleted.into_iter().map(|e| e.logged_date));
+                        false
+                    })
             }
             SyncOperation::LogWeight(w) => record_weight_internal(&state.pool, &auth.user_id, w)
                 .await
