@@ -122,6 +122,9 @@ CREATE TABLE IF NOT EXISTS weight_log_aliases (
 ALTER TABLE habits ADD COLUMN reset_frequency TEXT NOT NULL DEFAULT 'daily'
     CHECK (reset_frequency IN ('daily', 'weekly', 'monthly'));
 ALTER TABLE habits ADD COLUMN streak_protection INTEGER NOT NULL DEFAULT 0;
+-- The client's local date the habit was created on; NULL for habits made before 0.2.0, which
+-- fall back to the UTC date of `created_at`.
+ALTER TABLE habits ADD COLUMN start_date TEXT;
 
 CREATE TABLE IF NOT EXISTS habit_tags (
     habit_id TEXT NOT NULL REFERENCES habits(id) ON DELETE CASCADE,

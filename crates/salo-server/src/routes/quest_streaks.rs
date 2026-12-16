@@ -63,14 +63,14 @@ pub(crate) struct HabitProgress {
 }
 
 /// A habit's streak and current-period counts as of `date`. Periods run from the one holding
-/// the earlier of `created_date` and the first log to the one holding `date`. A finished period
+/// the earlier of `start_date` and the first log to the one holding `date`. A finished period
 /// succeeds or misses by polarity; the current one succeeds once it has an up that makes it a
 /// success, misses once a down makes it a failure, and is pending otherwise.
 pub(crate) fn habit_progress(
     polarity: HabitPolarity,
     freq: ResetFrequency,
     protection: bool,
-    created_date: &str,
+    start_date: &str,
     logs: &[DayLog],
     date: &str,
 ) -> HabitProgress {
@@ -87,7 +87,7 @@ pub(crate) fn habit_progress(
     }
     let (period_up, period_down) = by_period.get(&current).copied().unwrap_or_default();
 
-    let first = period_start(created_date, freq)
+    let first = period_start(start_date, freq)
         .into_iter()
         .chain(by_period.keys().next().cloned())
         .min();

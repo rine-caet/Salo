@@ -87,6 +87,8 @@ pub struct CreateHabitRequest {
     pub reset_frequency: Option<String>,
     pub streak_protection: Option<bool>,
     pub tag_ids: Option<Vec<String>>,
+    /// The client's local date; the habit's first period starts here (default: server date).
+    pub today: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +102,8 @@ pub struct UpdateHabitRequest {
     pub streak_protection: Option<bool>,
     /// Replaces the habit's tags; omitted leaves them unchanged.
     pub tag_ids: Option<Vec<String>>,
+    /// The client's local date, used only for the response's period and streak.
+    pub today: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -637,11 +641,15 @@ fn build_habit_dto(row: &SqliteRow, lookups: &HabitLookups, date: &str) -> Habit
     let freq = parse_reset_frequency(&freq_raw).unwrap_or(ResetFrequency::Daily);
     let streak_protection = row.get::<i64, _>("streak_protection") != 0;
     let created_at: String = row.get("created_at");
+    // Habits from before `start_date` existed start on their UTC creation date.
+    let start_date: Option<String> = row.get("start_date");
+    let start_date =
+        start_date.unwrap_or_else(|| created_at.get(..10).unwrap_or_default().to_string());
     let progress = habit_progress(
         HabitPolarity::parse(&polarity).unwrap_or(HabitPolarity::Both),
         freq,
         streak_protection,
-        created_at.get(..10).unwrap_or_default(),
+        &start_date,
         lookups.logs.get(&id).map(Vec::as_slice).unwrap_or_default(),
         date,
     );
@@ -779,7 +787,7 @@ pub(crate) async fn create_habit_internal(
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    let today = today_iso();
+    let today = resolve_today(req.today.as_deref())?;
 
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     if let Some(owner) = sqlx::query_scalar::<_, String>("SELECT user_id FROM habits WHERE id = ?")
@@ -797,8 +805,8 @@ pub(crate) async fn create_habit_internal(
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         r#"
-        INSERT INTO habits (id, user_id, title, notes, polarity, reset_frequency, streak_protection, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO habits (id, user_id, title, notes, polarity, reset_frequency, streak_protection, start_date, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -808,6 +816,7 @@ pub(crate) async fn create_habit_internal(
     .bind(polarity.as_str())
     .bind(reset_frequency_str(reset_frequency))
     .bind(i64::from(streak_protection))
+    .bind(&today)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -838,6 +847,7 @@ pub(crate) async fn update_habit_internal(
     id: &str,
     req: UpdateHabitRequest,
 ) -> AppResult<HabitDto> {
+    let today = resolve_today(req.today.as_deref())?;
     let reset_frequency = req
         .reset_frequency
         .as_deref()
@@ -904,7 +914,7 @@ pub(crate) async fn update_habit_internal(
     }
     tx.commit().await?;
 
-    load_habit_dto(pool, user_id, id, &today_iso()).await
+    load_habit_dto(pool, user_id, id, &today).await
 }
 
 /// `DELETE /api/v1/habits/{id}`
@@ -1887,13 +1897,14 @@ pub struct QuestsSnapshotResponse {
     pub upcoming_reminders: Vec<UpcomingReminderDto>,
 }
 
-/// `GET /api/v1/quests/snapshot` — single payload hydrating offline local-first state.
+/// `GET /api/v1/quests/snapshot?today=` — single payload hydrating offline local-first state.
 pub async fn get_quests_snapshot(
     State(state): State<AppState>,
     user: AuthUser,
+    Query(q): Query<TodayQuery>,
 ) -> AppResult<Json<QuestsSnapshotResponse>> {
+    let today = resolve_today(q.today.as_deref())?;
     ensure_default_tags(&state.pool, &user.user_id).await?;
-    let today = today_iso();
 
     let tag_rows = sqlx::query(
         "SELECT id, name, color_hex, created_at FROM user_tags WHERE user_id = ? ORDER BY name ASC",

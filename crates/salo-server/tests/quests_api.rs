@@ -252,6 +252,89 @@ async fn negative_habit_streak() {
     assert_eq!(sat["streak"], 0, "a down today breaks the streak at once");
 }
 
+/// Created at 09:00 local on the 16th at UTC+11: the stored UTC time is the evening before.
+#[tokio::test]
+async fn habit_starts_on_the_client_date() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let negative = create_habit(
+        &srv,
+        &tok,
+        json!({ "title": "No sugar", "polarity": "negative", "today": "2026-12-16" }),
+    )
+    .await;
+    let positive = create_habit(
+        &srv,
+        &tok,
+        json!({ "title": "Walk", "polarity": "positive", "streak_protection": true,
+                "today": "2026-12-16" }),
+    )
+    .await;
+    srv.sql_exec("UPDATE habits SET created_at = '2026-12-15T22:00:00+00:00'")
+        .await;
+    let (neg_id, pos_id) = (
+        negative["id"].as_str().unwrap(),
+        positive["id"].as_str().unwrap(),
+    );
+
+    let neg = habit_on(&srv, &tok, neg_id, "2026-12-16").await;
+    assert_eq!(neg["streak"], 0, "the first day is still pending: {neg}");
+
+    // Ups on the 16th and 17th, a real miss on the 18th, an up on the 19th: the one
+    // protection charge covers the real miss, not a day before the habit existed.
+    for date in ["2026-12-16", "2026-12-17", "2026-12-19"] {
+        score(&srv, &tok, pos_id, "up", date).await;
+    }
+    let pos = habit_on(&srv, &tok, pos_id, "2026-12-19").await;
+    assert_eq!(pos["streak"], 3, "{pos}");
+
+    // `today` on an update and on the snapshot picks the reported day.
+    let updated = srv
+        .json(
+            Method::PUT,
+            &format!("/api/v1/habits/{pos_id}"),
+            Some(&tok),
+            Some(json!({ "title": "Walk far", "today": "2026-12-19" })),
+        )
+        .await;
+    assert_eq!(updated["streak"], 3, "{updated}");
+    assert_eq!(updated["period_up"], 1);
+    let snapshot = srv
+        .json(
+            Method::GET,
+            "/api/v1/quests/snapshot?today=2026-12-19",
+            Some(&tok),
+            None,
+        )
+        .await;
+    let snap = snapshot["habits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["id"] == pos_id)
+        .unwrap();
+    assert_eq!(snap["streak"], 3, "{snap}");
+
+    // Offline sync carries `today` too.
+    let res = srv
+        .json(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&tok),
+            Some(json!({ "operations": [
+                { "op": "create_habit", "id": "h-offline", "title": "Stretch",
+                  "today": "2026-12-16" }
+            ]})),
+        )
+        .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    assert_eq!(
+        srv.sql_text("SELECT start_date FROM habits WHERE id = 'h-offline'")
+            .await,
+        "2026-12-16"
+    );
+}
+
 #[tokio::test]
 async fn recurrence_change_keeps_past() {
     let srv = TestServer::new().await;
