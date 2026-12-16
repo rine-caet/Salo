@@ -1,0 +1,275 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  clampExercise,
+  clampSet,
+  cleanName,
+  inEffect,
+  localWeightChanges,
+  MONDAY_FIRST,
+  planStatus,
+  previewFromRoutine,
+  resolvePlanLocal,
+  toggleWeekday,
+  WEEKDAY_LETTER,
+  WEEKDAY_NAME,
+  weekdayOf,
+  WORKOUT_LIMITS,
+} from './workout.ts';
+import type {
+  DayPlanDto,
+  RoutineDto,
+  RoutineExerciseDto,
+  SessionDto,
+  SessionExerciseDto,
+} from './types/workouts.ts';
+
+function rx(id: string, name: string, weight_kg: number, position: number): RoutineExerciseDto {
+  return { id, position, name, target_sets: 3, target_reps: 5, weight_kg, rest_sec: 120 };
+}
+
+function routine(
+  id: string,
+  sort_order: number,
+  history: { effective_from: string; value: number[] }[],
+  exercises: RoutineExerciseDto[] = [],
+): RoutineDto {
+  return {
+    id,
+    name: `Routine ${id}`,
+    weekdays: history.at(-1)?.value ?? [],
+    sort_order,
+    archived: false,
+    exercises,
+    schedule_history: history,
+    created_at: '2026-12-01T08:00:00Z',
+    updated_at: '2026-12-01T08:00:00Z',
+  };
+}
+
+function sessionWith(ex: SessionExerciseDto): SessionDto {
+  return {
+    id: 's1',
+    date: '2026-12-15',
+    routine_id: 'r1',
+    routine_name: 'Pull Day',
+    status: 'in_progress',
+    started_at: '2026-12-15T08:00:00Z',
+    completed_at: null,
+    exercises: [ex],
+  };
+}
+
+function sessionExercise(
+  source: string | null,
+  sets: [number, number][],
+): SessionExerciseDto {
+  return {
+    id: 'se1',
+    position: 0,
+    name: 'Deadlift',
+    target_sets: 3,
+    target_reps: 5,
+    weight_kg: 100,
+    rest_sec: 120,
+    source_routine_exercise_id: source,
+    sets: sets.map(([weight_kg, reps], i) => ({
+      id: `set${i}`,
+      set_index: i,
+      weight_kg,
+      reps,
+      logged_at: '2026-12-15T08:10:00Z',
+    })),
+  };
+}
+
+test('weekday_numbering', () => {
+  assert.equal(weekdayOf('2026-12-13'), 0);
+  assert.equal(weekdayOf('2026-12-15'), 2);
+  assert.equal(MONDAY_FIRST.map((d) => WEEKDAY_LETTER[d]).join(''), 'MTWTFSS');
+  assert.equal(WEEKDAY_NAME[0], 'Sunday');
+  assert.equal(WEEKDAY_NAME[6], 'Saturday');
+});
+
+test('toggle_weekday', () => {
+  assert.deepEqual(toggleWeekday([1, 3], 3), [1]);
+  assert.deepEqual(toggleWeekday([3], 0), [0, 3]);
+});
+
+test('in_effect_latest_not_after', () => {
+  const history = [
+    { effective_from: '2026-12-10', value: [2] },
+    { effective_from: '2026-12-01', value: [1] },
+  ];
+  assert.deepEqual(inEffect(history, '2026-12-09'), [1]);
+  assert.deepEqual(inEffect(history, '2026-12-10'), [2]);
+  assert.equal(inEffect(history, '2026-11-30'), undefined);
+});
+
+test('resolve_plan_local', () => {
+  const a = routine('A', 0, [{ effective_from: '2026-12-01', value: [2] }]);
+  const b = routine('B', 1, [{ effective_from: '2026-12-01', value: [2, 4] }]);
+  // Given out of order: resolution follows sort_order, as the server's does.
+  const routines = [b, a];
+
+  const tue = resolvePlanLocal('2026-12-15', routines, null);
+  assert.deepEqual(tue, {
+    date: '2026-12-15',
+    source: 'schedule',
+    kind: 'routine',
+    routine_id: 'A',
+    routine_name: 'Routine A',
+    swapped_with_date: null,
+    clash: true,
+  });
+
+  const thu = resolvePlanLocal('2026-12-17', routines, null);
+  assert.equal(thu.routine_id, 'B');
+  assert.equal(thu.clash, false);
+
+  assert.equal(resolvePlanLocal('2026-12-14', routines, null).kind, 'none');
+  assert.equal(resolvePlanLocal('2026-12-14', routines, null).source, 'none');
+  assert.equal(resolvePlanLocal('2026-11-24', routines, null).kind, 'none');
+
+  const rest = resolvePlanLocal('2026-12-15', routines, {
+    kind: 'rest',
+    routine_id: null,
+    swapped_with_date: null,
+  });
+  assert.equal(rest.source, 'override');
+  assert.equal(rest.kind, 'rest');
+  assert.equal(rest.routine_id, null);
+  assert.equal(rest.clash, false);
+
+  const swapped = resolvePlanLocal('2026-12-14', routines, {
+    kind: 'routine',
+    routine_id: 'B',
+    swapped_with_date: '2026-12-17',
+  });
+  assert.equal(swapped.routine_name, 'Routine B');
+  assert.equal(swapped.swapped_with_date, '2026-12-17');
+});
+
+test('preview_follows_routine', () => {
+  const r = routine('r1', 0, [{ effective_from: '2026-12-01', value: [2] }], [
+    rx('rx-dl', 'Deadlift', 100, 0),
+    rx('rx-row', 'Barbell row', 60, 1),
+  ]);
+  const cached: SessionExerciseDto[] = [
+    {
+      id: 'rx-dl',
+      position: 0,
+      name: 'Deadlift',
+      target_sets: 3,
+      target_reps: 5,
+      weight_kg: 102.5,
+      rest_sec: 120,
+      source_routine_exercise_id: 'rx-dl',
+      sets: [],
+    },
+  ];
+  const preview = previewFromRoutine(r, cached);
+  assert.deepEqual(
+    preview.map((e) => e.weight_kg),
+    [102.5, 60],
+  );
+  assert.deepEqual(
+    preview.map((e) => e.id),
+    ['rx-dl', 'rx-row'],
+  );
+  assert.deepEqual(
+    preview.map((e) => e.source_routine_exercise_id),
+    ['rx-dl', 'rx-row'],
+  );
+  assert.ok(preview.every((e) => Array.isArray(e.sets) && e.sets.length === 0));
+});
+
+test('local_weight_changes', () => {
+  const r = routine('r1', 0, [{ effective_from: '2026-12-01', value: [2] }], [
+    rx('rx-dl', 'Deadlift', 100, 0),
+  ]);
+  const moved = sessionWith(
+    sessionExercise('rx-dl', [
+      [100, 5],
+      [102.5, 5],
+    ]),
+  );
+  assert.deepEqual(localWeightChanges(moved, [r]), [
+    { routine_exercise_id: 'rx-dl', name: 'Deadlift', old_kg: 100, new_kg: 102.5 },
+  ]);
+
+  const same = sessionWith(sessionExercise('rx-dl', [[100, 5]]));
+  assert.deepEqual(localWeightChanges(same, [r]), []);
+
+  const none = sessionWith(sessionExercise('rx-dl', []));
+  assert.deepEqual(localWeightChanges(none, [r]), []);
+
+  const gone = sessionWith(sessionExercise('rx-gone', [[105, 5]]));
+  assert.deepEqual(localWeightChanges(gone, [r]), []);
+
+  const quick = sessionWith(sessionExercise(null, [[105, 5]]));
+  assert.deepEqual(localWeightChanges(quick, [r]), []);
+});
+
+test('limits_match_server', () => {
+  assert.deepEqual(WORKOUT_LIMITS, {
+    nameMax: 60,
+    setsMin: 1,
+    setsMax: 20,
+    targetRepsMin: 1,
+    targetRepsMax: 100,
+    weightMaxKg: 1000,
+    restMaxSec: 900,
+    setRepsMin: 1,
+    setRepsMax: 1000,
+  });
+});
+
+test('clamp_exercise', () => {
+  const base = { name: 'Deadlift', target_sets: 3, target_reps: 5, weight_kg: 100, rest_sec: 120 };
+  assert.equal(clampExercise({ ...base, name: '  ' }), null);
+  assert.equal(clampExercise({ ...base, name: 'x'.repeat(61) }), null);
+  assert.equal(clampExercise({ ...base, name: ` ${'x'.repeat(60)} ` })?.name, 'x'.repeat(60));
+  assert.deepEqual(
+    clampExercise({ name: ' Squat ', target_sets: 0, target_reps: 500, weight_kg: -5, rest_sec: 2000 }),
+    { name: 'Squat', target_sets: 1, target_reps: 100, weight_kg: 0, rest_sec: 900 },
+  );
+  assert.equal(clampExercise({ ...base, weight_kg: Number.NaN }), null);
+  // The server reads sets, reps and rest as integers.
+  assert.deepEqual(clampExercise({ ...base, target_sets: 2.6, target_reps: 4.4, rest_sec: 89.5 }), {
+    ...base,
+    target_sets: 3,
+    target_reps: 4,
+    rest_sec: 90,
+  });
+});
+
+test('clean_name', () => {
+  assert.equal(cleanName(' Pull '), 'Pull');
+  assert.equal(cleanName(''), null);
+  assert.equal(cleanName('x'.repeat(61)), null);
+});
+
+test('clamp_set', () => {
+  assert.deepEqual(clampSet(102.5, 5), { weight_kg: 102.5, reps: 5 });
+  assert.deepEqual(clampSet(-1, 0), { weight_kg: 0, reps: 1 });
+  assert.deepEqual(clampSet(2000, 5000), { weight_kg: 1000, reps: 1000 });
+  assert.deepEqual(clampSet(60, 7.6), { weight_kg: 60, reps: 8 });
+  assert.equal(clampSet(Number.NaN, 5), null);
+  assert.equal(clampSet(60, Number.POSITIVE_INFINITY), null);
+});
+
+test('plan_status', () => {
+  const plan = (kind: DayPlanDto['kind']): DayPlanDto => ({
+    date: '2026-12-15',
+    source: kind === 'none' ? 'none' : 'schedule',
+    kind,
+    routine_id: kind === 'routine' ? 'r1' : null,
+    routine_name: kind === 'routine' ? 'Pull Day' : null,
+    swapped_with_date: null,
+    clash: false,
+  });
+  assert.equal(planStatus(plan('routine')), 'scheduled');
+  assert.equal(planStatus(plan('rest')), 'rest');
+  assert.equal(planStatus(plan('none')), 'none');
+});
