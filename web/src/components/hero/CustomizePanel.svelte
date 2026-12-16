@@ -1,8 +1,9 @@
 <script lang="ts">
   // Hero › Customize: the look as a draft. Nothing is written until "Save appearance"; the
-  // diorama follows the draft as it changes.
+  // diorama follows the draft as it changes, unless saved hero art covers it ("Art active").
   import { HAIR_COLORS, HAIR_STYLES, SKIN_TONES } from '../../lib/pixelHero';
   import { salo } from '../../lib/state.svelte';
+  import { heroStore } from '../../lib/stores/hero.svelte';
   import type { PixelShopItem } from '../../lib/types';
   import type { HeroDraft } from '../../lib/types/hero';
 
@@ -20,6 +21,9 @@
   type Option = { id: string | null; label: string };
 
   const NAME_MAX = 40;
+
+  // Saved hero art shows instead of the look until "Use composed hero" clears it.
+  const artActive = $derived(Boolean(salo.heroProfile?.custom_pixel_grid));
 
   // Free items and the ones bought in the shop; the starting tunic counts even on an old cache.
   const unlocked = $derived(new Set(salo.heroProfile?.unlocked_items ?? ['adventurer_tunic']));
@@ -63,6 +67,19 @@
 </script>
 
 <div class="customize">
+  {#if artActive}
+    <div class="row art">
+      <span class="art-chip">Art active</span>
+      <button
+        type="button"
+        class="salo-btn-secondary pill"
+        onclick={() => heroStore.useComposedHero()}
+      >
+        Use composed hero
+      </button>
+    </div>
+  {/if}
+
   <div class="row">
     <label class="salo-label" for="hero-name">Hero name</label>
     <input
@@ -158,6 +175,24 @@
 
   .row + .row {
     border-top: 1px solid var(--hair);
+  }
+
+  /* Saved hero art covers the look: a calm teal status chip and the one way back. */
+  .art {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .art-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--teal-soft);
+    color: var(--teal-ink);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .swatches,

@@ -2,7 +2,7 @@
   // The Hero tab (spec §12). Left: the hero card and the weekly boss. Right: Customize, Gear Shop
   // and Painter, whose drafts the diorama follows as they change.
   import { untrack } from 'svelte';
-  import { createDefaultTapestry, DEFAULT_HERO_NAME, draftFromHero, mergeDraft } from '../../lib/hero';
+  import { createDefaultTapestry, DEFAULT_HERO_NAME, draftFromHero, syncStudio } from '../../lib/hero';
   import {
     cloneGrid,
     composeHeroGrid16,
@@ -40,6 +40,9 @@
   let painterCanvas = $state<Canvas>('hero');
   let painterGrid = $state<PixelGrid16>(createEmptyGrid(16));
   let tapestryDraft = $state<PixelGrid>(createDefaultTapestry());
+  // True once the owner has drawn on that canvas and not saved it (see `syncStudio`).
+  let painterDirty = false;
+  let tapestryDirty = false;
 
   /** Saved hero art, when it is a usable 16×16 grid (PixelAvatar's rule); normalised. */
   function savedArt(p: HeroProfileDto | null): PixelGrid16 | null {
@@ -53,12 +56,12 @@
     return Array.isArray(grid) ? cloneGrid(grid, 12) : createDefaultTapestry();
   }
 
-  // What the diorama shows: the draft being worked on, else the saved hero.
+  // What the diorama shows: the canvas being painted, else the saved hero. Saved art covers the
+  // look, as everywhere else in the app (PixelAvatar); Customize says so with its "Art active" chip.
   const savedHeroArt = $derived(savedArt(salo.heroProfile));
   const previewHero = $derived.by((): PixelGrid => {
     if (sub === 'painter' && painterCanvas === 'hero') return painterGrid;
-    if (sub !== 'customize' && savedHeroArt) return savedHeroArt;
-    return composeHeroGrid16(draft);
+    return savedHeroArt ?? composeHeroGrid16(draft);
   });
   const previewPet = $derived<PixelGrid | null>(getPetSprite(draft.pet));
   const previewTapestry = $derived<PixelGrid>(
@@ -68,31 +71,30 @@
   );
 
   // Drafts follow the saved hero whenever its `updated_at` moves (a save here, a shop purchase, a
-  // sync from another device). Each draft takes only what changed in its own source, so saving
-  // one canvas or the look never wipes unsaved work in another.
+  // sync from another device). `syncStudio` decides what each draft takes: the look only the
+  // fields that changed, and each canvas the saved grid until the owner draws on it.
   let seenAt: string | undefined;
   let seenLook: HeroDraft | null = null;
-  let seenArt = '';
-  let seenTapestry = '';
 
   function syncDrafts(p: HeroProfileDto) {
-    const first = seenLook === null;
     const look = draftFromHero(p);
-    draft = mergeDraft(draft, seenLook, look);
-    seenLook = look;
-
-    // The painter starts from the saved art (else the composed hero) and then follows only newly
-    // saved art. Going back to the composed hero keeps the painting, so it can be saved again.
-    const art = savedArt(p);
-    const artKey = art ? JSON.stringify(art) : '';
-    if (first) painterGrid = art ?? composeHeroGrid16(look);
-    else if (art && artKey !== seenArt) painterGrid = art;
-    seenArt = artKey;
-
-    const tapestry = savedTapestry(p);
-    const tapestryKey = JSON.stringify(tapestry);
-    if (tapestryKey !== seenTapestry) tapestryDraft = tapestry;
-    seenTapestry = tapestryKey;
+    const next = syncStudio(
+      seenLook && {
+        draft,
+        seenLook,
+        painter: painterGrid,
+        painterDirty,
+        tapestry: tapestryDraft,
+        tapestryDirty,
+      },
+      { look, art: savedArt(p), composed: composeHeroGrid16(look), tapestry: savedTapestry(p) },
+    );
+    draft = next.draft;
+    seenLook = next.seenLook;
+    painterGrid = next.painter;
+    painterDirty = next.painterDirty;
+    tapestryDraft = next.tapestry;
+    tapestryDirty = next.tapestryDirty;
   }
 
   // `.pre`: the first sync runs before the first paint, so the diorama never shows the defaults.
@@ -103,14 +105,12 @@
     untrack(() => syncDrafts(p));
   });
 
+  /** Saves the look only. Saved hero art is never touched here; "Use composed hero" clears it. */
   function saveAppearance() {
-    const p = salo.heroProfile;
-    if (!p) return;
+    if (!salo.heroProfile) return;
     salo.updateHeroAvatarLocal({
       ...draft,
       hero_name: draft.hero_name.trim() || DEFAULT_HERO_NAME,
-      // Saved hero art would cover the new look, so saving the look shows it.
-      ...(p.custom_pixel_grid ? { custom_pixel_grid: null } : {}),
     });
     salo.toast('Appearance saved');
   }
@@ -187,9 +187,15 @@
             canvas={painterCanvas}
             onCanvas={(c) => (painterCanvas = c)}
             heroGrid={painterGrid}
-            onHeroGrid={(g) => (painterGrid = g)}
+            onHeroGrid={(g) => {
+              painterGrid = g;
+              painterDirty = true;
+            }}
             tapestry={tapestryDraft}
-            onTapestry={(g) => (tapestryDraft = g)}
+            onTapestry={(g) => {
+              tapestryDraft = g;
+              tapestryDirty = true;
+            }}
             {draft}
           />
         {/if}

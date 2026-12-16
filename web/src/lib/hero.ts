@@ -252,6 +252,90 @@ export function mergeDraft(draft: HeroDraft, seen: HeroDraft | null, saved: Hero
   return out;
 }
 
+// --- Studio drafts ------------------------------------------------------------------------
+
+/** The Hero tab's working copies: the look, the hero painter and the tapestry painter. */
+export interface StudioDrafts {
+  draft: HeroDraft;
+  /** The saved look the draft last took fields from (for `mergeDraft`). */
+  seenLook: HeroDraft;
+  painter: PixelGrid;
+  /** True once the owner has drawn on the hero canvas and not saved it. */
+  painterDirty: boolean;
+  tapestry: PixelGrid;
+  tapestryDirty: boolean;
+}
+
+/** The saved hero, as the studio needs it. Grids arrive normalised. */
+export interface SavedStudio {
+  look: HeroDraft;
+  /** Saved hero art, or null when the composed hero shows. */
+  art: PixelGrid | null;
+  /** The sprite composed from `look`. */
+  composed: PixelGrid;
+  /** The saved tapestry, or the preset when none was saved. */
+  tapestry: PixelGrid;
+}
+
+function sameGrid(a: PixelGrid, b: PixelGrid): boolean {
+  return (
+    a.length === b.length &&
+    a.every((row, y) => row.length === b[y]?.length && row.every((cell, x) => cell === b[y][x]))
+  );
+}
+
+/**
+ * A painter draft against what is saved. Clean, it shows the saved grid, so it never goes stale.
+ * Drawn on, it keeps the owner's work until that work is what is saved.
+ */
+function follow(
+  draft: PixelGrid,
+  dirty: boolean,
+  saved: PixelGrid,
+  savedAsDrawn: PixelGrid | null,
+): { grid: PixelGrid; dirty: boolean } {
+  if (!dirty) return { grid: saved, dirty: false };
+  if (savedAsDrawn && sameGrid(savedAsDrawn, draft)) return { grid: draft, dirty: false };
+  return { grid: draft, dirty: true };
+}
+
+/**
+ * Brings the studio drafts up to date with the saved hero (`prev` null is the first sync). The
+ * look takes only the fields that changed (`mergeDraft`). The hero painter shows the saved art,
+ * else the composed hero, until the owner draws; the tapestry painter likewise.
+ */
+export function syncStudio(prev: StudioDrafts | null, saved: SavedStudio): StudioDrafts {
+  const hero = saved.art ?? saved.composed;
+  if (!prev) {
+    return {
+      draft: { ...saved.look },
+      seenLook: saved.look,
+      painter: hero,
+      painterDirty: false,
+      tapestry: saved.tapestry,
+      tapestryDirty: false,
+    };
+  }
+  const painter = follow(prev.painter, prev.painterDirty, hero, saved.art);
+  const tapestry = follow(prev.tapestry, prev.tapestryDirty, saved.tapestry, saved.tapestry);
+  return {
+    draft: mergeDraft(prev.draft, prev.seenLook, saved.look),
+    seenLook: saved.look,
+    painter: painter.grid,
+    painterDirty: painter.dirty,
+    tapestry: tapestry.grid,
+    tapestryDirty: tapestry.dirty,
+  };
+}
+
+/**
+ * The avatar patch that puts saved hero art back exactly as it was: a deep copy, so nothing that
+ * changes the profile or the painter later can reach it. Used by the Undo of "Use composed hero".
+ */
+export function restoreArt(grid: PixelGrid): { custom_pixel_grid: PixelGrid } {
+  return { custom_pixel_grid: JSON.parse(JSON.stringify(grid)) as PixelGrid };
+}
+
 // --- Tapestry -----------------------------------------------------------------------------
 
 export function createEmptyTapestry(): PixelGrid {

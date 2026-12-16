@@ -10,6 +10,7 @@ import {
   normalizeNote,
   overlayRecap,
   pendingAfterSync,
+  restoreArt,
   restorePending,
   withHearth,
 } from '../hero';
@@ -169,6 +170,21 @@ class HeroStore {
     void salo.persistQuestsSnapshotLocal();
     void salo.commitMutation('update_tapestry', { grid });
     salo.toast('Tapestry saved');
+  }
+
+  /**
+   * Clears the saved hero art so the composed look shows. This is the only way the art is
+   * cleared; the toast's Undo puts back exactly the grid that was saved (offline-first, like the
+   * clear itself).
+   */
+  useComposedHero(): void {
+    const art = salo.heroProfile?.custom_pixel_grid;
+    if (!art) return;
+    const restore = restoreArt(art);
+    salo.updateHeroAvatarLocal({ custom_pixel_grid: null });
+    salo.toast('Composed hero showing', {
+      undo: () => salo.updateHeroAvatarLocal(restoreArt(restore.custom_pixel_grid)),
+    });
   }
 
   /** The shop is online-only: the coin balance is server-authoritative. */

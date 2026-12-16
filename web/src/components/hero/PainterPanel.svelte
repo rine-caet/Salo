@@ -47,11 +47,6 @@
     salo.updateHeroAvatarLocal({ custom_pixel_grid: cloneGrid(heroGrid, 16) });
     salo.toast('Hero art saved');
   }
-
-  function useComposedHero() {
-    salo.updateHeroAvatarLocal({ custom_pixel_grid: null });
-    salo.toast('Showing your composed hero');
-  }
 </script>
 
 <div class="painter-panel">
@@ -74,7 +69,11 @@
       onClear={() => onHeroGrid(createEmptyGrid(16))}
     />
     {#if hasCustomArt}
-      <button type="button" class="salo-btn-secondary act" onclick={useComposedHero}>
+      <button
+        type="button"
+        class="salo-btn-secondary act"
+        onclick={() => heroStore.useComposedHero()}
+      >
         Use composed hero
       </button>
     {/if}

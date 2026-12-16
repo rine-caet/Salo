@@ -22,7 +22,9 @@ import {
   pendingAfterSync,
   recapGlows,
   recapPath,
+  restoreArt,
   restorePending,
+  syncStudio,
   withHearth,
   workoutLabel,
 } from './hero.ts';
@@ -292,4 +294,82 @@ test('restore_pending_checks_and_merges', () => {
     ),
     { '2026-12-16': { hearth: true, note: 'new' }, '2026-12-17': { note: null } },
   );
+});
+
+// A 2x2 stand-in for a sprite: the sync rules do not depend on the size.
+const g = (c: string | null) => [[c, null], [null, c]];
+
+test('studio_painter_follows_the_saved_hero_until_drawn', () => {
+  const tap = g('#5c4033');
+  const withHat = { ...SAVED, hat: 'salakot' };
+
+  // First sync with no art: the painter shows the composed hero, clean.
+  let s = syncStudio(null, { look: SAVED, art: null, composed: g('#aaaaaa'), tapestry: tap });
+  assert.deepEqual(s.draft, SAVED);
+  assert.deepEqual(s.painter, g('#aaaaaa'));
+  assert.equal(s.painterDirty, false);
+
+  // A saved look change (Save appearance, a shop equip or buy) while clean: the painter follows,
+  // so "Save hero art" can never store the old sprite.
+  s = syncStudio(s, { look: withHat, art: null, composed: g('#bbbbbb'), tapestry: tap });
+  assert.deepEqual(s.painter, g('#bbbbbb'));
+  assert.equal(s.draft.hat, 'salakot');
+
+  // The owner draws: their drawing stays through a later look change.
+  s = { ...s, painter: g('#ff0000'), painterDirty: true };
+  s = syncStudio(s, { look: SAVED, art: null, composed: g('#aaaaaa'), tapestry: tap });
+  assert.deepEqual(s.painter, g('#ff0000'));
+  assert.equal(s.painterDirty, true);
+
+  // The drawing is saved as art: it is clean again and stays on the canvas.
+  s = syncStudio(s, { look: SAVED, art: g('#ff0000'), composed: g('#aaaaaa'), tapestry: tap });
+  assert.deepEqual(s.painter, g('#ff0000'));
+  assert.equal(s.painterDirty, false);
+
+  // Art saved on another device while clean: the painter shows it.
+  s = syncStudio(s, { look: SAVED, art: g('#00ff00'), composed: g('#aaaaaa'), tapestry: tap });
+  assert.deepEqual(s.painter, g('#00ff00'));
+
+  // "Use composed hero" while clean: the composed hero shows again.
+  s = syncStudio(s, { look: SAVED, art: null, composed: g('#aaaaaa'), tapestry: tap });
+  assert.deepEqual(s.painter, g('#aaaaaa'));
+
+  // Saved art at the first sync is what the painter opens with.
+  const fresh = syncStudio(null, { look: SAVED, art: g('#123456'), composed: g('#aaaaaa'), tapestry: tap });
+  assert.deepEqual(fresh.painter, g('#123456'));
+});
+
+test('studio_tapestry_follows_saves_until_drawn', () => {
+  const base = { look: SAVED, art: null, composed: g('#aaaaaa') };
+  let s = syncStudio(null, { ...base, tapestry: g('#5c4033') });
+  assert.deepEqual(s.tapestry, g('#5c4033'));
+  assert.equal(s.tapestryDirty, false);
+
+  // Saved elsewhere while clean: follow it.
+  s = syncStudio(s, { ...base, tapestry: g('#d99643') });
+  assert.deepEqual(s.tapestry, g('#d99643'));
+
+  // Unsaved strokes are kept when another save lands, and the look still merges.
+  s = { ...s, tapestry: g('#6b8e5b'), tapestryDirty: true, draft: { ...s.draft, pet: null } };
+  s = syncStudio(s, { ...base, look: { ...SAVED, hat: 'salakot' }, tapestry: g('#c45d4b') });
+  assert.deepEqual(s.tapestry, g('#6b8e5b'));
+  assert.equal(s.tapestryDirty, true);
+  assert.equal(s.draft.pet, null);
+  assert.equal(s.draft.hat, 'salakot');
+
+  // Once the strokes are what is saved, the draft is clean again.
+  s = syncStudio(s, { ...base, tapestry: g('#6b8e5b') });
+  assert.equal(s.tapestryDirty, false);
+});
+
+test('restore_art_is_an_exact_copy', () => {
+  // Exactly what was saved, odd cells included, and not shared with the profile.
+  const art = [['#aabbcc', null], ['#112233']];
+  const patch = restoreArt(art);
+  assert.deepEqual(patch, { custom_pixel_grid: [['#aabbcc', null], ['#112233']] });
+  // Not shared: a later edit on either side cannot reach the other.
+  patch.custom_pixel_grid[0][0] = '#000000';
+  art[1][0] = '#ffffff';
+  assert.equal(art[0][0], '#aabbcc');
+  assert.equal(patch.custom_pixel_grid[1][0], '#112233');
 });
