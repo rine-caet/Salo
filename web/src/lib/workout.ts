@@ -6,6 +6,7 @@ import type {
   DayStatus,
   LocalOverride,
   RoutineDto,
+  RoutineExerciseInput,
   SessionDto,
   SessionExerciseDto,
   WeightChangeDto,
@@ -372,4 +373,87 @@ export function restoreRest(saved: unknown, nowMs: number): RestTimer | null {
 /** The exercise's own rest, else the user's default. */
 export function restDuration(ex: SessionExerciseDto | undefined, defaultRestSec: number): number {
   return ex && ex.rest_sec > 0 ? ex.rest_sec : defaultRestSec;
+}
+
+// --- Routines ----------------------------------------------------------------------
+
+/** The weekly default, Monday first: each day's first routine in list order, or null (rest). */
+export function weekStrip(routines: RoutineDto[]): { weekday: number; routineName: string | null }[] {
+  const ordered = sortRoutines(routines.filter((r) => !r.archived));
+  return MONDAY_FIRST.map((weekday) => ({
+    weekday,
+    routineName: ordered.find((r) => r.weekdays.includes(weekday))?.name ?? null,
+  }));
+}
+
+/** A chosen weekday another routine also claims, and who trains that day (the first in order). */
+export interface Clash {
+  weekday: number;
+  others: string[];
+  winner: string;
+}
+
+/**
+ * The clashes of a routine being edited (`editingId`, or null for a new one, which sorts last)
+ * with the other active routines, Monday first. `name` is the edited routine's name as typed.
+ */
+export function clashWeekdays(
+  routines: RoutineDto[],
+  editingId: string | null,
+  name: string,
+  weekdays: number[],
+): Clash[] {
+  const ordered = sortRoutines(routines.filter((r) => !r.archived));
+  const self = editingId === null ? -1 : ordered.findIndex((r) => r.id === editingId);
+  const out: Clash[] = [];
+  for (const weekday of MONDAY_FIRST) {
+    if (!weekdays.includes(weekday)) continue;
+    const claims = ordered
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.id !== editingId && r.weekdays.includes(weekday));
+    if (claims.length === 0) continue;
+    out.push({
+      weekday,
+      others: claims.map(({ r }) => r.name),
+      winner: self >= 0 && self < claims[0].i ? name : claims[0].r.name,
+    });
+  }
+  return out;
+}
+
+/** A copy with the item at `from` moved to `to`; unchanged when either is out of range. */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list];
+  const inRange = (i: number) => Number.isInteger(i) && i >= 0 && i < list.length;
+  if (!inRange(from) || !inRange(to)) return next;
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
+/** Only the fields of an edited routine that differ from the saved one (an update sends these). */
+export function routinePatch(
+  routine: RoutineDto,
+  draft: { name: string; weekdays: number[]; exercises: RoutineExerciseInput[] },
+): { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] } {
+  const patch: { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] } = {};
+  if (draft.name !== routine.name) patch.name = draft.name;
+  const days = (d: number[]) => [...new Set(d)].sort((a, b) => a - b).join(',');
+  if (days(draft.weekdays) !== days(routine.weekdays)) patch.weekdays = draft.weekdays;
+  const saved = [...routine.exercises].sort((a, b) => a.position - b.position);
+  const same =
+    saved.length === draft.exercises.length &&
+    saved.every((s, i) => {
+      const d = draft.exercises[i];
+      return (
+        s.id === d.id &&
+        s.name === d.name &&
+        s.target_sets === d.target_sets &&
+        s.target_reps === d.target_reps &&
+        s.weight_kg === d.weight_kg &&
+        s.rest_sec === d.rest_sec
+      );
+    });
+  if (!same) patch.exercises = draft.exercises;
+  return patch;
 }

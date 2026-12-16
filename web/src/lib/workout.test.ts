@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   clampExercise,
   clampSet,
+  clashWeekdays,
   cleanName,
   completionAction,
   formatClock,
@@ -12,6 +13,7 @@ import {
   loadValue,
   localWeightChanges,
   MONDAY_FIRST,
+  moveItem,
   nextFocusIndex,
   nextSetDefaults,
   overrideLabel,
@@ -23,6 +25,7 @@ import {
   restDuration,
   restoreRest,
   restRemainingSec,
+  routinePatch,
   shortDate,
   statusLabel,
   stepWeightKg,
@@ -30,6 +33,7 @@ import {
   WEEKDAY_LETTER,
   WEEKDAY_NAME,
   weekdayOf,
+  weekStrip,
   WORKOUT_LIMITS,
 } from './workout.ts';
 import type {
@@ -445,4 +449,95 @@ test('rest_duration', () => {
   assert.equal(restDuration({ ...sessionExercise(null, []), rest_sec: 120 }, 90), 120);
   assert.equal(restDuration({ ...sessionExercise(null, []), rest_sec: 0 }, 90), 90);
   assert.equal(restDuration(undefined, 90), 90);
+});
+
+// --- Routines ----------------------------------------------------------------------
+
+function named(
+  id: string,
+  name: string,
+  sortOrder: number,
+  weekdays: number[],
+  exercises: RoutineExerciseDto[] = [],
+): RoutineDto {
+  return { ...routine(id, sortOrder, [{ effective_from: '2026-12-01', value: weekdays }], exercises), name };
+}
+
+const pushDay = named('rA', 'Push Day', 0, [2]);
+const pullDay = named('rB', 'Pull Day', 1, [2, 4]);
+
+test('week_strip', () => {
+  const strip = weekStrip([pushDay, pullDay]);
+  assert.equal(strip.length, 7);
+  assert.deepEqual(strip[0], { weekday: 1, routineName: null });
+  assert.deepEqual(strip[1], { weekday: 2, routineName: 'Push Day' });
+  assert.deepEqual(strip[3], { weekday: 4, routineName: 'Pull Day' });
+  assert.deepEqual(
+    strip.map((d) => d.weekday),
+    [...MONDAY_FIRST],
+  );
+  // The list order decides, not the array order; an archived routine claims nothing.
+  assert.deepEqual(weekStrip([pullDay, pushDay]), strip);
+  assert.equal(weekStrip([{ ...pushDay, archived: true }])[1].routineName, null);
+});
+
+test('clash_weekdays', () => {
+  assert.deepEqual(clashWeekdays([pushDay, pullDay], pullDay.id, 'Pull Day', [2, 4]), [
+    { weekday: 2, others: ['Push Day'], winner: 'Push Day' },
+  ]);
+  assert.deepEqual(clashWeekdays([pushDay, pullDay], null, 'New', [4]), [
+    { weekday: 4, others: ['Pull Day'], winner: 'Pull Day' },
+  ]);
+  assert.deepEqual(clashWeekdays([pushDay], pushDay.id, 'Push Day', [2]), []);
+  // The edited routine wins where it comes first, under the name in the form.
+  assert.deepEqual(clashWeekdays([pushDay, pullDay], pushDay.id, 'Push Day v2', [2, 4]), [
+    { weekday: 2, others: ['Pull Day'], winner: 'Push Day v2' },
+    { weekday: 4, others: ['Pull Day'], winner: 'Push Day v2' },
+  ]);
+  // Monday first; every other claimant, in list order.
+  const legs = named('rC', 'Legs', 2, [0, 2]);
+  assert.deepEqual(clashWeekdays([legs, pullDay, pushDay], null, 'New', [0, 2, 2]), [
+    { weekday: 2, others: ['Push Day', 'Pull Day', 'Legs'], winner: 'Push Day' },
+    { weekday: 0, others: ['Legs'], winner: 'Legs' },
+  ]);
+  assert.deepEqual(clashWeekdays([{ ...pushDay, archived: true }], null, 'New', [2]), []);
+});
+
+test('move_item', () => {
+  assert.deepEqual(moveItem(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
+  assert.deepEqual(moveItem(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
+  const list = ['a', 'b', 'c'];
+  assert.deepEqual(moveItem(list, 1, 2), ['a', 'c', 'b']);
+  assert.deepEqual(moveItem(list, 1, 1), ['a', 'b', 'c']);
+  // Out of range: unchanged. The input is never mutated.
+  assert.deepEqual(moveItem(list, 0, 3), ['a', 'b', 'c']);
+  assert.deepEqual(moveItem(list, -1, 0), ['a', 'b', 'c']);
+  assert.deepEqual(list, ['a', 'b', 'c']);
+});
+
+test('routine_patch', () => {
+  const r = named('rA', 'Push Day', 0, [2, 5], [rx('x1', 'Bench', 80, 0), rx('x2', 'Dips', 0, 1)]);
+  const inputs = r.exercises.map(({ id, name, target_sets, target_reps, weight_kg, rest_sec }) => ({
+    id,
+    name,
+    target_sets,
+    target_reps,
+    weight_kg,
+    rest_sec,
+  }));
+  const draft = { name: 'Push Day', weekdays: [5, 2], exercises: inputs };
+  assert.deepEqual(routinePatch(r, draft), {});
+  // Compared in position order, whatever order the routine lists them in.
+  assert.deepEqual(routinePatch({ ...r, exercises: [r.exercises[1], r.exercises[0]] }, draft), {});
+  assert.deepEqual(routinePatch(r, { ...draft, name: 'Push' }), { name: 'Push' });
+  assert.deepEqual(routinePatch(r, { ...draft, weekdays: [2] }), { weekdays: [2] });
+  const swapped = [inputs[1], inputs[0]];
+  assert.deepEqual(routinePatch(r, { ...draft, exercises: swapped }), { exercises: swapped });
+  const heavier = [{ ...inputs[0], weight_kg: 82.5 }, inputs[1]];
+  assert.deepEqual(routinePatch(r, { ...draft, exercises: heavier }), { exercises: heavier });
+  const fewer = [inputs[0]];
+  assert.deepEqual(routinePatch(r, { ...draft, name: 'Push', exercises: fewer }), {
+    name: 'Push',
+    exercises: fewer,
+  });
 });
