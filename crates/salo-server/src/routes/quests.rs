@@ -667,7 +667,8 @@ async fn load_habit_dto(
     Ok(build_habit_dto(&row, &lookups, date))
 }
 
-/// Replaces a habit's tags. Every id must be one of the user's tags.
+/// Replaces a habit's tags. Ids that are not the user's tags are skipped, as for task tags,
+/// so an offline change still lands when one of its tags was deleted on another device.
 async fn replace_habit_tags(
     conn: &mut SqliteConnection,
     user_id: &str,
@@ -681,14 +682,11 @@ async fn replace_habit_tags(
             .await?
             .into_iter()
             .collect();
-    if let Some(unknown) = tag_ids.iter().find(|t| !user_tags.contains(*t)) {
-        return Err(AppError::BadRequest(format!("unknown tag '{unknown}'")));
-    }
     sqlx::query("DELETE FROM habit_tags WHERE habit_id = ?")
         .bind(habit_id)
         .execute(&mut *conn)
         .await?;
-    for tag_id in tag_ids {
+    for tag_id in tag_ids.iter().filter(|t| user_tags.contains(*t)) {
         sqlx::query("INSERT OR IGNORE INTO habit_tags (habit_id, tag_id) VALUES (?, ?)")
             .bind(habit_id)
             .bind(tag_id)
@@ -1476,8 +1474,15 @@ pub(crate) async fn update_task_internal(
         Some(_) => None,
         None => existing.get("due_date"),
     };
+    let is_daily = existing.get::<String, _>("kind") == "daily";
     let current_json: Option<String> = existing.get("recurrence_json");
     let recurrence_json: Option<String> = match req.recurrence {
+        // Past days keep their schedule, so a daily's rule can change but never be removed.
+        Some(None) if is_daily => {
+            return Err(AppError::BadRequest(
+                "a daily needs a repeat rule".to_string(),
+            ));
+        }
         Some(rule) => {
             let rule_json = rule
                 .as_ref()
@@ -1487,17 +1492,9 @@ pub(crate) async fn update_task_internal(
             let current = current_json
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<RecurrenceRule>(raw).ok());
-            let kind: String = existing.get("kind");
-            if kind == "daily" && rule != current {
-                match &rule_json {
-                    Some(json) => record_recurrence(&mut tx, id, &today, json).await?,
-                    // A daily without a rule has no history and is never due, as in 0.1.x.
-                    None => {
-                        sqlx::query("DELETE FROM task_recurrence_history WHERE task_id = ?")
-                            .bind(id)
-                            .execute(&mut *tx)
-                            .await?;
-                    }
+            if is_daily && rule != current {
+                if let Some(json) = &rule_json {
+                    record_recurrence(&mut tx, id, &today, json).await?;
                 }
             }
             rule_json

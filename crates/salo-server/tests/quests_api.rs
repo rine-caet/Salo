@@ -153,7 +153,7 @@ async fn habit_fields_tags_and_period_counts() {
         "last week counts; this week is pending"
     );
 
-    // Omitting tag_ids keeps the tags; an unknown tag or reset frequency is rejected.
+    // Omitting tag_ids keeps the tags; tag_ids replaces them, skipping unknown ids.
     let renamed = srv
         .json(
             Method::PUT,
@@ -164,16 +164,17 @@ async fn habit_fields_tags_and_period_counts() {
         .await;
     assert_eq!(renamed["tags"][0]["name"], "health");
     assert_eq!(renamed["streak_protection"], true);
-    let (status, body) = srv
-        .req(
+    let home = tag_id(&srv, &tok, "home").await;
+    let retagged = srv
+        .json(
             Method::PUT,
             &format!("/api/v1/habits/{id}"),
             Some(&tok),
-            Some(json!({ "tag_ids": ["no-such-tag"] })),
+            Some(json!({ "tag_ids": [home, "no-such-tag"] })),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body["error"].as_str().unwrap().contains("unknown tag"));
+    assert_eq!(retagged["tags"].as_array().unwrap().len(), 1);
+    assert_eq!(retagged["tags"][0]["name"], "home");
     let (status, _) = srv
         .req(
             Method::POST,
@@ -183,6 +184,49 @@ async fn habit_fields_tags_and_period_counts() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn habit_tags_skip_unknown_and_foreign_ids() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let health = tag_id(&srv, &tok, "health").await;
+    srv.sql_exec(
+        "INSERT INTO users (id, username, password_hash, is_admin, created_at)
+         VALUES ('u-bob', 'bob', 'x', 0, '2026-12-01T08:00:00+00:00')",
+    )
+    .await;
+    srv.sql_exec(
+        "INSERT INTO user_tags (id, user_id, name, color_hex, created_at)
+         VALUES ('bob-tag', 'u-bob', 'garden', '#22c55e', '2026-12-01T08:00:00+00:00')",
+    )
+    .await;
+
+    let habit = create_habit(
+        &srv,
+        &tok,
+        json!({ "title": "Walk", "tag_ids": [health, "deleted-elsewhere", "bob-tag"] }),
+    )
+    .await;
+    assert_eq!(habit["tags"].as_array().unwrap().len(), 1, "{habit}");
+    assert_eq!(habit["tags"][0]["name"], "health");
+
+    // An offline create whose tag was deleted on another device still lands through sync.
+    let res = srv
+        .json(
+            Method::POST,
+            "/api/v1/sync/batch",
+            Some(&tok),
+            Some(json!({ "operations": [
+                { "op": "create_habit", "id": "h-offline", "title": "Read",
+                  "tag_ids": [health, "deleted-elsewhere"] }
+            ]})),
+        )
+        .await;
+    assert_eq!(res["errors"], json!([]), "{res}");
+    let synced = habit_on(&srv, &tok, "h-offline", "2026-12-16").await;
+    assert_eq!(synced["tags"].as_array().unwrap().len(), 1);
+    assert_eq!(synced["tags"][0]["name"], "health");
 }
 
 #[tokio::test]
@@ -393,6 +437,40 @@ async fn priority_and_urgent_reminders() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn daily_rule_cannot_be_removed() {
+    let srv = TestServer::new().await;
+    let (tok, _) = srv.register_admin("alice", "password123").await;
+    let daily = create_task(
+        &srv,
+        &tok,
+        json!({
+            "kind": "daily", "title": "Sweep the porch",
+            "recurrence": { "type": "daily" }, "today": "2026-12-01"
+        }),
+    )
+    .await;
+    let id = daily["id"].as_str().unwrap();
+
+    let (status, body) = srv
+        .req(
+            Method::PUT,
+            &format!("/api/v1/tasks/{id}"),
+            Some(&tok),
+            Some(json!({ "recurrence": null, "today": "2026-12-16" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "a daily needs a repeat rule");
+
+    let history = load_recurrence_history(&srv.pool, id).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].effective_from, "2026-12-01");
+    let past = task_on(&srv, &tok, id, "2026-12-10").await;
+    assert_eq!(past["due_on_date"], true);
+    assert_eq!(past["recurrence"], json!({ "type": "daily" }));
 }
 
 #[tokio::test]
