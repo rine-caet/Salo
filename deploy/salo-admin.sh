@@ -227,13 +227,22 @@ case "$cmd" in
     # The integrity check reads the staged WAL; the checkpoint then folds the WAL's
     # committed rows into salo.db, which is the only file moved into place.
     checkpoint=""
+    tables=""
     if [[ $staged -eq 1 ]] && db_integrity_ok "${staging}/salo.db"; then
       checkpoint="$(sqlite3 -init /dev/null "${staging}/salo.db" 'PRAGMA wal_checkpoint(TRUNCATE);' 2>/dev/null)" ||
         checkpoint=""
+      tables="$(sqlite3 -init /dev/null "${staging}/salo.db" "SELECT count(*) FROM sqlite_master WHERE type = 'table';" 2>/dev/null)" ||
+        tables=""
     fi
-    if [[ "${checkpoint%%|*}" != "0" ]]; then
+    if [[ "${checkpoint%%|*}" != "0" || ! "$tables" =~ ^[0-9]+$ ]]; then
       rm -rf "$staging"
       echo "Backup ${name} failed its integrity check; nothing was changed." >&2
+      exit 1
+    fi
+    # A valid but table-less database would replace the live data with nothing.
+    if [[ "$tables" -eq 0 ]]; then
+      rm -rf "$staging"
+      echo "Backup ${name} contains no tables; nothing was changed." >&2
       exit 1
     fi
 

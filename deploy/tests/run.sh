@@ -128,10 +128,10 @@ admin() { # <case dir> <salo-admin args...>
 }
 
 # A refused restore changed nothing: no systemctl call, no safety backup, no staging.
-assert_restore_refused() { # <case dir> <exit status>
-  local d="$1" status="$2" pre
+assert_restore_refused() { # <case dir> <exit status> [expected stderr text]
+  local d="$1" status="$2" expected="${3:-integrity check}" pre
   [[ "$status" -ne 0 ]] || die "restore exited 0"
-  grep -q 'integrity check' "$d/err" || die "stderr lacks 'integrity check': $(cat "$d/err")"
+  grep -qF "$expected" "$d/err" || die "stderr lacks '$expected': $(cat "$d/err")"
   cmp -s "$d/live-before.db" "$d/data/salo.db" || die "live DB changed"
   [[ ! -e "$d/systemctl.log" ]] || die "systemctl was called: $(tr '\n' ';' <"$d/systemctl.log")"
   pre=("$d"/data/backups/pre-restore-*)
@@ -239,6 +239,19 @@ case_restore_empty() {
   assert_restore_refused "$d" "$status"
 }
 
+case_restore_no_tables() {
+  local d status=0
+  d="$(new_case_dir restore_no_tables)"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  sql "$d/no-tables.db" 'PRAGMA user_version=1;'
+  [[ "$(stat -c '%s' "$d/no-tables.db")" -ge 4096 ]] || die "fixture: no-tables DB is under 4096 bytes"
+  [[ "$(sql "$d/no-tables.db" 'PRAGMA integrity_check;')" == ok ]] || die "fixture: no-tables DB fails integrity_check"
+  gzip -c "$d/no-tables.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+  assert_restore_refused "$d" "$status" "contains no tables"
+}
+
 case_restore_dir_with_wal() {
   local d
   d="$(new_case_dir restore_dir_with_wal)"
@@ -313,7 +326,7 @@ run_case backup_corrupt
 
 if unshare -r true 2>/dev/null; then
   for name in admin_backup_fallback_ok admin_backup_fallback_corrupt restore_ok restore_corrupt \
-    restore_truncated restore_empty restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
+    restore_truncated restore_empty restore_no_tables restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
     run_case "$name"
   done
 else
