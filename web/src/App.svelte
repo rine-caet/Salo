@@ -4,8 +4,8 @@
   import AuthScreen from './components/AuthScreen.svelte';
   import CalendarView from './components/CalendarView.svelte';
   import DietTab from './components/diet/DietTab.svelte';
+  import FoodLogger from './components/diet/FoodLogger.svelte';
   import ExerciseModal from './components/ExerciseModal.svelte';
-  import FoodPickerModal from './components/FoodPickerModal.svelte';
   import HeroStudioView from './components/HeroStudioView.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
   import ProfileView from './components/ProfileView.svelte';
@@ -261,11 +261,7 @@
       onClose={() => (addSheetOpen = false)}
       onPick={onAddPick}
     />
-    <FoodPickerModal
-      open={foodModalOpen}
-      initialMeal={foodModalMeal}
-      onClose={() => (foodModalOpen = false)}
-    />
+    <FoodLogger open={foodModalOpen} date={salo.activeDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />
     <ExerciseModal open={exerciseModalOpen} onClose={() => (exerciseModalOpen = false)} />
     <QuestEditorModal
       open={questModalOpen}
