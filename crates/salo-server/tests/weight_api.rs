@@ -330,3 +330,37 @@ async fn dates_must_be_exact() {
     }
     assert_eq!(srv.sql_i64("SELECT COUNT(*) FROM weight_logs").await, 0);
 }
+
+#[tokio::test]
+async fn milestone_target_date_can_be_cleared() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "password123").await;
+    setup_profile(&srv, &token).await;
+    srv.json(
+        Method::POST,
+        "/api/v1/weight/milestones",
+        Some(&token),
+        Some(json!({ "id": "m-1", "label": "Spring", "target_kg": 76.0,
+                     "target_date": "2027-03-01", "today": DATE })),
+    )
+    .await;
+    let put = |body: Value| {
+        srv.json(
+            Method::PUT,
+            "/api/v1/weight/milestones/m-1",
+            Some(&token),
+            Some(body),
+        )
+    };
+
+    let kept = put(json!({ "label": "Spring flag" })).await;
+    assert_eq!(kept["target_date"], "2027-03-01", "omitted keeps it");
+    let cleared = put(json!({ "target_date": null })).await;
+    assert!(
+        cleared["target_date"].is_null(),
+        "null clears it: {cleared}"
+    );
+    assert_eq!(cleared["label"], "Spring flag");
+    let set = put(json!({ "target_date": "2027-04-01" })).await;
+    assert_eq!(set["target_date"], "2027-04-01");
+}

@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::routes::diary::validate_iso_date;
+use crate::routes::hero::deserialize_double_option;
 use crate::routes::quests::today_iso;
 use crate::AppState;
 
@@ -38,7 +39,9 @@ pub struct CreateMilestoneRequest {
 pub struct UpdateMilestoneRequest {
     pub label: Option<String>,
     pub target_kg: Option<f64>,
-    pub target_date: Option<String>,
+    /// Omitted keeps the date; `null` clears it.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub target_date: Option<Option<String>>,
 }
 
 const COLUMNS: &str =
@@ -250,7 +253,7 @@ pub(crate) async fn update_milestone_internal(
     if let Some(kg) = req.target_kg {
         validate_target(kg)?;
     }
-    if let Some(d) = req.target_date.as_deref() {
+    if let Some(Some(d)) = &req.target_date {
         validate_iso_date(d)?;
     }
     let result = sqlx::query(
@@ -258,14 +261,15 @@ pub(crate) async fn update_milestone_internal(
         UPDATE weight_milestones
         SET label = COALESCE(?, label),
             target_kg = COALESCE(?, target_kg),
-            target_date = COALESCE(?, target_date),
+            target_date = CASE WHEN ? THEN ? ELSE target_date END,
             updated_at = ?
         WHERE id = ? AND user_id = ?
         "#,
     )
     .bind(&label)
     .bind(req.target_kg)
-    .bind(&req.target_date)
+    .bind(req.target_date.is_some())
+    .bind(req.target_date.flatten())
     .bind(Utc::now().to_rfc3339())
     .bind(id)
     .bind(user_id)
