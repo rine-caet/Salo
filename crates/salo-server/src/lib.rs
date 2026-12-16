@@ -117,6 +117,18 @@ pub fn build_app(state: AppState) -> Router {
             "/weight",
             get(routes::weight::get_weights).post(routes::weight::post_weight),
         )
+        .route(
+            "/weight/milestones",
+            get(routes::milestones::list_milestones).post(routes::milestones::create_milestone),
+        )
+        .route(
+            "/weight/milestones/{id}",
+            put(routes::milestones::update_milestone).delete(routes::milestones::delete_milestone),
+        )
+        .route(
+            "/weight/{id}",
+            put(routes::weight::put_weight).delete(routes::weight::delete_weight),
+        )
         .route("/stats/summary", get(routes::weight::get_stats_summary))
         .route("/export/json", get(routes::export::export_json))
         .route("/export/csv", get(routes::export::export_csv))

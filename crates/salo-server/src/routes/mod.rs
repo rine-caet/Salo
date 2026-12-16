@@ -6,6 +6,7 @@ pub mod export;
 pub mod foods;
 pub mod health;
 pub mod hero;
+pub mod milestones;
 pub mod notifications;
 pub mod pantry;
 pub mod profile;
