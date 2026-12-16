@@ -121,3 +121,11 @@ test('sky_shares_the_light_keyframes', () => {
     assert.deepEqual(skyFor('auto', minute), skyFor(phase, 0), `${phase} at ${minute}`);
   }
 });
+
+test('light_never_throws', () => {
+  for (const m of [-1, 1440, NaN]) {
+    const vars = lightAt(m);
+    assert.equal(typeof vars['--canvas'], 'string', `minute ${m}`);
+    channels(vars['--canvas']);
+  }
+});

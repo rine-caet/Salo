@@ -6,6 +6,7 @@ import {
   isNativeApp,
   setServerUrl,
 } from './api';
+import { coerceTab, restorePreferences, type TabId } from './appearance';
 import {
   applyLocalHpDamage,
   applyLocalReward,
@@ -28,6 +29,7 @@ import {
   getCachedDiaryDay,
   getKvCache,
   getQueueCount,
+  hasQueuedOp,
   saveKvCache,
   type SyncOpType,
 } from './offline';
@@ -41,6 +43,7 @@ import type {
   HeroProfileDto,
   NutritionTargets,
   PixelShopItem,
+  PreferencesDto,
   ProfileDto,
   QuestsSnapshotResponse,
   RecurrenceRule,
@@ -53,6 +56,14 @@ import type {
   WeightLogDto,
 } from './types';
 import { todayIsoDate } from './units';
+
+const LS_PREFS = 'salo_prefs';
+const LS_TAB = 'salo_tab';
+// 0.1.x keys: the theme is read once into the preferences, then both are removed.
+const LS_LEGACY_THEME = 'salo_theme';
+const LS_LEGACY_APP_MODE = 'salo_app_mode';
+
+const hasStorage = typeof localStorage !== 'undefined';
 
 class SaloStore {
   ready = $state(false);
@@ -69,16 +80,15 @@ class SaloStore {
   refreshVersion = $state(0);
   online = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
   queuedCount = $state(0);
-  theme = $state<'dark' | 'light'>(
-    (typeof localStorage !== 'undefined' &&
-      (localStorage.getItem('salo_theme') as 'dark' | 'light')) ||
-      'light',
+  // Appearance and Body preferences: the device copy applies at once; the server's copy
+  // replaces it after login unless a local change is still queued.
+  preferences = $state<PreferencesDto>(
+    restorePreferences(
+      hasStorage ? localStorage.getItem(LS_PREFS) : null,
+      hasStorage ? localStorage.getItem(LS_LEGACY_THEME) : null,
+    ),
   );
-  appMode = $state<'nutrition' | 'quests'>(
-    (typeof localStorage !== 'undefined' &&
-      (localStorage.getItem('salo_app_mode') as 'nutrition' | 'quests')) ||
-      'nutrition',
-  );
+  activeTab = $state<TabId>(coerceTab(hasStorage ? localStorage.getItem(LS_TAB) : null, false));
 
   // Local-first canonical state for Quests, Hero, Tags & Progress
   heroProfile = $state<HeroProfileDto | null>(null);
@@ -93,27 +103,58 @@ class SaloStore {
   notifLeadDays = $state(7);
   notifRemindTags = $state<string[]>(['urgent', 'important']);
   questsVersion = $state(0);
+  nutritionOnly = $derived(this.heroProfile?.nutrition_only_mode ?? false);
 
   toastMsg = $state<string | null>(null);
   toastUndo = $state<(() => void | Promise<void>) | null>(null);
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 5000;
+  private preferenceEdits = 0;
 
-  applyTheme(next: 'dark' | 'light') {
-    this.theme = next;
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('salo_theme', next);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute('content', next === 'dark' ? '#1c1816' : '#e8e0d8');
+  setTab(t: TabId) {
+    this.activeTab = coerceTab(t, this.nutritionOnly);
+    localStorage.setItem(LS_TAB, this.activeTab);
+  }
+
+  /** Nutrition-only hides Plan and Hero; leave them for Diet if one is open. */
+  private keepTabVisible() {
+    if (coerceTab(this.activeTab, this.nutritionOnly) !== this.activeTab) this.setTab('diet');
+  }
+
+  private setPreferencesLocal(next: PreferencesDto) {
+    this.preferences = next;
+    localStorage.setItem(LS_PREFS, JSON.stringify(next));
+  }
+
+  async savePreferences(patch: Partial<Omit<PreferencesDto, 'updated_at'>>) {
+    this.preferenceEdits += 1;
+    this.setPreferencesLocal({ ...this.preferences, ...patch });
+    await this.commitMutation('put_preferences', patch);
+  }
+
+  async loadPreferences() {
+    const editsBefore = this.preferenceEdits;
+    try {
+      const server = await api.getPreferences();
+      // A local change made meanwhile, or still queued, is newer than this copy.
+      if (this.preferenceEdits !== editsBefore || (await hasQueuedOp('put_preferences'))) return;
+      // Checked field by field, so a mode this build does not know falls back to Auto.
+      this.setPreferencesLocal(restorePreferences(JSON.stringify(server), null));
+    } catch {
+      // offline or an older server: keep the local copy
     }
   }
 
-  setAppMode(next: 'nutrition' | 'quests') {
-    const effective = this.heroProfile?.nutrition_only_mode ? 'nutrition' : next;
-    this.appMode = effective;
-    localStorage.setItem('salo_app_mode', effective);
+  /** First start after 0.1.x: keep the mapped light mode, tell the server, drop the old keys. */
+  private async retireLegacyAppearance() {
+    const legacyTheme = localStorage.getItem(LS_LEGACY_THEME);
+    const hadSavedCopy = localStorage.getItem(LS_PREFS) !== null;
+    localStorage.removeItem(LS_LEGACY_THEME);
+    localStorage.removeItem(LS_LEGACY_APP_MODE);
+    if (legacyTheme !== null && !hadSavedCopy && this.preferences.light_mode !== 'auto') {
+      await this.savePreferences({ light_mode: this.preferences.light_mode });
+    }
   }
 
   toast(msg: string, opts?: { undo?: () => void | Promise<void> }) {
@@ -134,7 +175,7 @@ class SaloStore {
   }
 
   async init() {
-    this.applyTheme(this.theme);
+    await this.retireLegacyAppearance();
     this.queuedCount = await getQueueCount();
 
     window.addEventListener('online', () => {
@@ -228,10 +269,7 @@ class SaloStore {
     this.heroProfile = snap.hero;
     this.shopCatalog = snap.shop_catalog;
     this.upcomingReminders = snap.upcoming_reminders;
-    if (snap.hero.nutrition_only_mode && this.appMode === 'quests') {
-      this.appMode = 'nutrition';
-      localStorage.setItem('salo_app_mode', 'nutrition');
-    }
+    this.keepTabVisible();
   }
 
   async persistQuestsSnapshotLocal() {
@@ -263,6 +301,7 @@ class SaloStore {
     }
 
     // 3. Reconcile cleanly with server when reachable
+    const preferencesLoad = this.loadPreferences();
     try {
       const profRes = await api.getProfile();
       this.profile = profRes.profile;
@@ -281,6 +320,7 @@ class SaloStore {
         this.warmFoodCache(),
       ]);
     }
+    await preferencesLoad;
   }
 
   async warmFoodCache() {
@@ -529,6 +569,7 @@ class SaloStore {
         this.loadQuestsSnapshot(),
         this.loadProgressData(),
         this.loadNotificationPrefs(),
+        this.loadPreferences(),
       ]);
       this.refreshVersion += 1;
       this.online = true;
@@ -1006,9 +1047,7 @@ class SaloStore {
       enable_hp_penalty: payload.enable_hp_penalty ?? this.heroProfile.enable_hp_penalty,
       updated_at: new Date().toISOString(),
     };
-    if (this.heroProfile.nutrition_only_mode && this.appMode === 'quests') {
-      this.setAppMode('nutrition');
-    }
+    this.keepTabVisible();
     void this.persistQuestsSnapshotLocal();
     void this.commitMutation('update_hero_settings', payload as unknown as Record<string, unknown>);
   }
@@ -1030,7 +1069,7 @@ class SaloStore {
     this.upcomingReminders = [];
     this.weights = [];
     this.statsSummary = null;
-    this.appMode = 'nutrition';
+    this.setTab('diet');
   }
 }
 

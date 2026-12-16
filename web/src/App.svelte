@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AddSheet, { type AddKind } from './components/AddSheet.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import CalendarView from './components/CalendarView.svelte';
   import DiaryView from './components/DiaryView.svelte';
@@ -13,12 +14,33 @@
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
   import TasksView from './components/TasksView.svelte';
+  import WorkoutInterim from './components/WorkoutInterim.svelte';
+  import DateSwitcher from './components/ui/DateSwitcher.svelte';
+  import Icon from './components/ui/Icon.svelte';
+  import Segmented from './components/ui/Segmented.svelte';
+  import Toast from './components/ui/Toast.svelte';
+  import TopNav from './components/ui/TopNav.svelte';
+  import WindowLight from './components/ui/WindowLight.svelte';
+  import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
   import type { HabitDto, MealSlot, TaskDto } from './lib/types';
-  import { formatFriendlyDate, shiftIsoDate } from './lib/units';
+  import { todayIsoDate } from './lib/units';
 
-  let activeTab = $state<'diary' | 'recipes' | 'progress' | 'profile'>('diary');
-  let questTab = $state<'tasks' | 'calendar' | 'hero' | 'profile'>('tasks');
+  // Sub-views inside a tab: session-only, not saved.
+  type DietView = 'diary' | 'recipes';
+  type PlanView = 'quests' | 'calendar';
+  const DIET_VIEWS = [
+    { value: 'diary', label: 'Diary' },
+    { value: 'recipes', label: 'Recipes' },
+  ];
+  const PLAN_VIEWS = [
+    { value: 'quests', label: 'Quests' },
+    { value: 'calendar', label: 'Calendar' },
+  ];
+  let dietView = $state<DietView>('diary');
+  let planView = $state<PlanView>('quests');
+
+  let addSheetOpen = $state(false);
   let foodModalOpen = $state(false);
   let foodModalMeal = $state<MealSlot>('lunch');
   let exerciseModalOpen = $state(false);
@@ -35,11 +57,26 @@
   let pullDistance = $state(0);
   const PULL_THRESHOLD = 54;
 
+  // The theme attribute follows the light mode; the browser chrome follows the canvas each minute.
+  $effect(() => {
+    const mode = salo.preferences.light_mode;
+    document.documentElement.setAttribute('data-theme', mode === 'sandstone' ? 'sandstone' : 'night');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const paint = () => {
+      meta?.setAttribute('content', lightFor(mode, minuteOfDay(new Date()))['--canvas']);
+      timer = setTimeout(paint, 60_000 - (Date.now() % 60_000) + 50);
+    };
+    paint();
+    return () => clearTimeout(timer);
+  });
+
   function onTouchStart(e: TouchEvent) {
     if (
       !mainEl ||
       mainEl.scrollTop > 0 ||
       salo.refreshing ||
+      addSheetOpen ||
       foodModalOpen ||
       exerciseModalOpen ||
       questModalOpen
@@ -79,13 +116,38 @@
     foodModalOpen = true;
   }
 
+  /** The (+) sheet and the Workout tab show no date, so they log for today. */
+  function focusToday() {
+    const today = todayIsoDate();
+    if (salo.activeDate !== today) void salo.loadDiary(today);
+  }
+
+  function logCardio() {
+    focusToday();
+    exerciseModalOpen = true;
+  }
+
+  function onAddPick(kind: AddKind) {
+    addSheetOpen = false;
+    if (kind === 'food') {
+      focusToday();
+      openFoodPicker('lunch');
+    } else if (kind === 'exercise') {
+      logCardio();
+    } else if (kind === 'quest') {
+      openAddQuest();
+    } else {
+      salo.setTab('weight');
+    }
+  }
+
   function openAddQuest(presetDate?: string | null, presetKind: 'todo' | 'daily' | 'habit' = 'todo') {
     editingHabit = null;
     editingTask = null;
     questModalDate =
       presetDate !== undefined
         ? presetDate
-        : questTab === 'calendar'
+        : salo.activeTab === 'plan' && planView === 'calendar'
           ? calendarZoomDate
           : null;
     questModalKind = presetKind;
@@ -108,8 +170,12 @@
 </script>
 
 <div class="salo-shell">
+  <div class="light-frame" aria-hidden="true">
+    <WindowLight mode={salo.preferences.light_mode} windowLight={salo.preferences.window_light} />
+  </div>
+
   {#if !salo.ready}
-    <div class="grid flex-1 place-items-center text-sm text-[var(--text-muted)]">
+    <div class="grid flex-1 place-items-center text-sm text-[var(--muted)]">
       Loading Salo...
     </div>
   {:else if salo.needsServerSetup}
@@ -119,305 +185,109 @@
   {:else if !salo.profile}
     <OnboardingWizard />
   {:else}
-    <!-- CALM HEADER -->
-    <header class="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-3">
-      <div
-        class="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-sm font-extrabold text-white"
-        style="background: linear-gradient(135deg, var(--accent), var(--green));"
-      >
-        S
-      </div>
-
-      {#if !salo.heroProfile?.nutrition_only_mode}
-        <div
-          class="inline-flex rounded-full border border-[var(--border)] bg-[var(--bg-card)] p-0.5"
-          role="tablist"
-          aria-label="App Mode"
-        >
-          <button
-            type="button"
-            onclick={() => salo.setAppMode('nutrition')}
-            class="rounded-full px-3 py-1 text-xs font-bold transition {salo.appMode === 'nutrition'
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'text-[var(--text-muted)]'}"
-          >
-            Nutrition
-          </button>
-          <button
-            type="button"
-            onclick={() => salo.setAppMode('quests')}
-            class="rounded-full px-3 py-1 text-xs font-bold transition {salo.appMode === 'quests'
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'text-[var(--text-muted)]'}"
-          >
-            Quests
-          </button>
-        </div>
-      {:else}
-        <span class="text-sm font-bold tracking-tight">Salo</span>
-      {/if}
-
-      <button
-        type="button"
-        onclick={() => salo.syncNow()}
-        class="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--border)] bg-[var(--bg-card)]"
-        title={salo.syncing
-          ? 'Syncing...'
-          : salo.online && salo.queuedCount === 0
-            ? 'Synced'
-            : 'Pending offline changes — tap to sync'}
-        aria-label="Sync status"
-      >
-        <span
-          class="h-2.5 w-2.5 rounded-full {salo.syncing ? 'animate-pulse' : ''}"
-          style="background: {salo.syncing
-            ? 'var(--accent)'
-            : salo.online && salo.queuedCount === 0
-              ? 'var(--green)'
-              : 'var(--amber)'}; box-shadow: 0 0 8px {salo.syncing
-            ? 'var(--accent)'
-            : salo.online && salo.queuedCount === 0
-              ? 'var(--green)'
-              : 'var(--amber)'};"
-        ></span>
-      </button>
-    </header>
-
-    {#if salo.appMode === 'nutrition' && activeTab === 'diary'}
-      <div class="flex shrink-0 justify-center px-4 pb-2">
-        <div class="flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-1.5 py-0.5">
-          <button
-            type="button"
-            class="grid h-6 w-6 place-items-center rounded-full text-base text-[var(--text-muted)] hover:bg-[var(--bg-card-2)]"
-            onclick={() => salo.loadDiary(shiftIsoDate(salo.activeDate, -1))}
-            aria-label="Previous day"
-          >
-            &lsaquo;
-          </button>
-          <div class="px-2 text-[13px] font-semibold whitespace-nowrap">
-            {formatFriendlyDate(salo.activeDate)}
-          </div>
-          <button
-            type="button"
-            class="grid h-6 w-6 place-items-center rounded-full text-base text-[var(--text-muted)] hover:bg-[var(--bg-card-2)]"
-            onclick={() => salo.loadDiary(shiftIsoDate(salo.activeDate, 1))}
-            aria-label="Next day"
-          >
-            &rsaquo;
-          </button>
-        </div>
-      </div>
-    {/if}
+    <TopNav
+      active={salo.activeTab}
+      nutritionOnly={salo.nutritionOnly}
+      onSelect={(t) => salo.setTab(t)}
+      onAdd={() => (addSheetOpen = true)}
+    />
 
     {#if !salo.online || salo.queuedCount > 0}
-      <button
-        type="button"
-        onclick={() => salo.syncNow()}
-        class="mx-4 mb-2 flex items-center justify-between rounded-xl border border-amber-500/35 bg-[var(--amber-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--amber)]"
-      >
-        <span>
-          {salo.online ? 'Pending sync' : 'Offline'} · {salo.queuedCount} change{salo.queuedCount === 1 ? '' : 's'} waiting
+      <button type="button" class="sync-banner" onclick={() => salo.syncNow()}>
+        <span class="sync-icon"><Icon name="sync" size={16} /></span>
+        <span class="sync-status">
+          {salo.syncing ? 'Syncing…' : salo.online ? 'Not synced' : 'Offline'}{#if salo.queuedCount > 0}
+            · {salo.queuedCount} change{salo.queuedCount === 1 ? '' : 's'} waiting{/if}
         </span>
-        <span>Tap to sync</span>
+        {#if !salo.syncing}<span class="sync-action">Sync now</span>{/if}
       </button>
     {/if}
 
-    <!-- MAIN CONTENT (WITH PULL-TO-REFRESH) -->
+    <!-- The only scroller, with pull-to-refresh. -->
     <main
       bind:this={mainEl}
       ontouchstart={onTouchStart}
       ontouchmove={onTouchMove}
       ontouchend={onTouchEnd}
       ontouchcancel={onTouchEnd}
-      class="flex-1 overflow-y-auto overscroll-y-contain px-4 pb-24 pt-1"
+      class="flex-1 overflow-y-auto overscroll-y-contain px-4 pb-8 pt-3"
     >
       {#if pullDistance > 4 || salo.refreshing}
         <div
-          class="flex items-center justify-center gap-2 overflow-hidden text-xs font-semibold text-[var(--text-muted)] transition-all duration-150"
+          class="flex items-center justify-center gap-2 overflow-hidden text-xs font-semibold text-[var(--muted)] transition-all duration-150"
           style="height: {salo.refreshing ? 42 : Math.round(pullDistance)}px;"
         >
           {#if salo.refreshing}
-            <span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent"></span>
+            <span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--sage-ink)] border-t-transparent"></span>
             <span>Refreshing...</span>
           {:else if pullDistance >= PULL_THRESHOLD}
-            <span class="text-[var(--accent)]">Release to refresh</span>
+            <span class="text-[var(--sage-ink)]">Release to refresh</span>
           {:else}
             <span>Pull to refresh</span>
           {/if}
         </div>
       {/if}
 
-      {#if salo.appMode === 'nutrition'}
-        {#if activeTab === 'diary'}
-          <DiaryView
-            onAddFood={openFoodPicker}
-            onAddExercise={() => (exerciseModalOpen = true)}
+      {#if salo.activeTab === 'workout'}
+        <WorkoutInterim onLogCardio={logCardio} />
+      {:else if salo.activeTab === 'diet'}
+        <div class="tab-head">
+          <div class="date-row">
+            <DateSwitcher
+              date={salo.activeDate}
+              today={todayIsoDate()}
+              onChange={(iso) => void salo.loadDiary(iso)}
+            />
+          </div>
+          <Segmented
+            options={DIET_VIEWS}
+            value={dietView}
+            onChange={(v) => (dietView = v as DietView)}
+            ariaLabel="Diet view"
           />
-        {:else if activeTab === 'recipes'}
-          <RecipesView />
-        {:else if activeTab === 'progress'}
-          <ProgressView />
+        </div>
+        {#if dietView === 'diary'}
+          <DiaryView onAddFood={openFoodPicker} onAddExercise={() => (exerciseModalOpen = true)} />
         {:else}
-          <ProfileView />
+          <RecipesView />
         {/if}
-      {:else}
-        {#if questTab === 'tasks'}
+      {:else if salo.activeTab === 'weight'}
+        <ProgressView />
+      {:else if salo.activeTab === 'plan'}
+        <div class="tab-head">
+          <Segmented
+            options={PLAN_VIEWS}
+            value={planView}
+            onChange={(v) => (planView = v as PlanView)}
+            ariaLabel="Plan view"
+          />
+        </div>
+        {#if planView === 'quests'}
           <TasksView
             onAddQuest={(k) => openAddQuest(null, k)}
             onEditHabit={openEditHabit}
             onEditTask={openEditTask}
           />
-        {:else if questTab === 'calendar'}
+        {:else}
           <CalendarView
             onAddForDate={(d) => openAddQuest(d, 'todo')}
             onEditTask={openEditTask}
             onDateContextChange={(d) => (calendarZoomDate = d)}
           />
-        {:else if questTab === 'hero'}
-          <HeroStudioView />
-        {:else}
-          <ProfileView />
         {/if}
+      {:else if salo.activeTab === 'hero'}
+        <HeroStudioView />
+      {:else}
+        <ProfileView />
       {/if}
     </main>
 
-    <!-- BOTTOM NAVIGATION -->
-    <nav class="absolute bottom-0 left-0 right-0 z-20 grid h-16 grid-cols-[1fr_1fr_56px_1fr_1fr] items-center border-t border-[var(--border)] bg-[var(--bg-card)] px-1.5 pb-1">
-      {#if salo.appMode === 'nutrition'}
-        <button
-          type="button"
-          onclick={() => (activeTab = 'diary')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {activeTab === 'diary'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="4" y="4" width="16" height="16" rx="3" />
-            <path d="M8 9h8M8 13h8M8 17h5" />
-          </svg>
-          <span>Diary</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (activeTab = 'recipes')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {activeTab === 'recipes'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M4 11h16M6 11v6a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4v-6" />
-            <path d="M9 6c0-1.5 1-2.5 1-3M14 6c0-1.5 1-2.5 1-3" />
-          </svg>
-          <span>Recipes</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => openFoodPicker('lunch')}
-          class="mx-auto grid h-11 w-11 place-items-center rounded-2xl text-2xl font-medium text-white shadow-lg"
-          style="background: linear-gradient(135deg, var(--accent), #0ea5e9);"
-          aria-label="Quick Add Food"
-        >
-          +
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (activeTab = 'progress')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {activeTab === 'progress'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 17l6-6 4 4 8-8" />
-            <path d="M17 7h4v4" />
-          </svg>
-          <span>Progress</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (activeTab = 'profile')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {activeTab === 'profile'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="8" r="4" />
-            <path d="M5 20a7 7 0 0 1 14 0" />
-          </svg>
-          <span>Profile</span>
-        </button>
-      {:else}
-        <button
-          type="button"
-          onclick={() => (questTab = 'tasks')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {questTab === 'tasks'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M9 11l3 3L22 4" />
-            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-          </svg>
-          <span>Quests</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (questTab = 'calendar')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {questTab === 'calendar'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="4" width="18" height="18" rx="3" />
-            <path d="M16 2v4M8 2v4M3 10h18" />
-          </svg>
-          <span>Calendar</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => openAddQuest()}
-          class="mx-auto grid h-11 w-11 place-items-center rounded-2xl text-2xl font-medium text-white shadow-lg"
-          style="background: linear-gradient(135deg, var(--accent), #0ea5e9);"
-          aria-label="Add Quest"
-        >
-          +
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (questTab = 'hero')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {questTab === 'hero'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M14.5 17.5L3 6V3h3l11.5 11.5" />
-            <path d="M13 19l6-6M16 16l4 4M19 21l2-2" />
-          </svg>
-          <span>Hero</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (questTab = 'profile')}
-          class="flex flex-col items-center gap-0.5 py-1.5 text-[10.5px] font-semibold {questTab === 'profile'
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-dim)]'}"
-        >
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="8" r="4" />
-            <path d="M5 20a7 7 0 0 1 14 0" />
-          </svg>
-          <span>Profile</span>
-        </button>
-      {/if}
-    </nav>
-
+    <AddSheet
+      open={addSheetOpen}
+      nutritionOnly={salo.nutritionOnly}
+      onClose={() => (addSheetOpen = false)}
+      onPick={onAddPick}
+    />
     <FoodPickerModal
       open={foodModalOpen}
       initialMeal={foodModalMeal}
@@ -438,11 +308,81 @@
     />
   {/if}
 
-  {#if salo.toastMsg}
-    <div
-      class="pointer-events-none absolute bottom-20 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--text)] px-3.5 py-2 text-xs font-bold text-[var(--bg-app)] shadow-lg"
-    >
-      {salo.toastMsg}
-    </div>
-  {/if}
+  <Toast />
 </div>
+
+<style>
+  /* Holds the window light inside the shell frame: `contain: paint` makes it the containing
+     block of the light's fixed layer and clips it, so nothing spills past the rounded frame on
+     desktop. z-index -1 inside the shell's stacking context keeps it behind all content while
+     sheets (z 50) and the toast (z 60) still stack above the top nav (z 20). */
+  .light-frame {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    contain: paint;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .sync-banner {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    margin: 8px 16px 0;
+    padding: 0 14px;
+    border: 1px solid var(--hair-strong);
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--cream);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform var(--ease-snappy);
+  }
+
+  .sync-banner:active {
+    transform: scale(0.97);
+  }
+
+  .sync-banner:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
+  }
+
+  .sync-icon {
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+
+  .sync-status {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  .sync-action {
+    flex-shrink: 0;
+    font-weight: 800;
+    color: var(--sage-ink);
+  }
+
+  .tab-head {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .date-row {
+    display: flex;
+    justify-content: center;
+  }
+</style>

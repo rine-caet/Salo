@@ -24,7 +24,8 @@ export type SyncOpType =
   | 'claim_hearth'
   | 'update_tapestry'
   | 'update_hero_avatar'
-  | 'update_hero_settings';
+  | 'update_hero_settings'
+  | 'put_preferences';
 
 export interface SyncOpRecord {
   id?: number;
@@ -148,6 +149,13 @@ export async function enqueueSyncOp(
 export async function getQueueCount(): Promise<number> {
   const db = await getDb();
   return db.count('sync_queue');
+}
+
+/** True while an op of this type is still waiting in the outbox. */
+export async function hasQueuedOp(op: SyncOpType): Promise<boolean> {
+  const db = await getDb();
+  const items = await db.getAll('sync_queue');
+  return items.some((item) => item.op === op);
 }
 
 export async function flushSyncQueue(): Promise<{ synced: number; remaining: number }> {

@@ -1,3 +1,5 @@
+import type { LightMode } from './light';
+
 export type Sex = 'male' | 'female';
 export type ActivityLevel =
   | 'sedentary'
@@ -28,6 +30,15 @@ export interface HealthResponse {
   status: string;
   version: string;
   has_users: boolean;
+}
+
+/** Per-user preferences (Settings › Appearance and Body), synced across devices. */
+export interface PreferencesDto {
+  light_mode: LightMode;
+  window_light: boolean;
+  default_rest_sec: number;
+  goal_weight_kg: number | null;
+  updated_at: string;
 }
 
 export interface AuthUserDto {
