@@ -22,6 +22,7 @@ import type {
   MetActivity,
   NotificationSettingsDto,
   NutrientsPer100,
+  PreferencesDto,
   ProfileDto,
   ProfileResponse,
   QuestsSnapshotResponse,
@@ -249,6 +250,13 @@ export const api = {
     request<ProfileResponse>('/api/v1/profile', {
       method: 'PUT',
       body: JSON.stringify(profile),
+    }),
+
+  getPreferences: () => request<PreferencesDto>('/api/v1/preferences'),
+  putPreferences: (p: Partial<Omit<PreferencesDto, 'updated_at'>>) =>
+    request<PreferencesDto>('/api/v1/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(p),
     }),
 
   searchFoods: (q: string, includeExternal = true) =>
