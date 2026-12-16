@@ -245,6 +245,9 @@ pub async fn load_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<Her
     })
 }
 
+/// Applies XP and coins to the profile directly, with no ledger event, so nothing can reverse or
+/// de-duplicate it. Not for rewards: every reward path goes through `ledger::award` and
+/// `ledger::reverse`, which keep one event per key.
 pub async fn award_rpg_progress(
     pool: &SqlitePool,
     user_id: &str,

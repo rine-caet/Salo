@@ -140,7 +140,9 @@ pub struct TaskDto {
     pub streak_protection: bool,
     /// A daily's streak over its scheduled days up to the requested date; 0 for to-dos.
     pub streak: i64,
-    /// A daily's rules by the date each took effect (empty for to-dos).
+    /// A daily's rules by the date each took effect (empty for to-dos). The never-due rule
+    /// `{"type":"weekdays","days":[]}` marks an archived daily from its archive date onward;
+    /// days before it keep the rule they had.
     pub recurrence_history: Vec<Dated<RecurrenceRule>>,
 }
 

@@ -1,4 +1,5 @@
 //! The reward ledger: every XP, gold, HP and boss-damage grant is one event, idempotent per key.
+//! Every reward path must go through [`award`] and [`reverse`].
 //!
 //! An event row stores what it actually applied (nominal XP and gold, the HP it really moved,
 //! the boss damage that counted), so a reversal takes back exactly that. Level-up bonus coins
