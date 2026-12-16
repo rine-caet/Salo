@@ -10,6 +10,7 @@ pub mod milestones;
 pub mod notifications;
 pub mod pantry;
 pub mod profile;
+mod quest_streaks;
 pub mod quests;
 pub mod recipes;
 pub mod sessions;
