@@ -5,7 +5,7 @@ use axum::Json;
 use chrono::{NaiveDate, Utc};
 use salo_core::{
     calculate_exercise_kcal, calculate_targets, scale_nutrients, validate_positive_finite,
-    MealSlot, MeasureUnit, MetActivity, BUILT_IN_ACTIVITIES,
+    MealSlot, MeasureUnit, MetActivity, RewardKind, BUILT_IN_ACTIVITIES,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::ledger;
 use crate::routes::foods::find_food_by_id;
 use crate::routes::hero::{
     award_nutrition_reward, update_avatar_internal, update_hero_settings_internal,
@@ -314,6 +315,7 @@ pub async fn create_diary_entry(
         award_nutrition_reward(
             &state.pool,
             &auth.user_id,
+            &dto.id,
             &dto.logged_date,
             NutritionRewardKind::Meal,
         )
@@ -333,6 +335,7 @@ pub async fn quick_add_diary_entry(
         award_nutrition_reward(
             &state.pool,
             &auth.user_id,
+            &dto.id,
             &dto.logged_date,
             NutritionRewardKind::Meal,
         )
@@ -423,25 +426,26 @@ async fn patch_diary_entry_internal(
     Ok(current)
 }
 
-/// Soft-deletes a food diary entry.
+/// Soft-deletes a food diary entry and reverses its logging reward.
 pub async fn delete_diary_entry(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let res = sqlx::query(
-        "UPDATE diary_entries SET deleted_at = ? WHERE (id = ? OR client_uuid = ?) AND user_id = ? AND deleted_at IS NULL",
+    let deleted: Vec<String> = sqlx::query_scalar(
+        "UPDATE diary_entries SET deleted_at = ? WHERE (id = ? OR client_uuid = ?) AND user_id = ? AND deleted_at IS NULL RETURNING id",
     )
     .bind(Utc::now().to_rfc3339())
     .bind(&id)
     .bind(&id)
     .bind(&auth.user_id)
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
 
-    if res.rows_affected() == 0 {
+    if deleted.is_empty() {
         return Err(AppError::NotFound("diary entry not found".to_string()));
     }
+    reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Meal, &deleted).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
@@ -531,6 +535,7 @@ pub async fn create_exercise_entry(
         award_nutrition_reward(
             &state.pool,
             &auth.user_id,
+            &dto.id,
             &dto.logged_date,
             NutritionRewardKind::Exercise,
         )
@@ -539,26 +544,40 @@ pub async fn create_exercise_entry(
     Ok(Json(dto))
 }
 
-/// Soft-deletes an exercise log entry.
+/// Soft-deletes an exercise log entry and reverses its cardio reward.
 pub async fn delete_exercise_entry(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let res = sqlx::query(
-        "UPDATE exercise_entries SET deleted_at = ? WHERE (id = ? OR client_uuid = ?) AND user_id = ? AND deleted_at IS NULL",
+    let deleted: Vec<String> = sqlx::query_scalar(
+        "UPDATE exercise_entries SET deleted_at = ? WHERE (id = ? OR client_uuid = ?) AND user_id = ? AND deleted_at IS NULL RETURNING id",
     )
     .bind(Utc::now().to_rfc3339())
     .bind(&id)
     .bind(&id)
     .bind(&auth.user_id)
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
 
-    if res.rows_affected() == 0 {
+    if deleted.is_empty() {
         return Err(AppError::NotFound("exercise entry not found".to_string()));
     }
+    reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Cardio, &deleted).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+/// Reverses the logging reward of each soft-deleted entry; entries never rewarded are skipped.
+async fn reverse_entry_rewards(
+    pool: &SqlitePool,
+    user_id: &str,
+    kind: RewardKind,
+    entry_ids: &[String],
+) -> AppResult<()> {
+    for entry_id in entry_ids {
+        ledger::reverse(pool, user_id, kind, entry_id).await?;
+    }
+    Ok(())
 }
 
 fn ignore_not_found(res: AppResult<()>) -> AppResult<bool> {
@@ -587,6 +606,7 @@ pub async fn sync_batch(
                             award_nutrition_reward(
                                 &state.pool,
                                 &auth.user_id,
+                                &dto.id,
                                 &dto.logged_date,
                                 NutritionRewardKind::Meal,
                             )
@@ -606,6 +626,7 @@ pub async fn sync_batch(
                             award_nutrition_reward(
                                 &state.pool,
                                 &auth.user_id,
+                                &dto.id,
                                 &dto.logged_date,
                                 NutritionRewardKind::Meal,
                             )
@@ -624,16 +645,18 @@ pub async fn sync_batch(
                     .map(|_| false)
             }
             SyncOperation::DeleteDiary { id } => {
-                sqlx::query(
-                    "UPDATE diary_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ?",
+                let deleted: Vec<String> = sqlx::query_scalar(
+                    "UPDATE diary_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id",
                 )
                 .bind(Utc::now().to_rfc3339())
                 .bind(&id)
                 .bind(&id)
                 .bind(&auth.user_id)
-                .execute(&state.pool)
+                .fetch_all(&state.pool)
                 .await?;
-                Ok(false)
+                reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Meal, &deleted)
+                    .await
+                    .map(|_| false)
             }
             SyncOperation::UpsertExercise(ex) => {
                 match insert_exercise_internal(&state.pool, &auth.user_id, ex).await {
@@ -642,6 +665,7 @@ pub async fn sync_batch(
                             award_nutrition_reward(
                                 &state.pool,
                                 &auth.user_id,
+                                &dto.id,
                                 &dto.logged_date,
                                 NutritionRewardKind::Exercise,
                             )
@@ -655,16 +679,18 @@ pub async fn sync_batch(
                 }
             }
             SyncOperation::DeleteExercise { id } => {
-                sqlx::query(
-                    "UPDATE exercise_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ?",
+                let deleted: Vec<String> = sqlx::query_scalar(
+                    "UPDATE exercise_entries SET deleted_at = COALESCE(deleted_at, ?) WHERE (id = ? OR client_uuid = ?) AND user_id = ? RETURNING id",
                 )
                 .bind(Utc::now().to_rfc3339())
                 .bind(&id)
                 .bind(&id)
                 .bind(&auth.user_id)
-                .execute(&state.pool)
+                .fetch_all(&state.pool)
                 .await?;
-                Ok(false)
+                reverse_entry_rewards(&state.pool, &auth.user_id, RewardKind::Cardio, &deleted)
+                    .await
+                    .map(|_| false)
             }
             SyncOperation::LogWeight(w) => {
                 record_weight_internal(&state.pool, &auth.user_id, w)

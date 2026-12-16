@@ -6,9 +6,8 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{NaiveDate, Utc};
 use salo_core::{
-    is_due_on_date, xp_for_next_level, HabitPolarity, PixelShopItem, RecurrenceRule,
-    RpgDeltaResult, TaskKind, DAILY_COINS, DAILY_XP, HABIT_COINS, HABIT_XP, NEGATIVE_HP_DAMAGE,
-    PIXEL_SHOP_CATALOG, TODO_COINS, TODO_XP,
+    is_due_on_date, HabitPolarity, PixelShopItem, RecurrenceRule, RewardKind, RpgDeltaResult,
+    TaskKind, PIXEL_SHOP_CATALOG,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -16,10 +15,10 @@ use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::ledger;
 use crate::routes::diary::validate_iso_date;
 use crate::routes::hero::{
-    award_hp_damage_if_enabled, award_rpg_progress, deserialize_double_option, load_rpg_profile,
-    validate_hex_color, HeroProfileDto,
+    deserialize_double_option, load_rpg_profile, validate_hex_color, HeroProfileDto,
 };
 use crate::routes::notifications::{
     compute_upcoming_reminders, load_notification_settings, UpcomingReminderDto,
@@ -671,24 +670,10 @@ pub(crate) async fn score_habit_internal(
             .fetch_one(pool)
             .await?;
     if already_logged > 0 {
-        let hero = load_rpg_profile(pool, user_id).await?;
-        let rpg = RpgDeltaResult {
-            level: hero.level,
-            xp: hero.xp,
-            xp_to_next: xp_for_next_level(hero.level),
-            coins: hero.coins,
-            hp: hero.hp,
-            max_hp: hero.max_hp,
-            xp_delta: 0,
-            coins_delta: 0,
-            hp_delta: 0,
-            leveled_up: false,
-            levels_gained: 0,
-        };
         return Ok((
             ScoreHabitResponse {
                 habit: map_habit_row(&row),
-                rpg,
+                rpg: ledger::zero_delta(pool, user_id).await?,
             },
             true,
         ));
@@ -721,10 +706,14 @@ pub(crate) async fn score_habit_internal(
         None => today_iso(),
     };
 
-    let rpg = if direction == "up" {
-        award_rpg_progress(pool, user_id, HABIT_XP, HABIT_COINS).await?
+    let kind = if direction == "up" {
+        RewardKind::HabitUp
     } else {
-        award_hp_damage_if_enabled(pool, user_id, NEGATIVE_HP_DAMAGE).await?
+        RewardKind::HabitDown
+    };
+    let rpg = match ledger::award(pool, user_id, kind, &log_id, &logged_date).await? {
+        Some(delta) => delta,
+        None => ledger::zero_delta(pool, user_id).await?,
     };
 
     let now = Utc::now().to_rfc3339();
@@ -1245,6 +1234,7 @@ pub(crate) async fn toggle_task_internal(
         .await?;
 
         let want_done = req.completed.unwrap_or(already_done == 0);
+        let source = format!("{id}:{target_date}");
         if want_done && already_done == 0 {
             sqlx::query(
                 "INSERT INTO task_completions (task_id, completed_date, completed_at) VALUES (?, ?, ?)",
@@ -1254,13 +1244,14 @@ pub(crate) async fn toggle_task_internal(
             .bind(&now)
             .execute(pool)
             .await?;
-            rpg = Some(award_rpg_progress(pool, user_id, DAILY_XP, DAILY_COINS).await?);
+            rpg = ledger::award(pool, user_id, RewardKind::Daily, &source, &target_date).await?;
         } else if !want_done && already_done > 0 {
             sqlx::query("DELETE FROM task_completions WHERE task_id = ? AND completed_date = ?")
                 .bind(id)
                 .bind(&target_date)
                 .execute(pool)
                 .await?;
+            rpg = ledger::reverse(pool, user_id, RewardKind::Daily, &source).await?;
         }
     } else {
         let cur_completed = existing.get::<i64, _>("completed") != 0;
@@ -1278,7 +1269,9 @@ pub(crate) async fn toggle_task_internal(
         .await?;
 
         if want_done && !cur_completed {
-            rpg = Some(award_rpg_progress(pool, user_id, TODO_XP, TODO_COINS).await?);
+            rpg = ledger::award(pool, user_id, RewardKind::Todo, id, &target_date).await?;
+        } else if !want_done && cur_completed {
+            rpg = ledger::reverse(pool, user_id, RewardKind::Todo, id).await?;
         }
     }
 

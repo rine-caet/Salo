@@ -4,15 +4,15 @@ use axum::extract::State;
 use axum::Json;
 use chrono::Utc;
 use salo_core::{
-    apply_hp_damage, apply_reward, find_shop_item, xp_for_next_level, PixelShopItem,
-    RpgDeltaResult, EXERCISE_COINS, EXERCISE_XP, MAX_EXERCISE_REWARDS_PER_DAY,
-    MAX_MEAL_REWARDS_PER_DAY, MEAL_COINS, MEAL_XP, PIXEL_SHOP_CATALOG,
+    apply_reward, find_shop_item, xp_for_next_level, PixelShopItem, RewardKind, RpgDeltaResult,
+    PIXEL_SHOP_CATALOG,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteExecutor, SqlitePool};
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::ledger;
 use crate::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -129,7 +129,10 @@ fn validate_pixel_grid(grid: &[Vec<Option<String>>]) -> AppResult<Vec<Vec<Option
     Ok(normalized)
 }
 
-pub async fn ensure_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<()> {
+pub async fn ensure_rpg_profile<'e, E: SqliteExecutor<'e>>(
+    executor: E,
+    user_id: &str,
+) -> AppResult<()> {
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         r#"
@@ -139,7 +142,7 @@ pub async fn ensure_rpg_profile(pool: &SqlitePool, user_id: &str) -> AppResult<(
     )
     .bind(user_id)
     .bind(&now)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
@@ -236,103 +239,20 @@ pub async fn award_rpg_progress(
     Ok(delta)
 }
 
-pub async fn award_hp_damage_if_enabled(
-    pool: &SqlitePool,
-    user_id: &str,
-    damage: i64,
-) -> AppResult<RpgDeltaResult> {
-    ensure_rpg_profile(pool, user_id).await?;
-    let row = sqlx::query(
-        "SELECT level, xp, coins, hp, max_hp, enable_hp_penalty FROM rpg_profiles WHERE user_id = ?",
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
-
-    let enabled: i64 = row.get("enable_hp_penalty");
-    let effective_damage = if enabled != 0 { damage } else { 0 };
-    let delta = apply_hp_damage(
-        row.get("level"),
-        row.get("xp"),
-        row.get("coins"),
-        row.get("hp"),
-        row.get("max_hp"),
-        effective_damage,
-    );
-
-    if effective_damage > 0 {
-        let now = Utc::now().to_rfc3339();
-        sqlx::query("UPDATE rpg_profiles SET hp = ?, updated_at = ? WHERE user_id = ?")
-            .bind(delta.hp)
-            .bind(&now)
-            .bind(user_id)
-            .execute(pool)
-            .await?;
-    }
-
-    Ok(delta)
-}
-
+/// Rewards logging one diary (`Meal`) or exercise (`Cardio`) entry, once per `entry_id`,
+/// within the kind's daily cap for `log_date`.
 pub async fn award_nutrition_reward(
     pool: &SqlitePool,
     user_id: &str,
+    entry_id: &str,
     log_date: &str,
     kind: NutritionRewardKind,
 ) -> AppResult<Option<RpgDeltaResult>> {
-    ensure_rpg_profile(pool, user_id).await?;
-    sqlx::query(
-        r#"
-        INSERT OR IGNORE INTO rpg_daily_rewards (user_id, log_date, meal_rewards_claimed, exercise_rewards_claimed)
-        VALUES (?, ?, 0, 0)
-        "#,
-    )
-    .bind(user_id)
-    .bind(log_date)
-    .execute(pool)
-    .await?;
-
-    let row = sqlx::query(
-        "SELECT meal_rewards_claimed, exercise_rewards_claimed FROM rpg_daily_rewards WHERE user_id = ? AND log_date = ?",
-    )
-    .bind(user_id)
-    .bind(log_date)
-    .fetch_one(pool)
-    .await?;
-
-    let meals: i64 = row.get("meal_rewards_claimed");
-    let exercises: i64 = row.get("exercise_rewards_claimed");
-
-    let (xp, coins) = match kind {
-        NutritionRewardKind::Meal => {
-            if meals >= MAX_MEAL_REWARDS_PER_DAY {
-                return Ok(None);
-            }
-            sqlx::query(
-                "UPDATE rpg_daily_rewards SET meal_rewards_claimed = meal_rewards_claimed + 1 WHERE user_id = ? AND log_date = ?",
-            )
-            .bind(user_id)
-            .bind(log_date)
-            .execute(pool)
-            .await?;
-            (MEAL_XP, MEAL_COINS)
-        }
-        NutritionRewardKind::Exercise => {
-            if exercises >= MAX_EXERCISE_REWARDS_PER_DAY {
-                return Ok(None);
-            }
-            sqlx::query(
-                "UPDATE rpg_daily_rewards SET exercise_rewards_claimed = exercise_rewards_claimed + 1 WHERE user_id = ? AND log_date = ?",
-            )
-            .bind(user_id)
-            .bind(log_date)
-            .execute(pool)
-            .await?;
-            (EXERCISE_XP, EXERCISE_COINS)
-        }
+    let kind = match kind {
+        NutritionRewardKind::Meal => RewardKind::Meal,
+        NutritionRewardKind::Exercise => RewardKind::Cardio,
     };
-
-    let delta = award_rpg_progress(pool, user_id, xp, coins).await?;
-    Ok(Some(delta))
+    ledger::award(pool, user_id, kind, entry_id, log_date).await
 }
 
 fn ensure_slot_unlocked(
