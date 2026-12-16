@@ -362,7 +362,7 @@ pub(crate) async fn update_avatar_internal(
     let hero_name = match req.hero_name {
         Some(name) => {
             let trimmed = name.trim();
-            if trimmed.is_empty() || trimmed.len() > 40 {
+            if trimmed.is_empty() || trimmed.chars().count() > 40 {
                 return Err(AppError::BadRequest(
                     "hero_name must be 1..=40 characters".to_string(),
                 ));
@@ -577,7 +577,7 @@ pub(crate) async fn update_hero_settings_internal(
     let hero_name = match req.hero_name {
         Some(name) => {
             let trimmed = name.trim();
-            if trimmed.is_empty() || trimmed.len() > 40 {
+            if trimmed.is_empty() || trimmed.chars().count() > 40 {
                 return Err(AppError::BadRequest(
                     "hero_name must be 1..=40 characters".to_string(),
                 ));
