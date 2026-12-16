@@ -221,3 +221,57 @@ export function clampSet(weightKg: number, reps: number): { weight_kg: number; r
     reps: clamp(Math.round(reps), L.setRepsMin, L.setRepsMax),
   };
 }
+
+// --- Header ------------------------------------------------------------------------
+
+export type WorkoutSubTab = 'session' | 'routines' | 'log';
+
+/** The header's status text. An empty day reads as rest. */
+export function statusLabel(s: DayStatus): 'Scheduled' | 'Active' | 'Done ✓' | 'Rest' {
+  switch (s) {
+    case 'scheduled':
+      return 'Scheduled';
+    case 'in_progress':
+      return 'Active';
+    case 'done':
+      return 'Done ✓';
+    default:
+      return 'Rest';
+  }
+}
+
+/** A day with a routine is swapped; a rest or empty day is set. */
+export function overrideLabel(plan: DayPlanDto): 'Swap ✎' | 'Set ✎' {
+  return plan.kind === 'routine' ? 'Swap ✎' : 'Set ✎';
+}
+
+/** The header's right-hand action: finish the day, reopen it, or give it a routine. */
+export function completionAction(s: DayStatus): 'mark_done' | 'reopen' | 'add_routine' {
+  if (s === 'scheduled' || s === 'in_progress') return 'mark_done';
+  if (s === 'done') return 'reopen';
+  return 'add_routine';
+}
+
+/**
+ * Which action owns the screen's one filled button (spec 8.1): `Log set` while the Session view
+ * can take a set, otherwise the header's completion action.
+ */
+export function primaryAction(
+  tab: WorkoutSubTab,
+  s: DayStatus,
+  exerciseCount: number,
+): 'log_set' | 'completion' {
+  return tab === 'session' && (s === 'scheduled' || s === 'in_progress') && exerciseCount > 0
+    ? 'log_set'
+    : 'completion';
+}
+
+/** `Thu, Dec 18` for a YYYY-MM-DD date, read as a local calendar day and never relative. */
+export function shortDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}

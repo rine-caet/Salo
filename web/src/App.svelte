@@ -14,7 +14,7 @@
   import RecipesView from './components/RecipesView.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
   import TasksView from './components/TasksView.svelte';
-  import WorkoutInterim from './components/WorkoutInterim.svelte';
+  import WorkoutView from './components/workout/WorkoutView.svelte';
   import DateSwitcher from './components/ui/DateSwitcher.svelte';
   import Icon from './components/ui/Icon.svelte';
   import Segmented from './components/ui/Segmented.svelte';
@@ -229,7 +229,7 @@
       {/if}
 
       {#if salo.activeTab === 'workout'}
-        <WorkoutInterim onLogCardio={logCardio} />
+        <WorkoutView />
       {:else if salo.activeTab === 'diet'}
         <div class="tab-head">
           <div class="date-row">

@@ -4,12 +4,17 @@ import {
   clampExercise,
   clampSet,
   cleanName,
+  completionAction,
   inEffect,
   localWeightChanges,
   MONDAY_FIRST,
+  overrideLabel,
   planStatus,
   previewFromRoutine,
+  primaryAction,
   resolvePlanLocal,
+  shortDate,
+  statusLabel,
   toggleWeekday,
   WEEKDAY_LETTER,
   WEEKDAY_NAME,
@@ -272,4 +277,55 @@ test('plan_status', () => {
   assert.equal(planStatus(plan('routine')), 'scheduled');
   assert.equal(planStatus(plan('rest')), 'rest');
   assert.equal(planStatus(plan('none')), 'none');
+});
+
+test('header_rules', () => {
+  const plan = (kind: DayPlanDto['kind']): DayPlanDto => ({
+    date: '2026-12-15',
+    source: kind === 'none' ? 'none' : 'schedule',
+    kind,
+    routine_id: kind === 'routine' ? 'r1' : null,
+    routine_name: kind === 'routine' ? 'Pull Day' : null,
+    swapped_with_date: null,
+    clash: false,
+  });
+  assert.equal(statusLabel('scheduled'), 'Scheduled');
+  assert.equal(statusLabel('in_progress'), 'Active');
+  assert.equal(statusLabel('done'), 'Done ✓');
+  assert.equal(statusLabel('rest'), 'Rest');
+  assert.equal(statusLabel('none'), 'Rest');
+
+  assert.equal(overrideLabel(plan('routine')), 'Swap ✎');
+  assert.equal(overrideLabel(plan('rest')), 'Set ✎');
+  assert.equal(overrideLabel(plan('none')), 'Set ✎');
+
+  assert.equal(completionAction('scheduled'), 'mark_done');
+  assert.equal(completionAction('in_progress'), 'mark_done');
+  assert.equal(completionAction('done'), 'reopen');
+  assert.equal(completionAction('rest'), 'add_routine');
+  assert.equal(completionAction('none'), 'add_routine');
+
+  assert.equal(primaryAction('session', 'in_progress', 3), 'log_set');
+  assert.equal(primaryAction('session', 'scheduled', 3), 'log_set');
+  assert.equal(primaryAction('session', 'scheduled', 0), 'completion');
+  assert.equal(primaryAction('routines', 'in_progress', 3), 'completion');
+  assert.equal(primaryAction('log', 'scheduled', 3), 'completion');
+  assert.equal(primaryAction('session', 'done', 3), 'completion');
+  assert.equal(primaryAction('session', 'rest', 0), 'completion');
+  assert.equal(primaryAction('session', 'none', 0), 'completion');
+});
+
+test('short_date', () => {
+  // The local calendar day, never shifted by a UTC parse, and never "Today" or "Tomorrow".
+  const local = (y: number, m: number, d: number) =>
+    new Date(y, m - 1, d).toLocaleDateString(undefined, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+    });
+  assert.equal(shortDate('2026-12-18'), local(2026, 12, 18));
+  assert.equal(shortDate('2027-01-01'), local(2027, 1, 1));
+  const now = new Date();
+  const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  assert.equal(shortDate(iso), local(now.getFullYear(), now.getMonth() + 1, now.getDate()));
 });
