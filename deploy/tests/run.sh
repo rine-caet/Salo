@@ -24,7 +24,11 @@ mkdir -p "$STUBS"
 cat >"$STUBS/systemctl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_LOG_DIR/systemctl.log"
-[[ "${1:-}" == is-active ]] && exit "${STUB_IS_ACTIVE_EXIT:-1}"
+case "${1:-}" in
+  is-active) exit "${STUB_IS_ACTIVE_EXIT:-1}" ;;
+  stop) exit "${STUB_STOP_EXIT:-0}" ;;
+  start) exit "${STUB_START_EXIT:-0}" ;;
+esac
 exit 0
 EOF
 cat >"$STUBS/chown" <<'EOF'
@@ -47,7 +51,50 @@ cat >"$SALO_USER_STUBS/id" <<EOF
 if [[ "\$*" == "-u salo" ]]; then echo 961; exit 0; fi
 exec "$(command -v id)" "\$@"
 EOF
-chmod +x "$STUBS"/* "$SALO_USER_STUBS"/*
+
+# Extra stub dir whose `date` gives every safety backup the same stamp, as two restores
+# within one second would get.
+SAME_SECOND_STUBS="$TMP/stubs-same-second"
+mkdir -p "$SAME_SECOND_STUBS"
+cat >"$SAME_SECOND_STUBS/date" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "+%Y%m%d-%H%M%S" ]]; then echo 20260101-120000; exit 0; fi
+exec "$(command -v date)" "\$@"
+EOF
+
+# Extra stub dir whose `cmp` always reports a difference, so a safety copy fails its check.
+FAILING_CMP_STUBS="$TMP/stubs-failing-cmp"
+mkdir -p "$FAILING_CMP_STUBS"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$FAILING_CMP_STUBS/cmp"
+
+# Extra stub dir whose `sqlite3` logs the real directory of every salo.db it is given, then
+# runs the real sqlite3. It shows where restore staged the copy it verifies.
+SQLITE_LOG_STUBS="$TMP/stubs-sqlite-log"
+mkdir -p "$SQLITE_LOG_STUBS"
+cat >"$SQLITE_LOG_STUBS/sqlite3" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [[ "\$a" == *salo.db ]]; then (cd -- "\$(dirname -- "\$a")" && pwd -P) >>"\$STUB_LOG_DIR/sqlite3-dirs.log"; fi
+done
+exec "$(command -v sqlite3)" "\$@"
+EOF
+
+# Extra stub dir whose `mktemp -d` plays the salo account winning a race: when its template
+# contains $SWAP_MATCH, it makes the directory, moves it out of the way and leaves a symlink
+# to $SWAP_TARGET under its name.
+SWAP_STUBS="$TMP/stubs-swap"
+mkdir -p "$SWAP_STUBS"
+cat >"$SWAP_STUBS/mktemp" <<EOF
+#!/usr/bin/env bash
+dir="\$("$(command -v mktemp)" "\$@")" || exit 1
+if [[ "\${*: -1}" == *"\$SWAP_MATCH"* ]]; then
+  mv -- "\$dir" "\$STUB_LOG_DIR/moved-\$(basename -- "\$dir")"
+  ln -s -- "\$SWAP_TARGET" "\$dir"
+fi
+printf '%s\n' "\$dir"
+EOF
+chmod +x "$STUBS"/* "$SALO_USER_STUBS"/* "$SAME_SECOND_STUBS"/* "$FAILING_CMP_STUBS"/* "$SQLITE_LOG_STUBS"/* \
+  "$SWAP_STUBS"/*
 
 # --- fixtures ----------------------------------------------------------------
 
@@ -118,13 +165,22 @@ patch_admin() { # <case dir>
   fi
 }
 
-# Runs the patched copy as fake root. EXTRA_STUB_PATH, if set, goes first on PATH.
+# Runs the patched copy as fake root. EXTRA_STUB_PATH, if set, goes first on PATH. The
+# STUB_*_EXIT variables set the systemctl stub's exit codes.
 admin() { # <case dir> <salo-admin args...>
   local d="$1"
   shift
   [[ -f "$d/salo-admin.sh" ]] || patch_admin "$d"
   unshare -r env PATH="${EXTRA_STUB_PATH:+$EXTRA_STUB_PATH:}$STUBS:$PATH" STUB_LOG_DIR="$d" \
-    bash "$d/salo-admin.sh" "$@"
+    STUB_IS_ACTIVE_EXIT="${STUB_IS_ACTIVE_EXIT:-1}" STUB_STOP_EXIT="${STUB_STOP_EXIT:-0}" \
+    STUB_START_EXIT="${STUB_START_EXIT:-0}" bash "$d/salo-admin.sh" "$@"
+}
+
+# No restore staging directory is left, beside the data dir or in it.
+assert_no_staging() { # <case dir>
+  local left
+  left=("$1"/.salo-restore-staging.* "$1"/data/.salo-restore-staging.* "$1"/data/.restore-staging*)
+  [[ ${#left[@]} -eq 0 ]] || die "staging remains: ${left[*]}"
 }
 
 # A refused restore changed nothing: no systemctl call, no safety backup, no staging.
@@ -136,7 +192,15 @@ assert_restore_refused() { # <case dir> <exit status> [expected stderr text]
   [[ ! -e "$d/systemctl.log" ]] || die "systemctl was called: $(tr '\n' ';' <"$d/systemctl.log")"
   pre=("$d"/data/backups/pre-restore-*)
   [[ ${#pre[@]} -eq 0 ]] || die "a safety backup was made: ${pre[*]}"
-  [[ ! -e "$d/data/.restore-staging" ]] || die ".restore-staging remains"
+  assert_no_staging "$d"
+}
+
+# Prints the marker of each pre-restore-* safety backup, sorted, on one line.
+safety_markers() { # <case dir>
+  local p
+  for p in "$1"/data/backups/pre-restore-*; do
+    sql "$p/salo.db" 'SELECT v FROM marker;'
+  done | sort | tr '\n' ' '
 }
 
 # --- cases -------------------------------------------------------------------
@@ -199,7 +263,7 @@ case_restore_ok() {
   [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-backup ]] || die "live DB lacks the backup's marker"
   grep -qx 'stop salo.service' "$d/systemctl.log" || die "no 'stop salo.service' in systemctl.log"
   grep -qx 'start salo.service' "$d/systemctl.log" || die "no 'start salo.service' in systemctl.log"
-  [[ ! -e "$d/data/.restore-staging" ]] || die ".restore-staging remains"
+  assert_no_staging "$d"
   pre=("$d"/data/backups/pre-restore-*)
   [[ ${#pre[@]} -eq 1 ]] || die "expected one pre-restore-* safety backup, found ${#pre[@]}"
   [[ "$(sql "${pre[0]}/salo.db" 'SELECT v FROM marker;')" == live ]] || die "safety backup lacks the old live DB"
@@ -272,6 +336,7 @@ env PATH="$stubs:$PATH" STUB_LOG_DIR="$d" STUB_IS_ACTIVE_EXIT=0 \
   bash "$d/salo-admin.sh" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
 printf '%s\n' "$status" >"$d/status"
 cp "$m/data/salo.db" "$d/live-after.db"
+ls -A "$m" >"$d/mnt.ls"
 ls -A "$m/data" >"$d/data.ls"
 ls -A "$m/data/backups" >"$d/backups.ls"
 EOF
@@ -288,9 +353,222 @@ case_restore_disk_full() {
   grep -q 'nothing was changed' "$d/err" || die "stderr lacks 'nothing was changed': $(cat "$d/err")"
   cmp -s "$d/live-before.db" "$d/live-after.db" || die "live DB changed"
   ! grep -q '^pre-restore-' "$d/backups.ls" || die "a partial safety backup remains: $(cat "$d/backups.ls")"
-  ! grep -qx '.restore-staging' "$d/data.ls" || die ".restore-staging remains"
+  ! grep -q 'restore-staging' "$d/mnt.ls" "$d/data.ls" || die "staging remains: $(cat "$d/mnt.ls" "$d/data.ls")"
   [[ "$(tr '\n' ';' <"$d/systemctl.log")" == 'is-active --quiet salo.service;stop salo.service;start salo.service;' ]] ||
     die "expected is-active, stop, start; got: $(tr '\n' ';' <"$d/systemctl.log")"
+}
+
+# Runs inside `unshare -rm`: a tmpfs of <size> holds the backup dir, and the live DB is
+# 2 MB of random bytes. At 1m the .backup copy runs out of space; at 3m the copy fits but
+# gzip does not. The backup dir's listing is copied out before the mount goes away.
+BACKUP_FULL_INNER="$(
+  cat <<'EOF'
+set -euo pipefail
+d="$1" stubs="$2" size="$3" runner="$4" backup_sh="$5"
+mount -t tmpfs -o size="$size" tmpfs "$d/data/backups"
+status=0
+if [[ "$runner" == backup.sh ]]; then
+  SALO_DB_PATH="$d/data/salo.db" SALO_BACKUP_DIR="$d/data/backups" bash "$backup_sh" >"$d/out" 2>"$d/err" ||
+    status=$?
+else
+  env PATH="$stubs:$PATH" STUB_LOG_DIR="$d" bash "$d/salo-admin.sh" backup >"$d/out" 2>"$d/err" || status=$?
+fi
+printf '%s\n' "$status" >"$d/status"
+ls -A "$d/data/backups" >"$d/backups.ls"
+EOF
+)"
+
+# A backup that runs out of space fails and leaves nothing in the backup dir.
+backup_full_case() { # <case name> <tmpfs size> <backup.sh|salo-admin>
+  local d
+  d="$(new_case_dir "$1")"
+  sql "$d/data/salo.db" "CREATE TABLE pad(b BLOB); INSERT INTO pad VALUES (randomblob(2000000));"
+  [[ "$3" == backup.sh ]] || patch_admin "$d"
+  unshare -rm bash -c "$BACKUP_FULL_INNER" _ "$d" "$STUBS" "$2" "$3" "$ROOT/deploy/backup.sh" ||
+    die "backup-full setup failed"
+  [[ "$(cat "$d/status")" -ne 0 ]] || die "backup exited 0: $(cat "$d/out")"
+  [[ ! -s "$d/backups.ls" ]] || die "left in the backup dir: $(tr '\n' ' ' <"$d/backups.ls")"
+}
+case_backup_copy_full() { backup_full_case backup_copy_full 1m backup.sh; }
+case_backup_gzip_full() { backup_full_case backup_gzip_full 3m backup.sh; }
+case_admin_backup_fallback_gzip_full() { backup_full_case admin_backup_fallback_gzip_full 3m salo-admin; }
+
+# Two restores within one second each keep their own safety backup, and a third whose safety
+# copy fails removes only its own directory, never an earlier one.
+case_restore_same_second() {
+  local d status=0 pre
+  d="$(new_case_dir restore_same_second)"
+  make_good_db "$d/data/salo.db" original
+  make_good_db "$d/a.db" from-a
+  make_good_db "$d/b.db" from-b
+  gzip -c "$d/a.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  gzip -c "$d/b.db" >"$d/data/backups/salo-20260102-000000.db.gz"
+  EXTRA_STUB_PATH="$SAME_SECOND_STUBS" admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" ||
+    die "first restore failed: $(cat "$d/err")"
+  EXTRA_STUB_PATH="$SAME_SECOND_STUBS" admin "$d" restore salo-20260102-000000.db.gz >"$d/out" 2>"$d/err" ||
+    die "second restore failed: $(cat "$d/err")"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-b ]] || die "live DB lacks the second backup's marker"
+  pre=("$d"/data/backups/pre-restore-*)
+  [[ ${#pre[@]} -eq 2 ]] || die "expected two pre-restore-* safety backups, found ${#pre[@]}: ${pre[*]}"
+  [[ "$(safety_markers "$d")" == "from-a original " ]] || die "safety backups hold: $(safety_markers "$d")"
+
+  EXTRA_STUB_PATH="$SAME_SECOND_STUBS:$FAILING_CMP_STUBS" admin "$d" restore salo-20260101-000000.db.gz \
+    >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "third restore exited 0 although its safety copy failed"
+  grep -qF 'could not make a complete safety backup' "$d/err" || die "unexpected stderr: $(cat "$d/err")"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-b ]] || die "live DB changed"
+  pre=("$d"/data/backups/pre-restore-*)
+  [[ ${#pre[@]} -eq 2 ]] || die "after the failed safety copy, expected two safety backups, found ${#pre[@]}"
+  [[ "$(safety_markers "$d")" == "from-a original " ]] || die "safety backups now hold: $(safety_markers "$d")"
+  assert_no_staging "$d"
+}
+
+# A pre-* directory in which <file> is a symlink to a database outside the backups is refused,
+# and the link's target is untouched: root must not read or write through a link that the
+# salo account, which owns backups/, could plant.
+restore_dir_symlink_case() { # <case name> <salo.db|salo.db-wal|.jwt_secret>
+  local d status=0
+  d="$(new_case_dir "$1")"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  printf 'live-jwt\n' >"$d/data/.jwt_secret"
+  make_good_db "$d/outside.db" outside
+  cp "$d/outside.db" "$d/outside-before.db"
+  mkdir "$d/data/backups/pre-evil"
+  [[ "$2" == salo.db ]] || make_good_db "$d/data/backups/pre-evil/salo.db" from-backup
+  ln -s "$d/outside.db" "$d/data/backups/pre-evil/$2"
+  admin "$d" restore pre-evil >"$d/out" 2>"$d/err" || status=$?
+  assert_restore_refused "$d" "$status" "symbolic link"
+  cmp -s "$d/outside-before.db" "$d/outside.db" || die "the link's target changed"
+  [[ ! -L "$d/data/.jwt_secret" && "$(cat "$d/data/.jwt_secret")" == live-jwt ]] || die "live .jwt_secret changed"
+}
+case_restore_dir_symlinked_db() { restore_dir_symlink_case restore_dir_symlinked_db salo.db; }
+case_restore_dir_symlinked_wal() { restore_dir_symlink_case restore_dir_symlinked_wal salo.db-wal; }
+case_restore_dir_symlinked_jwt() { restore_dir_symlink_case restore_dir_symlinked_jwt .jwt_secret; }
+
+# A backup name that is itself a symlink, to a directory or to a .db.gz outside the backups,
+# is refused.
+case_restore_target_is_symlink() {
+  local d status=0
+  d="$(new_case_dir restore_target_is_symlink)"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  mkdir "$d/elsewhere"
+  make_good_db "$d/elsewhere/salo.db" elsewhere
+  gzip -c "$d/elsewhere/salo.db" >"$d/elsewhere.db.gz"
+  ln -s "$d/elsewhere" "$d/data/backups/pre-link"
+  ln -s "$d/elsewhere.db.gz" "$d/data/backups/salo-20260101-000000.db.gz"
+  admin "$d" restore pre-link >"$d/out" 2>"$d/err" || status=$?
+  assert_restore_refused "$d" "$status" "symbolic link"
+  status=0
+  admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+  assert_restore_refused "$d" "$status" "symbolic link"
+}
+
+# Restore verifies its copy in a new directory beside the data dir, which only root can
+# change, and not inside the data dir, which the salo account owns.
+case_restore_staging_outside_data_dir() {
+  local d parent dir
+  d="$(new_case_dir restore_staging_outside_data_dir)"
+  make_good_db "$d/data/salo.db" live
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  EXTRA_STUB_PATH="$SQLITE_LOG_STUBS" admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" ||
+    die "restore failed: $(cat "$d/err")"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-backup ]] || die "live DB lacks the backup's marker"
+  [[ -s "$d/sqlite3-dirs.log" ]] || die "sqlite3 never checked a staged salo.db"
+  parent="$(cd "$d" && pwd -P)"
+  while IFS= read -r dir; do
+    [[ "$(dirname "$dir")" == "$parent" && "$(basename "$dir")" == .salo-restore-staging.* ]] ||
+      die "the staged copy was checked in $dir, not in a new directory beside the data dir"
+  done <"$d/sqlite3-dirs.log"
+  assert_no_staging "$d"
+}
+
+# If a new staging or safety directory is replaced by a symlink before restore enters it,
+# restore stops before writing anything there, and the live database is unchanged.
+restore_swapped_dir_case() { # <case name> <mktemp template part to swap> <expected stderr text>
+  local d status=0 left
+  d="$(new_case_dir "$1")"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  mkdir "$d/outside-dir"
+  SWAP_MATCH="$2" SWAP_TARGET="$d/outside-dir" EXTRA_STUB_PATH="$SWAP_STUBS" STUB_IS_ACTIVE_EXIT=0 \
+    admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "restore exited 0"
+  grep -qF "$3" "$d/err" || die "stderr lacks '$3': $(cat "$d/err")"
+  cmp -s "$d/live-before.db" "$d/data/salo.db" || die "live DB changed"
+  [[ -d "$d/outside-dir" ]] || die "the symlink's target directory was removed"
+  left=("$d"/outside-dir/* "$d"/outside-dir/.*)
+  [[ ${#left[@]} -eq 0 ]] || die "written through the symlink: ${left[*]}"
+  assert_no_staging "$d"
+}
+case_restore_staging_swapped() {
+  restore_swapped_dir_case restore_staging_swapped .salo-restore-staging. "could not be staged in a private directory"
+}
+case_restore_safety_dir_swapped() {
+  restore_swapped_dir_case restore_safety_dir_swapped pre-restore- "could not make a complete safety backup"
+}
+
+# When others can write to the data dir's parent, restore stages in a new directory inside
+# the data dir instead, on the same filesystem, and still works.
+case_restore_staging_fallback() {
+  local d data dir
+  d="$(new_case_dir restore_staging_fallback)"
+  chmod 0777 "$d"
+  make_good_db "$d/data/salo.db" live
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  EXTRA_STUB_PATH="$SQLITE_LOG_STUBS" admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" ||
+    die "restore failed: $(cat "$d/err")"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-backup ]] || die "live DB lacks the backup's marker"
+  [[ -s "$d/sqlite3-dirs.log" ]] || die "sqlite3 never checked a staged salo.db"
+  data="$(cd "$d/data" && pwd -P)"
+  while IFS= read -r dir; do
+    [[ "$(dirname "$dir")" == "$data" && "$(basename "$dir")" == .salo-restore-staging.* ]] ||
+      die "the staged copy was checked in $dir, not in a new directory in the data dir"
+  done <"$d/sqlite3-dirs.log"
+  assert_no_staging "$d"
+}
+
+# When `systemctl stop` fails, restore restarts the service, changes nothing and says so.
+case_restore_stop_fails() {
+  local d status=0 pre
+  d="$(new_case_dir restore_stop_fails)"
+  make_good_db "$d/data/salo.db" live
+  cp "$d/data/salo.db" "$d/live-before.db"
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  STUB_IS_ACTIVE_EXIT=0 STUB_STOP_EXIT=1 admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" ||
+    status=$?
+  [[ $status -ne 0 ]] || die "restore exited 0"
+  grep -qF 'could not stop salo.service; nothing was changed.' "$d/err" || die "unexpected stderr: $(cat "$d/err")"
+  cmp -s "$d/live-before.db" "$d/data/salo.db" || die "live DB changed"
+  pre=("$d"/data/backups/pre-restore-*)
+  [[ ${#pre[@]} -eq 0 ]] || die "a safety backup was made: ${pre[*]}"
+  assert_no_staging "$d"
+  [[ "$(tr '\n' ';' <"$d/systemctl.log")" == 'is-active --quiet salo.service;stop salo.service;start salo.service;' ]] ||
+    die "expected is-active, stop, start; got: $(tr '\n' ';' <"$d/systemctl.log")"
+}
+
+# When `systemctl start` fails after the database was replaced, restore exits non-zero and
+# names the safety backup.
+case_restore_start_fails() {
+  local d status=0 pre
+  d="$(new_case_dir restore_start_fails)"
+  make_good_db "$d/data/salo.db" live
+  make_good_db "$d/snapshot.db" from-backup
+  gzip -c "$d/snapshot.db" >"$d/data/backups/salo-20260101-000000.db.gz"
+  STUB_START_EXIT=1 admin "$d" restore salo-20260101-000000.db.gz >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "restore exited 0"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == from-backup ]] || die "live DB lacks the backup's marker"
+  pre=("$d"/data/backups/pre-restore-*)
+  [[ ${#pre[@]} -eq 1 ]] || die "expected one pre-restore-* safety backup, found ${#pre[@]}"
+  grep -qF "salo.service did not start" "$d/err" || die "stderr does not say the start failed: $(cat "$d/err")"
+  grep -qF "${pre[0]}" "$d/err" || die "stderr does not name the safety backup: $(cat "$d/err")"
+  assert_no_staging "$d"
 }
 
 case_restore_dir_with_wal() {
@@ -306,7 +584,7 @@ case_restore_dir_with_wal() {
   admin "$d" restore pre-test >"$d/out" 2>"$d/err" || die "restore failed: $(cat "$d/err")"
   [[ "$(sql "$d/data/salo.db" 'SELECT count(*) FROM marker;')" == 3 ]] || die "live DB lacks the 3 WAL rows"
   [[ "$(cat "$d/data/.jwt_secret")" == fixture-jwt ]] || die ".jwt_secret not restored"
-  [[ ! -e "$d/data/.restore-staging" ]] || die ".restore-staging remains"
+  assert_no_staging "$d"
 }
 
 case_admin_db_check() {
@@ -368,12 +646,19 @@ run_case backup_corrupt
 if unshare -r true 2>/dev/null; then
   mkdir "$TMP/tmpfs-probe"
   if unshare -rm mount -t tmpfs -o size=1m tmpfs "$TMP/tmpfs-probe" 2>/dev/null; then
-    run_case restore_disk_full
+    for name in restore_disk_full backup_copy_full backup_gzip_full admin_backup_fallback_gzip_full; do
+      run_case "$name"
+    done
   else
-    echo "SKIP restore_disk_full (no tmpfs mount in a user namespace)"
+    echo "SKIP restore_disk_full, backup_copy_full, backup_gzip_full, admin_backup_fallback_gzip_full" \
+      "(no tmpfs mount in a user namespace)"
   fi
   for name in admin_backup_fallback_ok admin_backup_fallback_corrupt restore_ok restore_corrupt \
-    restore_truncated restore_empty restore_no_tables restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
+    restore_truncated restore_empty restore_no_tables restore_same_second restore_dir_symlinked_db \
+    restore_dir_symlinked_wal restore_dir_symlinked_jwt restore_target_is_symlink \
+    restore_staging_outside_data_dir restore_staging_fallback restore_staging_swapped \
+    restore_safety_dir_swapped restore_stop_fails restore_start_fails \
+    restore_dir_with_wal admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
     run_case "$name"
   done
 else
