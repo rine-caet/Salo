@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod dbcheck;
 pub mod error;
 pub mod ledger;
 pub mod providers;
