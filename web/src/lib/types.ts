@@ -269,7 +269,8 @@ export type RecurrenceRule =
   | { type: 'daily' }
   | { type: 'weekdays'; days: number[] }
   | { type: 'weekly'; weekday: number }
-  | { type: 'monthly'; day_of_month: number };
+  | { type: 'monthly'; day_of_month: number }
+  | { type: 'interval_days'; every_n: number; anchor_date: string };
 
 export interface RpgDeltaResult {
   level: number;
@@ -340,6 +341,11 @@ export interface HabitDto {
   archived: boolean;
   created_at: string;
   updated_at: string;
+  reset_frequency: 'daily' | 'weekly' | 'monthly';
+  streak_protection: boolean;
+  tags: TagDto[];
+  period_up: number;
+  period_down: number;
 }
 
 export interface ScoreHabitResponse {
@@ -362,6 +368,10 @@ export interface TaskDto {
   tags: TagDto[];
   created_at: string;
   updated_at: string;
+  priority: 'normal' | 'urgent';
+  streak_protection: boolean;
+  streak: number;
+  recurrence_history: { effective_from: string; value: RecurrenceRule }[];
 }
 
 export interface ToggleTaskResponse {
