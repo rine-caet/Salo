@@ -362,7 +362,7 @@ class SaloStore {
   async loadQuestsSnapshot() {
     if ((await getQueueCount()) > 0) return;
     try {
-      const snap = await api.getQuestsSnapshot();
+      const snap = await api.getQuestsSnapshot(todayIsoDate());
       this.applySnapshotToState(snap);
       await saveKvCache('quests_snapshot', snap);
       void syncLocalQuestNotifications(snap.upcoming_reminders, true);
@@ -729,6 +729,11 @@ class SaloStore {
       archived: false,
       created_at: now,
       updated_at: now,
+      reset_frequency: 'daily',
+      streak_protection: false,
+      tags: [],
+      period_up: 0,
+      period_down: 0,
     };
     this.habits = [habit, ...this.habits];
     this.bumpQuests();
@@ -835,6 +840,10 @@ class SaloStore {
       tags: selectedTags,
       created_at: now,
       updated_at: now,
+      priority: 'normal',
+      streak_protection: false,
+      streak: 0,
+      recurrence_history: recurrence ? [{ effective_from: today, value: recurrence }] : [],
     };
 
     this.tasks = [task, ...this.tasks];

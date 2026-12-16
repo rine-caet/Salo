@@ -53,7 +53,9 @@
   function detectRecurrenceMode(
     rule: RecurrenceRule | null,
   ): { mode: 'daily' | 'mwf' | 'custom' | 'weekly' | 'monthly'; days: number[] } {
-    if (!rule || rule.type === 'daily') return { mode: 'daily', days: [1, 3, 5] };
+    if (!rule || rule.type === 'daily' || rule.type === 'interval_days') {
+      return { mode: 'daily', days: [1, 3, 5] };
+    }
     if (rule.type === 'weekly') return { mode: 'weekly', days: [1, 3, 5] };
     if (rule.type === 'monthly') return { mode: 'monthly', days: [1, 3, 5] };
     const sorted = [...rule.days].sort((a, b) => a - b);

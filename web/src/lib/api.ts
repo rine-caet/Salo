@@ -145,7 +145,7 @@ async function tryRefreshToken(): Promise<boolean> {
   return refreshInFlight;
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   init: RequestInit = {},
   retryOn401 = true,
@@ -551,7 +551,8 @@ export const api = {
     request<CalendarMonthResponse>(`/api/v1/calendar/${year}/${month}`),
   getCalendarDay: (date: string) =>
     request<CalendarDayResponse>(`/api/v1/calendar/day/${encodeURIComponent(date)}`),
-  getQuestsSnapshot: () => request<QuestsSnapshotResponse>('/api/v1/quests/snapshot'),
+  getQuestsSnapshot: (today?: string) =>
+    request<QuestsSnapshotResponse>(`/api/v1/quests/snapshot${today ? `?today=${today}` : ''}`),
 
   getNotificationSettings: () =>
     request<NotificationSettingsDto>('/api/v1/notifications/settings'),

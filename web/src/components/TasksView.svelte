@@ -33,6 +33,7 @@
       const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       return `Weekly (${labels[rule.weekday] ?? ''})`;
     }
+    if (rule.type === 'interval_days') return `Every ${rule.every_n} days`;
     return `Monthly (Day ${rule.day_of_month})`;
   }
 
