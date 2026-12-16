@@ -7,6 +7,7 @@ pub mod foods;
 pub mod health;
 pub mod hero;
 pub mod notifications;
+pub mod pantry;
 pub mod profile;
 pub mod quests;
 pub mod recipes;

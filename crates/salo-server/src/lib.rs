@@ -78,13 +78,23 @@ pub fn build_app(state: AppState) -> Router {
         .route("/foods/custom", post(routes::foods::create_custom_food))
         .route(
             "/foods/custom/{id}",
-            delete(routes::foods::delete_custom_food),
+            put(routes::foods::update_custom_food).delete(routes::foods::delete_custom_food),
+        )
+        .route("/foods/{id}/copy", post(routes::foods::copy_food))
+        .route("/pantry", get(routes::pantry::list_pantry))
+        .route("/pantry/items", post(routes::pantry::save_pantry_item))
+        .route(
+            "/pantry/items/{food_id}",
+            delete(routes::pantry::remove_pantry_item),
         )
         .route(
             "/recipes",
             get(routes::recipes::list_recipes).post(routes::recipes::create_recipe),
         )
-        .route("/recipes/{id}", delete(routes::recipes::delete_recipe))
+        .route(
+            "/recipes/{id}",
+            put(routes::recipes::update_recipe).delete(routes::recipes::delete_recipe),
+        )
         .route("/diary/{date}", get(routes::diary::get_diary_day))
         .route("/diary/entries", post(routes::diary::create_diary_entry))
         .route("/diary/quick-add", post(routes::diary::quick_add_diary_entry))

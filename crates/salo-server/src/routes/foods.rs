@@ -228,26 +228,13 @@ pub async fn create_custom_food(
     validate_nutrients_per_100(&req.nutrients_per_100)?;
 
     let food_id = format!("cust_{}", Uuid::new_v4().simple());
-    let base_unit = match req.base_unit {
-        BaseUnit::Gram => "gram",
-        BaseUnit::Milliliter => "milliliter",
-    };
+    let base_unit = base_unit_str(req.base_unit);
     let source = match FoodSource::Custom {
         FoodSource::Custom => "custom",
         _ => "custom",
     };
-    let barcode = req
-        .barcode
-        .as_deref()
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-        .map(ToString::to_string);
-    let brand = req
-        .brand
-        .as_deref()
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-        .map(ToString::to_string);
+    let barcode = clean_opt(req.barcode.as_deref());
+    let brand = clean_opt(req.brand.as_deref());
     let now = Utc::now().to_rfc3339();
 
     let mut tx = state.pool.begin().await?;
@@ -278,29 +265,10 @@ pub async fn create_custom_food(
     .bind(&now)
     .execute(&mut *tx)
     .await
-    .map_err(|e| {
-        if e.to_string().contains("UNIQUE") {
-            AppError::Conflict("a food with this barcode already exists".to_string())
-        } else {
-            AppError::Sqlx(e)
-        }
-    })?;
+    .map_err(barcode_conflict)?;
 
-    for (idx, p) in req.portions.iter().enumerate() {
-        if p.gram_weight <= 0.0 || !p.gram_weight.is_finite() {
-            return Err(AppError::BadRequest(
-                "portion gram_weight must be positive".to_string(),
-            ));
-        }
-        let pid = format!("{food_id}_p{idx}");
-        sqlx::query("INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)")
-            .bind(pid)
-            .bind(&food_id)
-            .bind(p.label.trim())
-            .bind(p.gram_weight)
-            .execute(&mut *tx)
-            .await?;
-    }
+    validate_portions(&req.portions)?;
+    insert_portions(&mut tx, &food_id, &req.portions).await?;
 
     tx.commit().await?;
 
@@ -308,6 +276,172 @@ pub async fn create_custom_food(
         .await?
         .ok_or_else(|| AppError::Internal("failed to reload created food".to_string()))?;
     Ok(Json(created))
+}
+
+/// Replaces a custom food's nutrients and portions; only its owner may edit (copy shared foods first).
+pub async fn update_custom_food(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CreateCustomFoodRequest>,
+) -> AppResult<Json<FoodDto>> {
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("food name is required".to_string()));
+    }
+    validate_nutrients_per_100(&req.nutrients_per_100)?;
+    validate_portions(&req.portions)?;
+    let base_unit = base_unit_str(req.base_unit);
+    let barcode = clean_opt(req.barcode.as_deref());
+    let brand = clean_opt(req.brand.as_deref());
+
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let row = sqlx::query("SELECT owner_user_id, source FROM foods WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("food not found".to_string()))?;
+    let owner: Option<String> = row.get("owner_user_id");
+    let source: String = row.get("source");
+    if owner.as_deref() != Some(auth.user_id.as_str()) || source != "custom" {
+        return Err(AppError::Forbidden(
+            "only your own custom foods can be edited; copy it first".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE foods
+        SET name = ?, brand = ?, barcode = ?, base_unit = ?, kcal_per_100 = ?,
+            protein_per_100 = ?, carbs_per_100 = ?, fat_per_100 = ?, fiber_per_100 = ?,
+            sugar_per_100 = ?, sodium_mg_per_100 = ?
+        WHERE id = ?
+        "#,
+    )
+    .bind(&name)
+    .bind(&brand)
+    .bind(&barcode)
+    .bind(base_unit)
+    .bind(req.nutrients_per_100.kcal)
+    .bind(req.nutrients_per_100.protein_g)
+    .bind(req.nutrients_per_100.carbs_g)
+    .bind(req.nutrients_per_100.fat_g)
+    .bind(req.nutrients_per_100.fiber_g)
+    .bind(req.nutrients_per_100.sugar_g)
+    .bind(req.nutrients_per_100.sodium_mg)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await
+    .map_err(barcode_conflict)?;
+
+    sqlx::query("DELETE FROM food_portions WHERE food_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    insert_portions(&mut tx, &id, &req.portions).await?;
+    tx.commit().await?;
+
+    let updated = find_food_by_id(&state.pool, &auth.user_id, &id)
+        .await?
+        .ok_or_else(|| AppError::Internal("failed to reload updated food".to_string()))?;
+    Ok(Json(updated))
+}
+
+/// Copies any food the user can see into a new owned custom food (no barcode) they may edit.
+pub async fn copy_food(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<FoodDto>> {
+    let src = find_food_by_id(&state.pool, &auth.user_id, &id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("food not found".to_string()))?;
+    let new_id = format!("cust_{}", Uuid::new_v4().simple());
+    let now = Utc::now().to_rfc3339();
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        r#"
+        INSERT INTO foods (
+            id, source, external_id, barcode, name, brand, owner_user_id,
+            base_unit, kcal_per_100, protein_per_100, carbs_per_100, fat_per_100,
+            fiber_per_100, sugar_per_100, sodium_mg_per_100, cached_at
+        )
+        VALUES (?, 'custom', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(&new_id)
+    .bind(&src.name)
+    .bind(&src.brand)
+    .bind(&auth.user_id)
+    .bind(&src.base_unit)
+    .bind(src.nutrients_per_100.kcal)
+    .bind(src.nutrients_per_100.protein_g)
+    .bind(src.nutrients_per_100.carbs_g)
+    .bind(src.nutrients_per_100.fat_g)
+    .bind(src.nutrients_per_100.fiber_g)
+    .bind(src.nutrients_per_100.sugar_g)
+    .bind(src.nutrients_per_100.sodium_mg)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+    insert_portions(&mut tx, &new_id, &src.portions).await?;
+    tx.commit().await?;
+
+    let copy = find_food_by_id(&state.pool, &auth.user_id, &new_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("failed to reload copied food".to_string()))?;
+    Ok(Json(copy))
+}
+
+fn base_unit_str(unit: BaseUnit) -> &'static str {
+    match unit {
+        BaseUnit::Gram => "gram",
+        BaseUnit::Milliliter => "milliliter",
+    }
+}
+
+fn clean_opt(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(ToString::to_string)
+}
+
+fn validate_portions(portions: &[FoodPortion]) -> AppResult<()> {
+    for p in portions {
+        if p.gram_weight <= 0.0 || !p.gram_weight.is_finite() {
+            return Err(AppError::BadRequest(
+                "portion gram_weight must be positive".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn barcode_conflict(e: sqlx::Error) -> AppError {
+    if e.to_string().contains("UNIQUE") {
+        AppError::Conflict("a food with this barcode already exists".to_string())
+    } else {
+        AppError::Sqlx(e)
+    }
+}
+
+async fn insert_portions(
+    conn: &mut sqlx::SqliteConnection,
+    food_id: &str,
+    portions: &[FoodPortion],
+) -> AppResult<()> {
+    for (idx, p) in portions.iter().enumerate() {
+        sqlx::query("INSERT INTO food_portions (id, food_id, label, gram_weight) VALUES (?, ?, ?, ?)")
+            .bind(format!("{food_id}_p{idx}"))
+            .bind(food_id)
+            .bind(p.label.trim())
+            .bind(p.gram_weight)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Deletes a custom food owned by the current user.
@@ -466,7 +600,7 @@ async fn search_local_fts(
     hydrate_food_rows(pool, rows).await
 }
 
-async fn hydrate_food_rows(
+pub(crate) async fn hydrate_food_rows(
     pool: &SqlitePool,
     rows: Vec<sqlx::sqlite::SqliteRow>,
 ) -> AppResult<Vec<FoodDto>> {
