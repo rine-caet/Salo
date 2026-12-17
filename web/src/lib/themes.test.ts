@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cssDeclarations, parseColor, resolveColour } from './contrast.ts';
-import { lightFor } from './light.ts';
+import { LIGHT_VAR_NAMES, lightFor } from './light.ts';
 import { DEFAULT_NEW_THEME, THEME_LIST, themeMeta } from './themes.ts';
 
 const fsModule = 'node:fs';
@@ -50,5 +50,26 @@ test('light_themes_declare_light_color_scheme', () => {
   for (const t of THEME_LIST) {
     const scheme = tokensOf(t.id)['color-scheme'];
     assert.equal(scheme, t.kind === 'light' ? 'light' : 'dark', t.id);
+  }
+});
+
+test('light_variables_are_set_on_the_root_only', () => {
+  // WindowLight writes the time-of-day surfaces on <html>; a copy on .salo-shell would hide them
+  // from the app and freeze it at that value all day.
+  for (const t of THEME_LIST) {
+    const shell = cssDeclarations(css, `[data-theme="${t.id}"] .salo-shell`);
+    const frozen = LIGHT_VAR_NAMES.filter((n) => n in shell);
+    assert.deepEqual(frozen, [], `${t.id} sets light variables on .salo-shell`);
+  }
+});
+
+test('light_themes_css_surfaces_match_the_light', () => {
+  // The static surfaces paint before the light starts; on light themes they are the light's own.
+  for (const t of THEME_LIST.filter((x) => x.kind === 'light')) {
+    const tokens = tokensOf(t.id);
+    const midday = lightFor('midday', 720, t.id);
+    for (const k of ['--canvas', '--card', '--raised'] as const) {
+      assert.equal(hex(tokens[k]), hex(midday[k]), `${t.id} ${k}`);
+    }
   }
 });
