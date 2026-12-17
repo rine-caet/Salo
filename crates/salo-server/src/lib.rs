@@ -156,6 +156,10 @@ pub fn build_app(state: AppState) -> Router {
         .route("/hero/tapestry", put(routes::hero::put_tapestry))
         .route("/hero/boss", get(routes::recap::get_boss))
         .route(
+            "/journal/{date}",
+            get(routes::journal::get_journal).put(routes::journal::put_journal),
+        )
+        .route(
             "/hero/recap/{date}",
             get(routes::recap::get_recap).put(routes::recap::put_recap),
         )

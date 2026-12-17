@@ -128,6 +128,18 @@ pub async fn export_json(
         &[("food_id", Col::Text), ("added_at", Col::Text)],
     )
     .await?;
+    let journal_entries = export_rows(
+        &state.pool,
+        "SELECT date, body, word_count, updated_at FROM journal_entries WHERE user_id = ? ORDER BY date ASC",
+        &auth.user_id,
+        &[
+            ("date", Col::Text),
+            ("body", Col::Text),
+            ("word_count", Col::Int),
+            ("updated_at", Col::Text),
+        ],
+    )
+    .await?;
     let daily_recaps = export_rows(
         &state.pool,
         "SELECT date, note, hearth_claimed_at, updated_at FROM daily_recaps WHERE user_id = ? ORDER BY date ASC",
@@ -163,6 +175,7 @@ pub async fn export_json(
             "weight_milestones": weight_milestones,
             "pantry_items": pantry_items,
             "daily_recaps": daily_recaps,
+            "journal_entries": journal_entries,
             "preferences": preferences,
         })),
     ))

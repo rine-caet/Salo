@@ -23,6 +23,7 @@ use crate::routes::hero::{
     update_tapestry_internal, NutritionRewardKind, UpdateAvatarRequest, UpdateHeroSettingsRequest,
     UpdateTapestryRequest,
 };
+use crate::routes::journal::put_journal_internal;
 use crate::routes::milestones::{
     create_milestone_internal, delete_milestone_internal, update_milestone_internal,
     CreateMilestoneRequest, UpdateMilestoneRequest,
@@ -237,6 +238,10 @@ pub enum SyncOperation {
         date: String,
         #[serde(flatten)]
         req: UpdateRecapRequest,
+    },
+    SaveJournal {
+        date: String,
+        body: String,
     },
     /// `today` is the client's date when it claimed, so a claim synced days later still counts.
     ClaimHearth {
@@ -548,6 +553,9 @@ pub async fn sync_batch(
             }
             SyncOperation::SaveRecapNote { date, req } => ignore_not_found(
                 put_recap_note_internal(&state.pool, &auth.user_id, &date, req.note).await,
+            ),
+            SyncOperation::SaveJournal { date, body } => ignore_not_found(
+                put_journal_internal(&state.pool, &auth.user_id, &date, &body).await,
             ),
             SyncOperation::ClaimHearth { date, req } => match resolve_today(req.today.as_deref()) {
                 Ok(today) => ignore_not_found(

@@ -212,6 +212,8 @@ pub struct CalendarDaySummaryDto {
     /// `scheduled|in_progress|done|rest|missed`, or null when nothing is planned or logged.
     pub workout_status: Option<String>,
     pub level: Option<u8>,
+    /// The day has a journal entry.
+    pub has_journal: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1777,6 +1779,13 @@ pub async fn get_calendar_month(
         .await?;
 
     let lookups = load_task_lookups(&state.pool, &user.user_id, None).await?;
+    let journal = crate::routes::journal::journal_dates(
+        &state.pool,
+        &user.user_id,
+        &format!("{year:04}-{month:02}-01"),
+        &format!("{year:04}-{month:02}-{total_days:02}"),
+    )
+    .await?;
     // Built once per task: date-independent fields plus the history to test each day against.
     let tasks: Vec<TaskDto> = rows
         .iter()
@@ -1839,6 +1848,7 @@ pub async fn get_calendar_month(
             }
         }
 
+        let has_journal = journal.contains(&date);
         days.push(CalendarDaySummaryDto {
             date,
             todo_due_count,
@@ -1850,6 +1860,7 @@ pub async fn get_calendar_month(
             urgent_count: facts[day as usize - 1].urgent_count,
             workout_status: facts[day as usize - 1].workout_status.clone(),
             level: facts[day as usize - 1].level,
+            has_journal,
         });
     }
 
