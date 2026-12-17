@@ -96,7 +96,7 @@ async fn preferences_theme_and_legacy_light_modes() {
     let d = srv
         .json(Method::GET, "/api/v1/preferences", Some(&tok), None)
         .await;
-    assert_eq!(d["theme"], "walnut");
+    assert_eq!(d["theme"], "meadow"); // new accounts start on Meadow linen (0.3.2)
 
     let p = srv
         .json(

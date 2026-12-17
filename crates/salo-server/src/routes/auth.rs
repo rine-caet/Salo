@@ -148,6 +148,16 @@ pub async fn register(
     .execute(&mut *tx)
     .await?;
 
+    // New accounts start on Meadow linen. Accounts made before 0.3.2 with no preferences row
+    // keep reading Walnut, the stored default.
+    sqlx::query(
+        "INSERT OR IGNORE INTO user_preferences (user_id, theme, updated_at) VALUES (?, 'meadow', ?)",
+    )
+    .bind(&user_id)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
     if let Some(code) = invite_code_used {
         sqlx::query("UPDATE invite_codes SET used_by = ? WHERE code = ?")
             .bind(&user_id)

@@ -8,6 +8,12 @@ use serde_json::json;
 async fn preferences_defaults_and_update() {
     let srv = TestServer::new().await;
     let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    // Defaults are what an account with no preferences row reads (registration now writes one).
+    let id = srv.user_id("rine").await;
+    srv.sql_exec(&format!(
+        "DELETE FROM user_preferences WHERE user_id = '{id}'"
+    ))
+    .await;
 
     let d = srv
         .json(Method::GET, "/api/v1/preferences", Some(&token), None)
@@ -108,5 +114,5 @@ async fn preferences_defaults_and_update() {
     assert_eq!(f["light_mode"], "auto");
     assert_eq!(f["default_rest_sec"], 90);
     assert!(f["goal_weight_kg"].is_null());
-    assert_eq!(f["updated_at"], "1970-01-01T00:00:00+00:00");
+    assert_eq!(f["theme"], "meadow"); // a new account's own row, not the admin's
 }

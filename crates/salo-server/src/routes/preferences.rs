@@ -12,7 +12,17 @@ use crate::routes::hero::deserialize_double_option;
 use crate::AppState;
 
 const LIGHT_MODES: [&str; 5] = ["auto", "morning", "midday", "golden", "night"];
-const THEMES: [&str; 3] = ["walnut", "mossy", "sandstone"];
+const THEMES: [&str; 9] = [
+    "walnut",
+    "mossy",
+    "sandstone",
+    "meadow",
+    "honey",
+    "terracotta",
+    "driftwood",
+    "rainy",
+    "heather",
+];
 
 /// v0.2.0 clients still send the old light modes while they upgrade: map them to
 /// (light_mode, theme to set). "sandstone" was a light mode then and is a theme now.
