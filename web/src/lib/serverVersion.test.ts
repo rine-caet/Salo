@@ -16,8 +16,10 @@ test('too_old', () => {
   assert.equal(isServerTooOld({ api_level: 2 }), true);
   // 0.3.0 servers refuse save_journal, and refused ops are dropped.
   assert.equal(isServerTooOld({ api_level: 3 }), true);
-  assert.equal(isServerTooOld({ api_level: 4 }), false);
-  assert.equal(REQUIRED_API_LEVEL, 4);
+  // 0.3.1 servers refuse the six new theme names, which drops the whole preferences op.
+  assert.equal(isServerTooOld({ api_level: 4 }), true);
+  assert.equal(isServerTooOld({ api_level: 5 }), false);
+  assert.equal(REQUIRED_API_LEVEL, 5);
 });
 
 test('message_exact', () => {

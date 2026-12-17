@@ -202,6 +202,147 @@
   --on-accent: var(--on-sage);
 }
 
+/* 0.3.2 colour schemes (themes.ts lists them; light.ts gives their surfaces through the day).
+   Light themes: dark text, fixed surfaces, a soft warm window light. Mid themes (Rainy window,
+   Heather): light text on lighter blue and lilac surfaces with an amber button and dark text on it. */
+/* Meadow linen */
+[data-theme="meadow"],
+[data-theme="meadow"] .salo-shell {
+  color-scheme: light;
+  --tray-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(44, 58, 40, 0.08);
+  --shadow-card: 0 6px 18px rgba(44, 58, 40, 0.08);
+  --cream: #2c3a28;
+  --muted: #4d5a49;
+  --hair: rgba(44, 58, 40, 0.08);
+  --hair-strong: rgba(44, 58, 40, 0.14);
+  --well: rgba(44, 58, 40, 0.07);
+  --sage-btn: #4a6b3e;
+  --on-sage: #f6f9ee;
+  --sage-ink: #38592d;
+  --amber-ink: #7a4f10;
+  --teal-ink: #336b66;
+  --terra-ink: #9e4838;
+  --on-accent: var(--on-sage);
+  --canvas: rgb(230, 236, 220);
+  --card: rgb(243, 246, 236);
+  --raised: rgb(216, 225, 203);
+  --lamp: rgba(217, 150, 67, 0);
+}
+
+/* Honey oak */
+[data-theme="honey"],
+[data-theme="honey"] .salo-shell {
+  color-scheme: light;
+  --tray-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(44, 32, 19, 0.08);
+  --shadow-card: 0 6px 18px rgba(44, 32, 19, 0.08);
+  --cream: #2c2013;
+  --muted: #58422b;
+  --hair: rgba(44, 32, 19, 0.08);
+  --hair-strong: rgba(44, 32, 19, 0.14);
+  --well: rgba(44, 32, 19, 0.07);
+  --sage-btn: #7a5424;
+  --on-sage: #fff8e8;
+  --sage-ink: #3d5a30;
+  --amber-ink: #7a410a;
+  --teal-ink: #27514d;
+  --terra-ink: #78372b;
+  --on-accent: var(--on-sage);
+  --canvas: rgb(233, 214, 180);
+  --card: rgb(244, 232, 208);
+  --raised: rgb(220, 197, 156);
+  --lamp: rgba(217, 150, 67, 0);
+}
+
+/* Terracotta */
+[data-theme="terracotta"],
+[data-theme="terracotta"] .salo-shell {
+  color-scheme: light;
+  --tray-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(64, 40, 31, 0.08);
+  --shadow-card: 0 6px 18px rgba(64, 40, 31, 0.08);
+  --cream: #40281f;
+  --muted: #634538;
+  --hair: rgba(64, 40, 31, 0.08);
+  --hair-strong: rgba(64, 40, 31, 0.14);
+  --well: rgba(64, 40, 31, 0.07);
+  --sage-btn: #a2503b;
+  --on-sage: #fff6ef;
+  --sage-ink: #3f5b30;
+  --amber-ink: #72490c;
+  --teal-ink: #2a5854;
+  --terra-ink: #823b2e;
+  --on-accent: var(--on-sage);
+  --canvas: rgb(239, 220, 208);
+  --card: rgb(248, 236, 228);
+  --raised: rgb(228, 205, 189);
+  --lamp: rgba(217, 150, 67, 0);
+}
+
+/* Driftwood */
+[data-theme="driftwood"],
+[data-theme="driftwood"] .salo-shell {
+  color-scheme: light;
+  --tray-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(42, 33, 24, 0.08);
+  --shadow-card: 0 6px 18px rgba(42, 33, 24, 0.08);
+  --cream: #2a2118;
+  --muted: #43382c;
+  --hair: rgba(42, 33, 24, 0.08);
+  --hair-strong: rgba(42, 33, 24, 0.14);
+  --well: rgba(42, 33, 24, 0.07);
+  --sage-btn: #5b4a38;
+  --on-sage: #f7efe2;
+  --sage-ink: #2a4622;
+  --amber-ink: #5c3a04;
+  --teal-ink: #1f423e;
+  --terra-ink: #602c22;
+  --on-accent: var(--on-sage);
+  --canvas: rgb(203, 191, 174);
+  --card: rgb(217, 207, 192);
+  --raised: rgb(189, 176, 157);
+  --lamp: rgba(217, 150, 67, 0);
+}
+
+/* Rainy window */
+[data-theme="rainy"],
+[data-theme="rainy"] .salo-shell {
+  color-scheme: dark;
+  --cream: #f6f2e8;
+  --muted: #d6e0e5;
+  --hair: rgba(246, 242, 232, 0.05);
+  --hair-strong: rgba(246, 242, 232, 0.12);
+  --sage-btn: #d9a35a;
+  --on-sage: #2a1c0c;
+  --sage-ink: #bde0b8;
+  --amber-ink: #f3cc91;
+  --teal-ink: #b9d9d5;
+  --terra-ink: #f3cac1;
+  --teal-btn: #47948e;
+  --terra-btn: #c67061;
+  --canvas: rgb(52, 66, 76);
+  --card: rgb(62, 77, 89);
+  --raised: rgb(73, 90, 103);
+}
+
+/* Heather */
+[data-theme="heather"],
+[data-theme="heather"] .salo-shell {
+  color-scheme: dark;
+  --cream: #f8f2ea;
+  --muted: #ded8ec;
+  --hair: rgba(248, 242, 234, 0.05);
+  --hair-strong: rgba(248, 242, 234, 0.12);
+  --sage-btn: #e0b06a;
+  --on-sage: #2b1d0e;
+  --sage-ink: #c6e2bb;
+  --amber-ink: #f4d08e;
+  --teal-ink: #bddbd7;
+  --terra-ink: #f3ccc3;
+  --teal-btn: #48968f;
+  --terra-btn: #c77263;
+  --canvas: rgb(68, 62, 88);
+  --card: rgb(79, 72, 106);
+  --raised: rgb(91, 83, 120);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;

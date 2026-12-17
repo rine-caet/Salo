@@ -1,6 +1,7 @@
 // Pure helpers for the app shell's appearance and navigation. Type-only imports, no DOM.
 
 import type { LightMode, Phase, Theme } from './light';
+import { DEFAULT_NEW_THEME, THEME_LIST } from './themes.ts';
 import type { PreferencesDto } from './types';
 
 export type TabId = 'workout' | 'diet' | 'weight' | 'plan' | 'hero' | 'settings';
@@ -41,13 +42,13 @@ export function phaseLabel(p: Phase): string {
 }
 
 const LIGHT_MODES: readonly LightMode[] = ['auto', 'morning', 'midday', 'golden', 'night'];
-const THEMES: readonly Theme[] = ['walnut', 'mossy', 'sandstone'];
+const THEMES: readonly Theme[] = THEME_LIST.map((t) => t.id);
 // v0.2.0 light modes, as a saved copy from before the update may hold them.
 const LEGACY_LIGHT: Record<string, LightMode> = { dawn: 'morning', day: 'midday', dusk: 'golden' };
 
-/** The server's defaults for a user with no saved preferences. */
+/** A fresh install's preferences: a new account's server defaults (Meadow linen). */
 export const DEFAULT_PREFERENCES: Readonly<PreferencesDto> = {
-  theme: 'walnut',
+  theme: DEFAULT_NEW_THEME,
   light_mode: 'auto',
   window_light: true,
   default_rest_sec: 90,
@@ -67,14 +68,16 @@ export function restorePreferences(saved: string | null, legacyTheme: string | n
     raw = null;
   }
   if (typeof raw !== 'object' || raw === null) {
-    return { ...DEFAULT_PREFERENCES, theme: migrateLegacyAppearance(legacyTheme) };
+    // A 0.1.x key means an existing account; with none this is a fresh install.
+    return { ...DEFAULT_PREFERENCES, theme: legacyTheme === null ? DEFAULT_NEW_THEME : migrateLegacyAppearance(legacyTheme) };
   }
   const r = raw as Record<string, unknown>;
   const d = DEFAULT_PREFERENCES;
   const legacy = typeof r.light_mode === 'string' ? LEGACY_LIGHT[r.light_mode] : undefined;
   return {
     theme:
-      THEMES.find((t) => t === r.theme) ?? (r.light_mode === 'sandstone' ? 'sandstone' : d.theme),
+      // A saved copy belongs to an existing account: without a known theme it stays on Walnut.
+      THEMES.find((t) => t === r.theme) ?? (r.light_mode === 'sandstone' ? 'sandstone' : 'walnut'),
     light_mode: LIGHT_MODES.find((m) => m === r.light_mode) ?? legacy ?? d.light_mode,
     window_light: typeof r.window_light === 'boolean' ? r.window_light : d.window_light,
     default_rest_sec: Number.isFinite(r.default_rest_sec) ? (r.default_rest_sec as number) : d.default_rest_sec,

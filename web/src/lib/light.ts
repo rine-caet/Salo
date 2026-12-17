@@ -7,7 +7,8 @@
 
 export type Phase = 'night' | 'dawn' | 'morning' | 'midday' | 'afternoon' | 'late' | 'golden' | 'dusk';
 export type LightMode = 'auto' | 'morning' | 'midday' | 'golden' | 'night';
-export type Theme = 'walnut' | 'mossy' | 'sandstone';
+import type { Theme } from './themes';
+export type { Theme } from './themes';
 
 export const PHASES: readonly Phase[] = [
   'night', 'dawn', 'morning', 'midday', 'afternoon', 'late', 'golden', 'dusk',
@@ -101,18 +102,66 @@ const LOOKS: Record<Phase, Look> = {
 // Mossy cabin: walnut's surfaces with the channels turned green (r, g, b) -> (b, r, g).
 const moss = (c: Rgb): Rgb => [c[2], c[0], c[1]];
 
-// Sandstone: the light theme. Fixed surfaces and a soft warm light; the shaft's geometry still
-// follows the sun.
-const SANDSTONE = {
-  canvas: [245, 239, 230] as Rgb, card: [251, 247, 241] as Rgb, raised: [239, 231, 218] as Rgb,
-  sun: [255, 226, 170, 0.28] as Rgba, shaftO: 0.3, tint: [255, 230, 190, 0.08] as Rgba,
+interface Surfaces {
+  canvas: Rgb;
+  card: Rgb;
+  raised: Rgb;
+}
+
+const hex = (h: string): Rgb => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as unknown as Rgb;
+const surfaces = (canvas: string, card: string, raised: string): Surfaces => ({
+  canvas: hex(canvas), card: hex(card), raised: hex(raised),
+});
+
+// Light themes: fixed surfaces under a soft warm light. The sun's strength follows walnut's day
+// (noon brightest, `sun` at noon); its position, slant and size follow the sun.
+const LIGHT_THEMES: Partial<Record<Theme, Surfaces & { sun: number }>> = {
+  sandstone: { ...surfaces('#f5efe6', '#fbf7f1', '#efe7da'), sun: 0.28 },
+  meadow: { ...surfaces('#e6ecdc', '#f3f6ec', '#d8e1cb'), sun: 0.28 },
+  honey: { ...surfaces('#e9d6b4', '#f4e8d0', '#dcc59c'), sun: 0.28 },
+  terracotta: { ...surfaces('#efdcd0', '#f8ece4', '#e4cdbd'), sun: 0.28 },
+  driftwood: { ...surfaces('#cbbfae', '#d9cfc0', '#bdb09d'), sun: 0.28 },
 };
+
+// Mid themes: their own midday surfaces, moved through the day by walnut's offsets from midday,
+// under walnut's light scaled by `sun`.
+const MID_THEMES: Partial<Record<Theme, Surfaces & { sun: number }>> = {
+  rainy: { ...surfaces('#34424c', '#3e4d59', '#495a67'), sun: 1 },
+  heather: { ...surfaces('#443e58', '#4f486a', '#5b5378'), sun: 1 },
+};
+
+const clamp255 = (v: number) => Math.min(255, Math.max(0, v));
+const shift = (base: Rgb, at: Rgb, noon: Rgb): Rgb => [
+  clamp255(base[0] + at[0] - noon[0]),
+  clamp255(base[1] + at[1] - noon[1]),
+  clamp255(base[2] + at[2] - noon[2]),
+];
 
 function themed(look: Look, theme: Theme): Look {
   if (theme === 'mossy') {
     return { ...look, canvas: moss(look.canvas), card: moss(look.card), raised: moss(look.raised) };
   }
-  if (theme === 'sandstone') return { ...look, ...SANDSTONE, lamp: 0 };
+  const light = LIGHT_THEMES[theme];
+  if (light) {
+    const alpha = (light.sun * look.sun[3]) / LOOKS.midday.sun[3];
+    return {
+      ...look,
+      canvas: light.canvas, card: light.card, raised: light.raised,
+      sun: [255, 226, 170, alpha], shaftO: 0.3, lamp: 0, tint: [255, 230, 190, 0.08],
+    };
+  }
+  const mid = MID_THEMES[theme];
+  if (mid) {
+    const noon = LOOKS.midday;
+    return {
+      ...look,
+      canvas: shift(mid.canvas, look.canvas, noon.canvas),
+      card: shift(mid.card, look.card, noon.card),
+      raised: shift(mid.raised, look.raised, noon.raised),
+      sun: [look.sun[0], look.sun[1], look.sun[2], look.sun[3] * mid.sun],
+      tint: [look.tint[0], look.tint[1], look.tint[2], look.tint[3] * mid.sun],
+    };
+  }
   return look;
 }
 

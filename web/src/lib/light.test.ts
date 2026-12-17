@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lightAt, lightFor, minuteOfDay, phaseAt, skyFor, type LightVars, type Theme } from './light.ts';
 
-const THEMES: Theme[] = ['walnut', 'mossy', 'sandstone'];
+import { THEME_LIST } from './themes.ts';
+
+const THEMES: Theme[] = THEME_LIST.map((t) => t.id);
 
 function channels(css: string): number[] {
   const m = css.match(/^rgba?\(([^)]*)\)$/);
@@ -146,5 +148,42 @@ test('light_never_throws', () => {
     const vars = lightAt(m);
     assert.equal(typeof vars['--canvas'], 'string', `minute ${m}`);
     channels(vars['--canvas']);
+  }
+});
+
+const fsModule = 'node:fs';
+const { readFileSync } = (await import(fsModule)) as {
+  readFileSync(path: URL, encoding: 'utf8'): string;
+};
+
+test('walnut_and_mossy_unchanged', () => {
+  // Captured from 0.3.1 before the six new themes: the old themes render exactly as before.
+  const snap = JSON.parse(readFileSync(new URL('./light-0.3.0.snapshot.json', import.meta.url), 'utf8'));
+  for (const theme of ['walnut', 'mossy'] as const) {
+    for (const m of [0, 420, 720, 1110]) assert.deepEqual(lightFor('auto', m, theme), snap[`${theme} ${m}`]);
+  }
+});
+
+test('dark_themes_follow_walnuts_day', () => {
+  // Rainy window's night canvas is its base (#34424c) moved by walnut's night-minus-midday offset.
+  const walnutNight = channels(lightFor('night', 0)['--canvas']);
+  const walnutNoon = channels(lightFor('midday', 0)['--canvas']);
+  const base = [0x34, 0x42, 0x4c];
+  const want = base.map((v, i) => Math.min(255, Math.max(0, v + walnutNight[i] - walnutNoon[i])));
+  assert.deepEqual(channels(lightFor('night', 0, 'rainy')['--canvas']), want);
+  assert.deepEqual(channels(lightFor('midday', 0, 'heather')['--canvas']), [0x44, 0x3e, 0x58]);
+});
+
+test('light_themes_keep_the_moving_light', () => {
+  for (const theme of ['meadow', 'sandstone'] as const) {
+    const am = lightAt(7 * 60, theme);
+    const pm = lightAt(17 * 60, theme);
+    assert.notEqual(am['--sx'], pm['--sx'], `${theme} sun moves`);
+    assert.notEqual(am['--skew'], pm['--skew'], `${theme} shaft slants`);
+    const alpha = (v: LightVars) => channels(v['--sun'])[3];
+    assert.ok(alpha(lightFor('midday', 0, theme)) > alpha(lightFor('night', 0, theme)), `${theme} noon is brighter`);
+    // Fixed surfaces and no lamp on a light theme.
+    assert.equal(am['--canvas'], pm['--canvas']);
+    assert.equal(channels(am['--lamp'])[3], 0);
   }
 });

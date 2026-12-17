@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { contrastRatio, cssDeclarations, over, parseColor, resolveColour, type Rgb } from './contrast.ts';
 import { lightAt, lightFor, type LightVars, type Theme } from './light.ts';
+import { THEME_LIST } from './themes.ts';
 
 const fsModule = 'node:fs';
 const { readFileSync } = (await import(fsModule)) as {
@@ -10,9 +11,10 @@ const { readFileSync } = (await import(fsModule)) as {
 };
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 const dark = cssDeclarations(css, ':root');
-const sandstone = { ...dark, ...cssDeclarations(css, '[data-theme="sandstone"]') };
-const mossy = { ...dark, ...cssDeclarations(css, '[data-theme="mossy"]') };
-const THEMES: [Theme, Record<string, string>][] = [['walnut', dark], ['mossy', mossy], ['sandstone', sandstone]];
+const THEMES: [Theme, Record<string, string>][] = THEME_LIST.map(({ id }) => [
+  id,
+  id === 'walnut' ? dark : { ...dark, ...cssDeclarations(css, `[data-theme="${id}"]`) },
+]);
 
 /**
  * The canvas where the light is strongest, taken at full strength (WindowLight.svelte):
@@ -50,7 +52,10 @@ test('muted_and_body_text_stay_readable_under_the_light', () => {
   const failures: string[] = [];
   for (const { label, vars, tokens } of everyLight()) {
     for (const { where, bg } of litCanvas(vars)) {
-      for (const role of ['--muted', '--cream']) {
+      // Accent inks too on the themes whose light is new in 0.3.2; walnut's and mossy's light
+      // is unchanged since their inks were checked on the flat surfaces (contrast.test.ts).
+      const inks = /^(walnut|mossy) /.test(label) ? [] : ['--sage-ink', '--amber-ink', '--teal-ink', '--terra-ink'];
+      for (const role of ['--muted', '--cream', ...inks]) {
         const ratio = contrastRatio(parseColor(resolveColour(tokens[role], tokens)).rgb, bg);
         if (ratio < 4.5) failures.push(`${label} ${where} ${role} ${ratio.toFixed(2)}`);
       }

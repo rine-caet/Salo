@@ -9,6 +9,7 @@ import {
   type Rgb,
 } from './contrast.ts';
 import { lightFor, type LightMode, type Theme } from './light.ts';
+import { THEME_LIST, themeMeta } from './themes.ts';
 
 // The tokens as the app ships them: read from app.css, so a changed value is checked here.
 const fsModule = 'node:fs';
@@ -17,8 +18,6 @@ const { readFileSync } = (await import(fsModule)) as {
 };
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 const dark = cssDeclarations(css, ':root');
-const sandstone = { ...dark, ...cssDeclarations(css, '[data-theme="sandstone"]') };
-const mossy = { ...dark, ...cssDeclarations(css, '[data-theme="mossy"]') };
 
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
@@ -84,12 +83,12 @@ function surfaces(mode: string, tokens: Record<string, string>) {
   };
 }
 
-const THEME_TOKENS = { walnut: dark, mossy, sandstone } as const;
-const MODES = (['walnut', 'mossy', 'sandstone'] as const).flatMap((theme) =>
-  (['morning', 'midday', 'golden', 'night'] as const).map(
-    (light) => [`${theme} ${light}`, THEME_TOKENS[theme]] as const,
-  ),
+const tokensOf = (id: Theme) =>
+  id === 'walnut' ? dark : { ...dark, ...cssDeclarations(css, `[data-theme="${id}"]`) };
+const MODES = THEME_LIST.flatMap(({ id }) =>
+  (['morning', 'midday', 'golden', 'night'] as const).map((light) => [`${id} ${light}`, tokensOf(id)] as const),
 );
+const isLight = (mode: string) => themeMeta(mode.split(' ')[0] as Theme).kind === 'light';
 
 test('text_tokens_reach_4_5_on_every_surface', () => {
   const failures: string[] = [];
@@ -125,13 +124,13 @@ test('accent_inks_reach_4_5_on_the_well_on_card', () => {
 test('light_text_on_buttons_reaches_4_5', () => {
   const failures: string[] = [];
   for (const [mode, tokens] of MODES) {
-    // --accent (old views' buttons) is the sage ink; Sandstone puts --on-sage text on it.
+    // --accent (old views' buttons) is the sage ink; light themes put --on-sage text on it.
     const pairs: [string, string][] = [
       ['--on-sage', '--sage-btn'],
       ['--on-sage', '--terra-btn'],
       ['--on-sage', '--teal-btn'],
     ];
-    if (mode.startsWith('sandstone')) pairs.push(['--on-sage', '--sage-ink']);
+    if (isLight(mode)) pairs.push(['--on-sage', '--sage-ink']);
     for (const [fg, bg] of pairs) {
       const ratio = contrastRatio(colour(tokens[fg], tokens).rgb, colour(tokens[bg], tokens).rgb);
       if (ratio < 4.5) failures.push(`${mode} ${fg} on ${bg}: ${ratio.toFixed(2)}`);

@@ -34,7 +34,7 @@ test('nutrition_only_moves_off_hidden_tab', () => {
 
 test('stored_preferences', () => {
   const defaults = {
-    theme: 'walnut',
+    theme: 'meadow',
     light_mode: 'auto',
     window_light: true,
     default_rest_sec: 90,
@@ -44,7 +44,9 @@ test('stored_preferences', () => {
   // Fresh install, and a 0.1.x device on its first start after the update.
   assert.deepEqual(restorePreferences(null, null), defaults);
   assert.deepEqual(restorePreferences(null, 'light'), { ...defaults, theme: 'sandstone' });
-  assert.deepEqual(restorePreferences(null, 'dark'), defaults);
+  assert.deepEqual(restorePreferences(null, 'dark'), { ...defaults, theme: 'walnut' });
+  // Every new theme survives the device's saved copy.
+  assert.equal(restorePreferences(JSON.stringify({ theme: 'heather' }), null).theme, 'heather');
   // A saved copy wins over a leftover legacy key.
   const saved = JSON.stringify({ ...defaults, light_mode: 'golden', window_light: false, goal_weight_kg: 72.5 });
   assert.deepEqual(restorePreferences(saved, 'light'), {
@@ -58,13 +60,14 @@ test('stored_preferences', () => {
   assert.deepEqual(restorePreferences('null', 'light'), { ...defaults, theme: 'sandstone' });
   // A v0.2.0 device's saved copy: old light modes map onto the new ones and the theme.
   const old = (light_mode: string) => restorePreferences(JSON.stringify({ light_mode }), null);
-  assert.deepEqual(old('dusk'), { ...defaults, light_mode: 'golden' });
-  assert.deepEqual(old('day'), { ...defaults, light_mode: 'midday' });
-  assert.deepEqual(old('dawn'), { ...defaults, light_mode: 'morning' });
+  // A saved copy is an existing account's: with no theme in it, it stays on Walnut.
+  assert.deepEqual(old('dusk'), { ...defaults, theme: 'walnut', light_mode: 'golden' });
+  assert.deepEqual(old('day'), { ...defaults, theme: 'walnut', light_mode: 'midday' });
+  assert.deepEqual(old('dawn'), { ...defaults, theme: 'walnut', light_mode: 'morning' });
   assert.deepEqual(old('sandstone'), { ...defaults, theme: 'sandstone' });
   assert.deepEqual(
     restorePreferences(JSON.stringify({ light_mode: 'sun', window_light: 'yes', default_rest_sec: 120 }), null),
-    { ...defaults, default_rest_sec: 120 },
+    { ...defaults, theme: 'walnut', default_rest_sec: 120 },
   );
 });
 
