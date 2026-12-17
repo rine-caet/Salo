@@ -2,6 +2,7 @@
 
 use super::args::{Action, Cli, InstallKind, TsMode};
 use super::install::{port_conflict, Install, USER_UNIT};
+use super::localdata;
 use super::status::{addresses, gather, is_running, portable_pid};
 use crate::system::{
     fetch_backups_local, format_bytes, is_running_as_root, parse_backups_output, parse_db_check,
@@ -647,10 +648,34 @@ pub fn run(i: &Install, found: &[Install], cli: &Cli) -> i32 {
     }
 }
 
-/// Backup, restore and reset for installs that keep their data as the person (Task 5).
-fn local_data(_i: &Install, _a: &Action) -> i32 {
-    eprintln!("salo: not built yet");
-    1
+/// Backup, restore and reset for installs whose data belongs to the person. The server is
+/// stopped around restore and reset, and started again only if it was running before.
+fn local_data(i: &Install, a: &Action) -> i32 {
+    let db = &i.db_path;
+    let dir = i.backup_dir();
+    let was_running = is_running(i);
+    let mut stop = || if was_running { stop_server(i) } else { Ok(()) };
+    let mut start = || if was_running { start_server(i) } else { Ok(()) };
+    let result = match a {
+        Action::Backup => {
+            localdata::snapshot_backup(db, &dir).map(|p| format!("Backup made: {}", p.display()))
+        }
+        Action::Restore { name: Some(name) } => {
+            localdata::restore(db, &dir, name, &mut stop, &mut start)
+        }
+        Action::Reset => localdata::reset(db, &dir, &mut stop, &mut start),
+        _ => return 2,
+    };
+    match result {
+        Ok(msg) => {
+            println!("{msg}");
+            0
+        }
+        Err(err) => {
+            eprintln!("salo: {err}");
+            1
+        }
+    }
 }
 
 #[cfg(test)]

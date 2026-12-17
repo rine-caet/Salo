@@ -572,6 +572,17 @@ struct TailscaleSelfNode {
     tailscale_ips: Vec<String>,
 }
 
+pub const TAILSCALED_SOCKETS: [&str; 3] = [
+    "/run/tailscale/tailscaled.sock",
+    "/var/run/tailscale/tailscaled.sock",
+    "/var/snap/tailscale/common/socket/tailscaled.sock",
+];
+
+/// tailscaled is up when one of its control sockets exists.
+pub fn tailscaled_running(sockets: &[&str]) -> bool {
+    sockets.iter().any(|p| Path::new(p).exists())
+}
+
 fn collect_tailscale(snap: &mut HostSnapshot) {
     let has_cli = Command::new("tailscale")
         .arg("--version")
@@ -582,6 +593,13 @@ fn collect_tailscale(snap: &mut HostSnapshot) {
     snap.tailscale_installed = has_cli;
     if !has_cli {
         snap.tailscale_state = "NotInstalled".to_string();
+        snap.tailscale_mode = TailscaleMode::LanOnly;
+        return;
+    }
+    // With the daemon down, each `tailscale` call waits about 2 s before failing when it
+    // has no terminal; skip them.
+    if !tailscaled_running(&TAILSCALED_SOCKETS) {
+        snap.tailscale_state = "Stopped".to_string();
         snap.tailscale_mode = TailscaleMode::LanOnly;
         return;
     }
@@ -1127,6 +1145,16 @@ pub fn format_duration(secs: u64) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn tailscaled_check_looks_for_its_socket() {
+        let sock = std::env::temp_dir().join(format!("salo-ts-sock-{}", std::process::id()));
+        let sock_text = sock.to_string_lossy().into_owned();
+        assert!(!tailscaled_running(&[sock_text.as_str()]));
+        std::fs::write(&sock, "").unwrap();
+        assert!(tailscaled_running(&["/nonexistent/tailscaled.sock", sock_text.as_str()]));
+        std::fs::remove_file(&sock).unwrap();
+    }
 
     #[test]
     fn health_old_server() {
