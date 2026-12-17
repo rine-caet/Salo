@@ -71,6 +71,7 @@ function day(date: string, over: Partial<PlanMonthDay> = {}): PlanMonthDay {
     urgent_count: 0,
     workout_status: null,
     level: null,
+    has_journal: false,
     ...over,
   };
 }

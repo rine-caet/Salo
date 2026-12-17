@@ -29,6 +29,8 @@ export interface PlanMonthDay extends CalendarDaySummaryDto {
   urgent_count: number;
   workout_status: WorkoutStatus | null;
   level: number | null;
+  /** The day has a journal entry (server copy; `journalStore.hasEntry` overlays local saves). */
+  has_journal: boolean;
 }
 
 export interface PlanMonthResponse {

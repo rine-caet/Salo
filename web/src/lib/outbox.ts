@@ -14,6 +14,20 @@ export function ownedBy(op: Owned, userId: string | null): boolean {
   return op.user_id == null || op.user_id === userId;
 }
 
+/**
+ * The queued ops a new op with `replaceKey` supersedes: the user's ops carrying the same key
+ * (one journal save per day waits in the outbox, the latest). Ops without a key are never removed.
+ */
+export function supersededIds(
+  queue: readonly (Owned & { id?: number; replace_key?: string })[],
+  replaceKey: string,
+  userId: string | null,
+): number[] {
+  return queue
+    .filter((op) => op.id !== undefined && op.replace_key === replaceKey && ownedBy(op, userId))
+    .map((op) => op.id as number);
+}
+
 export interface BatchOutcome<T> {
   /**
    * Ops the server refused, each with its error. `ambiguous` marks an op that only may have

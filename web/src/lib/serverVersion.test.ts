@@ -14,8 +14,10 @@ test('too_old', () => {
   assert.equal(isServerTooOld({ api_level: 1 }), true);
   // 0.2.0 servers reject the 0.3.0 theme and light modes.
   assert.equal(isServerTooOld({ api_level: 2 }), true);
-  assert.equal(isServerTooOld({ api_level: 3 }), false);
-  assert.equal(REQUIRED_API_LEVEL, 3);
+  // 0.3.0 servers refuse save_journal, and refused ops are dropped.
+  assert.equal(isServerTooOld({ api_level: 3 }), true);
+  assert.equal(isServerTooOld({ api_level: 4 }), false);
+  assert.equal(REQUIRED_API_LEVEL, 4);
 });
 
 test('message_exact', () => {

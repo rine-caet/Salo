@@ -88,6 +88,8 @@ export function localMonth(
       urgent_count: urgent,
       workout_status: null,
       level: date <= today ? consistencyLevel(dailyDue, dailyDone) : null,
+      // Local quests know nothing of the journal; `journalStore.hasEntry` marks it.
+      has_journal: false,
     };
   });
 }

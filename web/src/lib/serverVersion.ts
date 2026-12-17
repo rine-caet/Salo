@@ -1,6 +1,6 @@
 // The server API level this app needs (spec section 16). Pure: no imports.
 
-export const REQUIRED_API_LEVEL = 3;
+export const REQUIRED_API_LEVEL = 4;
 
 export const SERVER_TOO_OLD_MESSAGE = 'Your Salo server is older than this app — update the server';
 

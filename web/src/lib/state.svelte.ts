@@ -656,8 +656,12 @@ class SaloStore {
 
   // --- Durable Local-First Outbox & Background Sync Engine -------------------
 
-  async commitMutation(op: SyncOpType, payload: Record<string, unknown>) {
-    await enqueueSyncOp(op, payload);
+  async commitMutation(
+    op: SyncOpType,
+    payload: Record<string, unknown>,
+    opts: { replaceKey?: string } = {},
+  ) {
+    await enqueueSyncOp(op, payload, opts);
     this.queuedCount = await getQueueCount();
     this.scheduleSync(300);
   }

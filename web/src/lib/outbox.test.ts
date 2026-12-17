@@ -6,6 +6,7 @@ import {
   outboxStatus,
   ownedBy,
   sortBatchOutcome,
+  supersededIds,
   type RejectedOp,
 } from './outbox.ts';
 
@@ -253,4 +254,25 @@ test('a_copy_for_a_signed_out_user_is_dropped', async () => {
   s.answer('account A');
   assert.equal(await s.load, false);
   assert.deepEqual(s.applied, []);
+});
+
+test('a_newer_journal_save_replaces_the_queued_one_for_that_day', () => {
+  const rec = (id: number, key: string | undefined, user_id: string | null = 'a') => ({
+    id,
+    op: 'save_journal',
+    payload: {},
+    user_id,
+    replace_key: key,
+  });
+  const queue = [
+    rec(1, 'journal:2026-12-05'),
+    rec(2, 'journal:2026-12-06'),
+    rec(3, undefined),
+    rec(4, 'journal:2026-12-05', 'b'),
+    rec(5, 'journal:2026-12-05', null),
+  ];
+  // Same day, same user (unstamped ops are adopted by whoever syncs): replaced.
+  assert.deepEqual(supersededIds(queue, 'journal:2026-12-05', 'a'), [1, 5]);
+  // Another day adds a second op; ops without a key are never removed.
+  assert.deepEqual(supersededIds(queue, 'journal:2026-12-07', 'a'), []);
 });

@@ -1,6 +1,12 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { api } from './api';
-import { appendRejected, ownedBy, sortBatchOutcome, type RejectedOp } from './outbox';
+import {
+  appendRejected,
+  ownedBy,
+  sortBatchOutcome,
+  supersededIds,
+  type RejectedOp,
+} from './outbox';
 import type { DiaryDayResponse, FoodDto } from './types';
 
 export type SyncOpType =
@@ -54,6 +60,7 @@ export type SyncOpType =
   | 'delete_task'
   | 'toggle_task'
   | 'save_recap_note'
+  | 'save_journal'
   | 'claim_hearth'
   | 'update_tapestry'
   | 'update_hero_avatar'
@@ -70,6 +77,8 @@ export interface SyncOpRecord {
    * on ops queued before anyone signed in: the next user to sync adopts those.
    */
   user_id?: string | null;
+  /** A newer op with the same key replaces this one while both wait (`enqueueSyncOp`). */
+  replace_key?: string;
 }
 
 /** What a flush did. */
@@ -203,16 +212,29 @@ export async function searchCachedFoods(query: string): Promise<FoodDto[]> {
 export async function enqueueSyncOp(
   op: SyncOpType,
   payload: Record<string, unknown>,
+  opts: { replaceKey?: string } = {},
 ): Promise<void> {
   enqueuesInFlight += 1;
   try {
     const db = await getDb();
-    await db.add('sync_queue', {
+    const record: SyncOpRecord = {
       op,
       payload: JSON.parse(JSON.stringify(payload)),
       created_at: new Date().toISOString(),
       user_id: outboxUser,
-    });
+    };
+    if (opts.replaceKey === undefined) {
+      await db.add('sync_queue', record);
+    } else {
+      // One op per key waits in the outbox: the newer replaces the older in one transaction.
+      record.replace_key = opts.replaceKey;
+      const tx = db.transaction('sync_queue', 'readwrite');
+      for (const id of supersededIds(await tx.store.getAll(), opts.replaceKey, outboxUser)) {
+        await tx.store.delete(id);
+      }
+      await tx.store.add(record);
+      await tx.done;
+    }
   } finally {
     enqueuesInFlight -= 1;
   }
@@ -232,6 +254,11 @@ export async function getQueueCount(userId: string | null = outboxUser): Promise
 /** True while an op of this type is still waiting in the outbox user's queue. */
 export async function hasQueuedOp(op: SyncOpType): Promise<boolean> {
   return (await queuedOpsOf(outboxUser)).some((item) => item.op === op);
+}
+
+/** True while an op with this replace key is still waiting in the outbox user's queue. */
+export async function hasQueuedKey(replaceKey: string): Promise<boolean> {
+  return (await queuedOpsOf(outboxUser)).some((item) => item.replace_key === replaceKey);
 }
 
 /** Drops the user's waiting ops (unstamped ones count as theirs); returns how many. */
