@@ -12,7 +12,7 @@ use chrono::{Local, TimeZone};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -299,6 +299,22 @@ fn print_reach(i: &Install) {
     }
 }
 
+/// True when this install isn't running yet something already answers Salo's health check
+/// on its port: another Salo, perhaps one this account can't see (another user's, or under
+/// sudo the person's own).
+fn port_answered_by_another(i: &Install) -> bool {
+    !is_running(i) && probe_health(i.port).healthy
+}
+
+fn refuse_busy_port(i: &Install) -> i32 {
+    eprintln!(
+        "salo: something is already answering on port {}: another Salo server, perhaps one this\n\
+         account can't see. Stop that one first. Nothing was started.",
+        i.port
+    );
+    1
+}
+
 fn start_or_restart(i: &Install, found: &[Install], action: &Action) -> i32 {
     if let Some(idx) = found.iter().position(|f| f == i) {
         if let Some(other) = port_conflict(idx, found, &is_running) {
@@ -315,6 +331,9 @@ fn start_or_restart(i: &Install, found: &[Install], action: &Action) -> i32 {
     if matches!(action, Action::Start) && is_running(i) {
         print_reach(i);
         return 0;
+    }
+    if port_answered_by_another(i) {
+        return refuse_busy_port(i);
     }
     let code = service_start(i, action);
     if code != 0 {
@@ -474,23 +493,61 @@ fn tailscale(i: &Install, mode: TsMode) -> i32 {
     if i.kind == InstallKind::Dedicated {
         return run_admin(admin_args(&Action::Tailscale(mode)).unwrap_or_default());
     }
-    let port = i.port.to_string();
-    let _ = Command::new("tailscale").args(["serve", "reset"]).stderr(Stdio::null()).status();
-    let result = match mode {
-        TsMode::Off => {
-            println!("Tailscale sharing is off: Salo is reachable on your home network only.");
-            return 0;
-        }
-        TsMode::Private => Command::new("tailscale").args(["serve", "--bg", &port]).status(),
-        TsMode::Public => Command::new("tailscale").args(["funnel", "--bg", &port]).status(),
-    };
-    let code = exit_code(result, "tailscale");
+    let code = run_steps(&tailscale_steps(mode, i.port), &mut |args| {
+        exit_code(Command::new("tailscale").args(args).status(), "tailscale")
+    });
+    if code == 0 && mode == TsMode::Off {
+        println!("Tailscale sharing is off: Salo is reachable on your home network only.");
+    }
     if code != 0 {
         eprintln!(
             "salo: Tailscale said no. If it was about permission, run this once and try again:\n  sudo tailscale set --operator=$USER"
         );
     }
     code
+}
+
+/// The `tailscale` commands for a mode, run in order; any failure stops the rest.
+pub fn tailscale_steps(mode: TsMode, port: u16) -> Vec<Vec<String>> {
+    let mut steps = vec![vec!["serve".to_string(), "reset".to_string()]];
+    match mode {
+        TsMode::Off => {}
+        TsMode::Private => steps.push(vec!["serve".into(), "--bg".into(), port.to_string()]),
+        TsMode::Public => steps.push(vec!["funnel".into(), "--bg".into(), port.to_string()]),
+    }
+    steps
+}
+
+/// Runs steps in order with `exec`; returns the first non-zero code, else 0.
+pub fn run_steps(steps: &[Vec<String>], exec: &mut dyn FnMut(&[String]) -> i32) -> i32 {
+    for step in steps {
+        let code = exec(step);
+        if code != 0 {
+            return code;
+        }
+    }
+    0
+}
+
+/// A new folder only this user can open, under `base`; fails rather than reuse one.
+pub fn private_work_dir(base: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let mut last_err = None;
+    for _ in 0..16 {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path = base.join(format!("salo-update-{}-{nanos:09}-{n}", std::process::id()));
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| io::Error::other("couldn't make a work folder")))
 }
 
 fn update(i: &Install, bundle: &Path) -> i32 {
@@ -504,12 +561,13 @@ fn update(i: &Install, bundle: &Path) -> i32 {
     if i.kind == InstallKind::Dedicated {
         return run_admin(admin_args(&Action::Update { bundle }).unwrap_or_default());
     }
-    let work = std::env::temp_dir().join(format!("salo-update-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
-    if let Err(err) = fs::create_dir_all(&work) {
-        eprintln!("salo: couldn't make a work folder: {err}");
-        return 1;
-    }
+    let work = match private_work_dir(&std::env::temp_dir()) {
+        Ok(dir) => dir,
+        Err(err) => {
+            eprintln!("salo: couldn't make a work folder: {err}");
+            return 1;
+        }
+    };
     let code = (|| {
         let unpacked = Command::new("tar").arg("-xzf").arg(&bundle).arg("-C").arg(&work).status();
         if exit_code(unpacked, "tar") != 0 {
@@ -626,6 +684,10 @@ pub fn run(i: &Install, found: &[Install], cli: &Cli) -> i32 {
             2
         }
         Action::Restore { name: Some(_) } | Action::Reset => {
+            // salo-admin starts salo.service again afterwards, even if it was stopped.
+            if i.kind == InstallKind::Dedicated && port_answered_by_another(i) {
+                return refuse_busy_port(i);
+            }
             let word = if cli.action == Action::Reset {
                 println!("Factory reset removes every account and entry (a safety copy is made first).");
                 "reset"
@@ -681,6 +743,7 @@ fn local_data(i: &Install, a: &Action) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::path::PathBuf;
 
     fn v(words: &[&str]) -> Option<Vec<String>> {
@@ -763,6 +826,45 @@ mod tests {
             confirm("restore", false, false, &mut &b"restore\n"[..], &mut Vec::new()),
             Confirm::NoTerminal
         );
+    }
+
+    #[test]
+    fn tailscale_steps_per_mode() {
+        let s = |w: &[&str]| w.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        assert_eq!(tailscale_steps(TsMode::Off, 8080), vec![s(&["serve", "reset"])]);
+        assert_eq!(
+            tailscale_steps(TsMode::Private, 8080),
+            vec![s(&["serve", "reset"]), s(&["serve", "--bg", "8080"])]
+        );
+        assert_eq!(
+            tailscale_steps(TsMode::Public, 9000),
+            vec![s(&["serve", "reset"]), s(&["funnel", "--bg", "9000"])]
+        );
+    }
+
+    #[test]
+    fn tailscale_off_fails_when_reset_is_refused() {
+        let mut calls = 0;
+        let code = run_steps(&tailscale_steps(TsMode::Off, 8080), &mut |_| {
+            calls += 1;
+            1
+        });
+        assert_eq!((code, calls), (1, 1));
+        let code = run_steps(&tailscale_steps(TsMode::Private, 8080), &mut |args| {
+            if args[0] == "serve" && args[1] == "reset" { 1 } else { 0 }
+        });
+        assert_eq!(code, 1, "a refused reset must not be followed by serve");
+    }
+
+    #[test]
+    fn work_dir_is_new_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = crate::cli::testutil::temp_dir("workdir");
+        let a = private_work_dir(&base).unwrap();
+        let b = private_work_dir(&base).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

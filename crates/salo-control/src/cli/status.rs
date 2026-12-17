@@ -190,6 +190,9 @@ pub fn render(
     line(&mut out, "Start on boot", boot);
 
     let mut db = s.db_path.clone();
+    if !i.settings_readable {
+        db.push_str(" (assumed)");
+    }
     if let Some(size) = s.db_size_bytes {
         let _ = write!(db, " · {}", format_bytes(size));
     }
@@ -310,6 +313,7 @@ mod tests {
         let out = render(&i, &running_snap(), &LastBackup::NeedsSudo, &[]);
         assert!(out.contains("8080 (assumed — run sudo salo --status to read settings)"), "{out}");
         assert!(out.contains("Last backup    run sudo salo --status to see"), "{out}");
+        assert!(out.contains("/srv/salo/data/salo.db (assumed)"), "{out}");
     }
 
     #[test]

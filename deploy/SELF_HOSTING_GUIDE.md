@@ -61,6 +61,9 @@ Open **`http://127.0.0.1:8080`** in any browser:
 2. Complete the 3-step onboarding (sex, age, height, weight, lifestyle, goal).
 3. Your runtime state is stored cleanly inside `/home/rine/Projects/salo/data/salo.db`.
 
+Installed with `install.sh` instead? Then `salo --start` starts it and `salo --status`
+shows where to reach it (see *Managing the Server* above).
+
 ---
 
 ## 2. Free Remote Access (Phone & Family Outside Home)
@@ -102,6 +105,9 @@ Recommended compact boards (Armbian / DietPi / Debian):
    sudo systemctl daemon-reload
    sudo systemctl enable --now salo
    ```
+3. Check it with `salo --status` (for this manual setup, copy `salo` from the bundle to
+   `/usr/local/bin/salo` first; `install.sh` does that for you). `salo --start` and
+   `salo --stop` control the service from then on.
 
 ### Docker Compose Setup (Great Alongside Other Self-Hosted Apps)
 ```bash

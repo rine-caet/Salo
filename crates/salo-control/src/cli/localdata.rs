@@ -216,42 +216,75 @@ pub fn restore(
 
     let data_dir = db.parent().unwrap_or(Path::new(".")).to_path_buf();
     let staging = data_dir.join(format!(".salo-restore-{}-{}", stamp(), std::process::id()));
-    let result = (|| -> Result<PathBuf, String> {
-        let safety = safety_backup(db, dir, "restore")
-            .map_err(|e| format!("couldn't make a safety copy first ({e})."))?;
+    let mut safety: Option<PathBuf> = None;
+    let mut replaced = false;
+    let result = (|| -> Result<(), String> {
+        safety = Some(
+            safety_backup(db, dir, "restore")
+                .map_err(|e| format!("couldn't make a safety copy first ({e})."))?,
+        );
         fs::create_dir_all(&staging).map_err(|e| format!("couldn't stage the backup: {e}"))?;
         let staged =
             stage(&target, &staging).map_err(|why| format!("the backup {name} can't be used: {why}."))?;
+
+        // Move the live -wal/-shm aside rather than deleting them, so a failure below can
+        // put them back: the -wal may hold changes not yet in the main file.
+        let aside = staging.join("live");
+        fs::create_dir_all(&aside).map_err(|e| format!("couldn't stage the backup: {e}"))?;
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let put_back = |moved: &[(PathBuf, PathBuf)]| {
+            for (from, to) in moved {
+                let _ = fs::rename(from, to);
+            }
+        };
         for s in ["-wal", "-shm"] {
-            remove_if_there(&with_suffix(db, s))?;
+            let live = with_suffix(db, s);
+            if live.exists() {
+                let to = aside.join(format!("salo.db{s}"));
+                if let Err(e) = fs::rename(&live, &to) {
+                    put_back(&moved);
+                    return Err(format!("couldn't move {} aside: {e}.", live.display()));
+                }
+                moved.push((to, live));
+            }
         }
-        fs::rename(&staged, db).map_err(|e| format!("couldn't put the backup in place: {e}"))?;
+        if let Err(e) = fs::rename(&staged, db) {
+            put_back(&moved);
+            return Err(format!("couldn't put the backup in place: {e}."));
+        }
+        replaced = true;
+
         for s in ["-wal", "-shm"] {
             let leftover = with_suffix(&staged, s);
             if leftover.is_file() {
                 fs::rename(&leftover, with_suffix(db, s))
-                    .map_err(|e| format!("couldn't put the backup in place: {e}"))?;
+                    .map_err(|e| format!("couldn't put the backup's {s} file in place: {e}."))?;
             }
         }
         let jwt = target.join(".jwt_secret");
         if target.is_dir() && jwt.is_file() {
             copy_checked(&jwt, &data_dir.join(".jwt_secret"))?;
         }
-        Ok(safety)
+        Ok(())
     })();
     let _ = fs::remove_dir_all(&staging);
     let started = start();
 
-    match (result, started) {
-        (Ok(safety), Ok(())) => Ok(format!(
-            "Restored {name}. The data from before is kept in {}.",
-            safety.display()
+    let kept = safety
+        .as_ref()
+        .map(|p| format!(" The data from before is kept in {}.", p.display()))
+        .unwrap_or_default();
+    let start_note = match &started {
+        Ok(()) => String::new(),
+        Err(e) => format!(" The server didn't start again ({e}); start it with salo --start."),
+    };
+    match result {
+        Ok(()) if started.is_ok() => Ok(format!("Restored {name}.{kept}")),
+        Ok(()) => Err(format!("restored {name}.{start_note}{kept}")),
+        Err(e) if !replaced => Err(format!("{e} The current data is unchanged.{kept}{start_note}")),
+        Err(e) => Err(format!(
+            "{e} The backup was put in place, but this step after it failed.{kept}{start_note}"
         )),
-        (Ok(safety), Err(e)) => Err(format!(
-            "restored {name} (the data from before is kept in {}), but the server didn't start: {e}",
-            safety.display()
-        )),
-        (Err(e), _) => Err(format!("{e} The current data is unchanged.")),
     }
 }
 
@@ -391,9 +424,23 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.contains("unchanged"), "{err}");
+        assert!(err.contains("pre-restore-"), "should name the safety copy: {err}");
         assert_eq!(sql(&db, "SELECT v FROM t;"), "2");
         assert_eq!(starts.get(), 1);
         assert!(names(&base, ".salo-restore").is_empty(), "staging left behind");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn restore_says_when_the_server_did_not_start_again() {
+        let (base, db, dir) = setup("nostart");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("salo-20260101-000000.db.gz"), "not a backup").unwrap();
+        let err = restore(&db, &dir, "salo-20260101-000000.db.gz", &mut || Ok(()), &mut || {
+            Err("port busy".to_string())
+        })
+        .unwrap_err();
+        assert!(err.contains("port busy") && err.contains("salo --start"), "{err}");
         fs::remove_dir_all(base).unwrap();
     }
 

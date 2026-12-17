@@ -4,6 +4,7 @@
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
 use std::process::Command;
 
 fn server_bin() -> PathBuf {
@@ -14,12 +15,52 @@ fn server_bin() -> PathBuf {
     path
 }
 
-struct Cleanup {
+/// A Portable install under a temp HOME, on a free port; removed (and its server stopped)
+/// when dropped.
+struct Fixture {
     home: PathBuf,
     root: PathBuf,
+    port: u16,
 }
 
-impl Drop for Cleanup {
+impl Fixture {
+    fn new(tag: &str) -> Fixture {
+        let home = std::env::temp_dir().join(format!("salo-cli-it-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let root = home.join(".local/share/salo");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::copy(server_bin(), root.join("bin/salo-server")).unwrap();
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        fs::write(
+            root.join("salo.env"),
+            format!(
+                "SALO_HOST=127.0.0.1\nSALO_PORT={port}\nSALO_DB_PATH={}\nSALO_EXTERNAL_LOOKUPS=false\n",
+                root.join("data/salo.db").display()
+            ),
+        )
+        .unwrap();
+        Fixture { home, root, port }
+    }
+
+    fn salo(&self, args: &[&str]) -> (i32, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_salo"))
+            .args(["--install", "portable"])
+            .args(args)
+            .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.code().unwrap_or(-1), text)
+    }
+}
+
+impl Drop for Fixture {
     fn drop(&mut self) {
         if let Ok(pid) = fs::read_to_string(self.root.join("salo.pid")) {
             let _ = Command::new("kill").arg(pid.trim()).status();
@@ -29,39 +70,33 @@ impl Drop for Cleanup {
 }
 
 #[test]
-fn portable_install_round_trip() {
-    let home = std::env::temp_dir().join(format!("salo-cli-it-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&home);
-    let root = home.join(".local/share/salo");
-    fs::create_dir_all(root.join("bin")).unwrap();
-    fs::create_dir_all(root.join("data")).unwrap();
-    let _cleanup = Cleanup { home: home.clone(), root: root.clone() };
-    fs::copy(server_bin(), root.join("bin/salo-server")).unwrap();
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    fs::write(
-        root.join("salo.env"),
-        format!(
-            "SALO_HOST=127.0.0.1\nSALO_PORT={port}\nSALO_DB_PATH={}\nSALO_EXTERNAL_LOOKUPS=false\n",
-            root.join("data/salo.db").display()
-        ),
-    )
-    .unwrap();
+fn start_refuses_when_something_else_answers_on_the_port() {
+    let fx = Fixture::new("busy");
+    let listener = TcpListener::bind(("127.0.0.1", fx.port)).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"status":"ok","has_users":true}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let (code, out) = fx.salo(&["--start"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&format!("already answering on port {}", fx.port)), "{out}");
+    assert!(!fx.root.join("salo.pid").exists(), "must not start a second server");
+}
 
-    let salo = |args: &[&str]| -> (i32, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_salo"))
-            .args(["--install", "portable"])
-            .args(args)
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", home.join(".config"))
-            .output()
-            .unwrap();
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        (out.status.code().unwrap_or(-1), text)
-    };
+#[test]
+fn portable_install_round_trip() {
+    let fx = Fixture::new("roundtrip");
+    let (root, port) = (fx.root.clone(), fx.port);
+    let salo = |args: &[&str]| fx.salo(args);
 
     let (code, out) = salo(&["--start"]);
     assert_eq!(code, 0, "{out}");

@@ -191,9 +191,10 @@ fn build(
     root: Option<PathBuf>,
     run_dir: &Path,
     default_db: &str,
+    default_host: &str,
 ) -> Install {
     let port = env_get(&env, "SALO_PORT").and_then(|v| v.parse().ok()).unwrap_or(8080);
-    let host = env_get(&env, "SALO_HOST").unwrap_or("127.0.0.1").to_string();
+    let host = env_get(&env, "SALO_HOST").unwrap_or(default_host).to_string();
     let db_path = resolve(run_dir, env_get(&env, "SALO_DB_PATH").unwrap_or(default_db));
     Install { kind, port, host, db_path, server_bin, root, env, settings_readable }
 }
@@ -211,6 +212,7 @@ pub fn find_installs(p: &Probe) -> Vec<Install> {
             None,
             Path::new("/var/lib/salo"),
             DEDICATED_DEFAULT_DB,
+            "0.0.0.0", // what install.sh writes for a Dedicated install
         ));
     }
 
@@ -226,6 +228,7 @@ pub fn find_installs(p: &Probe) -> Vec<Install> {
             Some(root.clone()),
             &root,
             &default_db,
+            "127.0.0.1",
         ));
     }
 
@@ -251,6 +254,7 @@ pub fn find_installs(p: &Probe) -> Vec<Install> {
             None,
             &run_dir,
             "./data/salo.db",
+            "127.0.0.1", // the server's own default
         ));
     }
     found
@@ -276,9 +280,9 @@ impl fmt::Display for ChooseError {
                 write!(
                     f,
                     "found more than one Salo install ({}) and can't tell which you mean.\n\
-                     Say which one, for example: salo --install {} --status",
+                     See each with: salo --install <{}> --status, then add --install to your command.",
                     names.join(", "),
-                    names[0]
+                    names.join("|")
                 )
             }
         }
@@ -415,6 +419,7 @@ mod tests {
             let ded = &find_installs(&probe(&base))[0];
             assert!(!ded.settings_readable);
             assert_eq!(ded.port, 8080);
+            assert_eq!(ded.host, "0.0.0.0", "install.sh writes 0.0.0.0 for Dedicated");
         } // else running as root: nothing to check
         fs::set_permissions(&env, fs::Permissions::from_mode(0o600)).unwrap();
         fs::remove_dir_all(base).unwrap();
@@ -434,7 +439,9 @@ mod tests {
         let found = [mk(InstallKind::Dedicated, 8080), mk(InstallKind::User, 8080)];
         let err = choose(&found, None, &|_| false).unwrap_err();
         assert_eq!(err, ChooseError::Ambiguous(vec![InstallKind::Dedicated, InstallKind::User]));
-        assert!(err.to_string().contains("--install"));
+        let msg = err.to_string();
+        assert!(msg.contains("--install <dedicated|user>"), "{msg}");
+        assert!(!msg.contains("--install dedicated"), "must not nudge toward one: {msg}");
         assert!(matches!(choose(&found, None, &|_| true), Err(ChooseError::Ambiguous(_))));
     }
 
