@@ -653,7 +653,7 @@ async fn admin_settings_and_import_url_ssrf_guard() {
 async fn health_reports_api_level() {
     let srv = TestServer::new().await;
     let health = srv.json(Method::GET, "/api/v1/health", None, None).await;
-    assert_eq!(health["api_level"], 2);
+    assert_eq!(health["api_level"], 3);
     let latest = salo_server::db::MIGRATOR
         .iter()
         .map(|m| m.version)

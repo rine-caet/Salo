@@ -215,13 +215,13 @@
     outline-offset: 2px;
   }
 
-  .goal {
+  .goal:not(text) {
     stroke: var(--teal-ink);
     stroke-width: 1.5;
     stroke-dasharray: 5 5;
   }
 
-  .avg {
+  .avg:not(text) {
     fill: none;
     stroke: var(--sage-ink);
     stroke-width: 2;
@@ -230,7 +230,7 @@
     stroke-linejoin: round;
   }
 
-  .raw {
+  .raw:not(text) {
     fill: none;
     stroke: var(--sage);
     stroke-width: 2.5;

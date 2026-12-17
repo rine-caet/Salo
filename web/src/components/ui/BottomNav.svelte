@@ -1,6 +1,6 @@
 <script lang="ts">
   import { navTabs, type TabId } from '../../lib/appearance';
-  import { navHidden } from '../../lib/navLayout';
+  import { isTextEntry, navHidden } from '../../lib/navLayout';
   import Icon, { type IconName } from './Icon.svelte';
 
   let {
@@ -36,15 +36,25 @@
     return [...tabs.slice(0, 2), 'add' as const, ...tabs.slice(2)];
   });
 
-  // Hidden while the on-screen keyboard is open, so it never covers a field.
-  let hidden = $state(false);
+  // Hidden while the on-screen keyboard is open, so it never covers a field. Browsers shrink the
+  // visual viewport; the Android WebView resizes the whole page, so a focused text field counts too.
+  let keyboard = $state(false);
+  let typing = $state(false);
+  const hidden = $derived(keyboard || typing);
   $effect(() => {
     const vv = window.visualViewport;
-    if (!vv) return;
-    const update = () => (hidden = navHidden(vv.height, window.innerHeight));
+    const update = () => {
+      if (vv) keyboard = navHidden(vv.height, window.innerHeight);
+    };
+    const onFocus = () => (typing = isTextEntry(document.activeElement as HTMLElement | null));
     update();
-    vv.addEventListener('resize', update);
-    return () => vv.removeEventListener('resize', update);
+    vv?.addEventListener('resize', update);
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', () => setTimeout(onFocus, 0));
+    return () => {
+      vv?.removeEventListener('resize', update);
+      document.removeEventListener('focusin', onFocus);
+    };
   });
 </script>
 

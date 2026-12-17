@@ -549,13 +549,10 @@ pub(crate) async fn create_routine_internal(
     }
 
     let taken = taken_short_names(&mut tx, user_id, &id).await?;
+    // A clash (another device, an old cache) is made unique rather than refused: a refused
+    // sync op would drop the whole routine.
     let short = match short {
-        Some(s) if taken.contains(&s) => {
-            return Err(AppError::Conflict(
-                "another routine already uses this short name".to_string(),
-            ))
-        }
-        Some(s) => s,
+        Some(s) => derive_short_name(&s, &taken),
         None => derive_short_name(&name, &taken),
     };
     let now = Utc::now().to_rfc3339();
@@ -617,13 +614,13 @@ pub(crate) async fn update_routine_internal(
     let today = resolve_today(req.today.as_deref())?;
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     fetch_active_routine_row(&mut *tx, user_id, id).await?;
-    if let Some(s) = &short {
-        if taken_short_names(&mut tx, user_id, id).await?.contains(s) {
-            return Err(AppError::Conflict(
-                "another routine already uses this short name".to_string(),
-            ));
-        }
-    }
+    let short = match short {
+        Some(s) => Some(derive_short_name(
+            &s,
+            &taken_short_names(&mut tx, user_id, id).await?,
+        )),
+        None => None,
+    };
 
     if let Some(mask) = mask {
         drop_later_schedules(&mut tx, id, &today).await?;

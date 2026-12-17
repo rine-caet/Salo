@@ -179,15 +179,17 @@ async fn routine_short_name_rules() {
         )
         .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
-    let (st, _) = srv
-        .req(
+    // A clashing short name (e.g. two offline devices) never drops the routine: it is made
+    // unique instead.
+    let legs = srv
+        .json(
             Method::POST,
             "/api/v1/workouts/routines",
             Some(&tok),
             Some(body("Legs", Some("Upper"))),
         )
         .await;
-    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(legs["short_name"], "Uppe3");
 
     let id = a["id"].as_str().unwrap();
     let p = srv

@@ -67,6 +67,7 @@
     <SegmentedChoice
       options={MODES}
       value={mode}
+      perRow={3}
       ariaLabel="Light mode"
       onChange={(v) => void salo.savePreferences({ light_mode: v as LightMode })}
     />

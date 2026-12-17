@@ -12,9 +12,10 @@ test('too_old', () => {
   assert.equal(isServerTooOld({}), true);
   assert.equal(isServerTooOld({ api_level: null }), true);
   assert.equal(isServerTooOld({ api_level: 1 }), true);
-  assert.equal(isServerTooOld({ api_level: 2 }), false);
+  // 0.2.0 servers reject the 0.3.0 theme and light modes.
+  assert.equal(isServerTooOld({ api_level: 2 }), true);
   assert.equal(isServerTooOld({ api_level: 3 }), false);
-  assert.equal(REQUIRED_API_LEVEL, 2);
+  assert.equal(REQUIRED_API_LEVEL, 3);
 });
 
 test('message_exact', () => {

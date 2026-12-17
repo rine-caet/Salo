@@ -408,7 +408,7 @@ h3 {
   .salo-chip::before {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -5px -1px;
   }
 
   .salo-chip[aria-pressed="true"] {
