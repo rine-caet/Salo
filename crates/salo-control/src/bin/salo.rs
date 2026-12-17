@@ -1,6 +1,6 @@
 //! `salo` — run and look after a Salo server from the terminal.
 
-use salo_control::cli::actions;
+use salo_control::cli::{actions, menu};
 use salo_control::cli::args::{parse_args, Action, Cli};
 use salo_control::cli::help::help_text;
 use salo_control::cli::install::{choose, find_installs, ChooseError, Probe};
@@ -53,6 +53,7 @@ fn run(cli: Cli) -> i32 {
             print!("{}", render(install, &snap, &last_backup(install), &others));
             status_exit_code(&snap)
         }
+        Action::Control => menu::run_menu(install, &found, cli.yes),
         _ => actions::run(install, &found, &cli),
     }
 }

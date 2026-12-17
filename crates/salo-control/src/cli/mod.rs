@@ -3,6 +3,7 @@ pub mod args;
 pub mod help;
 pub mod install;
 pub mod localdata;
+pub mod menu;
 pub mod status;
 
 #[cfg(test)]
