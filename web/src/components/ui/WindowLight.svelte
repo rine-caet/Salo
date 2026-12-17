@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { lightFor, LIGHT_VAR_NAMES, minuteOfDay, type LightMode } from '../../lib/light';
+  import { lightFor, LIGHT_VAR_NAMES, minuteOfDay, type LightMode, type Theme } from '../../lib/light';
 
   let {
     mode,
+    theme,
     windowLight,
     target,
   }: {
     mode: LightMode;
+    theme: Theme;
     windowLight: boolean;
     /** The element that receives the light variables (the shell). Defaults to :root. */
     target?: HTMLElement;
@@ -18,7 +20,7 @@
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const apply = () => {
-      const vars = lightFor(mode, minuteOfDay(new Date()));
+      const vars = lightFor(mode, minuteOfDay(new Date()), theme);
       for (const name of LIGHT_VAR_NAMES) el.style.setProperty(name, vars[name]);
     };
     const schedule = () => {
@@ -73,7 +75,8 @@
     background: radial-gradient(ellipse 95% 55% at var(--sx) var(--sy), var(--sun), transparent 70%);
   }
 
-  /* The window shaft stays within a phone-width column in the middle of wide screens. */
+  /* The window is fixed at the top of a phone-width column; its shaft hangs from it and
+     only slants and lengthens with the sun (light.ts), so it never jumps around. */
   .panes {
     width: min(100%, 480px);
     margin: 0 auto;
@@ -82,10 +85,11 @@
   .shaft {
     position: absolute;
     top: -30px;
-    left: calc(var(--shx) * 2.4);
+    left: calc(50% - 120px);
     width: 240px;
-    height: 46dvh;
+    height: var(--shaft-h);
     opacity: var(--shaft-o);
+    transform-origin: top center;
     transform: skewX(var(--skew));
     filter: blur(5px);
     background: linear-gradient(180deg, var(--sun), transparent 88%);

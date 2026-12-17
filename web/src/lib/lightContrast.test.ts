@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { contrastRatio, cssDeclarations, over, parseColor, resolveColour, type Rgb } from './contrast.ts';
-import { lightAt, lightFor, type LightVars } from './light.ts';
+import { lightAt, lightFor, type LightVars, type Theme } from './light.ts';
 
 const fsModule = 'node:fs';
 const { readFileSync } = (await import(fsModule)) as {
@@ -11,6 +11,8 @@ const { readFileSync } = (await import(fsModule)) as {
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 const dark = cssDeclarations(css, ':root');
 const sandstone = { ...dark, ...cssDeclarations(css, '[data-theme="sandstone"]') };
+const mossy = { ...dark, ...cssDeclarations(css, '[data-theme="mossy"]') };
+const THEMES: [Theme, Record<string, string>][] = [['walnut', dark], ['mossy', mossy], ['sandstone', sandstone]];
 
 /**
  * The canvas where the light is strongest, taken at full strength (WindowLight.svelte):
@@ -33,14 +35,14 @@ function litCanvas(v: LightVars): { where: string; bg: Rgb }[] {
 
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
-/** Every minute of Auto, each fixed phase, and Sandstone, with the text tokens each one uses. */
+/** Every minute of the day in each theme, with the text tokens each one uses. */
 function everyLight(): { label: string; vars: LightVars; tokens: Record<string, string> }[] {
   const out = [];
-  for (let m = 0; m < 1440; m++) out.push({ label: `auto ${hhmm(m)}`, vars: lightAt(m), tokens: dark });
-  for (const p of ['dawn', 'day', 'dusk', 'night'] as const) {
-    out.push({ label: p, vars: lightFor(p, 0), tokens: dark });
+  for (const [theme, tokens] of THEMES) {
+    for (let m = 0; m < 1440; m++) {
+      out.push({ label: `${theme} auto ${hhmm(m)}`, vars: lightAt(m, theme), tokens });
+    }
   }
-  out.push({ label: 'sandstone', vars: lightFor('sandstone', 0), tokens: sandstone });
   return out;
 }
 
@@ -59,7 +61,7 @@ test('muted_and_body_text_stay_readable_under_the_light', () => {
 
 test('the_glow_stays_visible', () => {
   // The fix dims the light; it must not put it out.
-  for (const p of ['dawn', 'day', 'dusk'] as const) {
+  for (const p of ['morning', 'midday', 'golden'] as const) {
     const [canvas, window] = litCanvas(lightFor(p, 0));
     const step = contrastRatio(window.bg, canvas.bg);
     assert.ok(step >= 1.25, `${p}: the lit canvas is only ${step.toFixed(2)}:1 against the plain canvas`);

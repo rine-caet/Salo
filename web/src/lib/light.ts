@@ -1,8 +1,17 @@
 // Pure window-light engine: no imports, no DOM. The app shell writes the
 // returned variables onto `.salo-shell` once a minute.
+//
+// v0.3.0: eight phases, a fixed window, the sun crossing east to west. The shaft hangs from
+// the window (WindowLight.svelte keeps its top edge fixed): it slants right in the morning,
+// stands short and upright at midday and slants long to the left at golden hour.
 
-export type Phase = 'dawn' | 'day' | 'dusk' | 'night';
-export type LightMode = 'auto' | Phase | 'sandstone';
+export type Phase = 'night' | 'dawn' | 'morning' | 'midday' | 'afternoon' | 'late' | 'golden' | 'dusk';
+export type LightMode = 'auto' | 'morning' | 'midday' | 'golden' | 'night';
+export type Theme = 'walnut' | 'mossy' | 'sandstone';
+
+export const PHASES: readonly Phase[] = [
+  'night', 'dawn', 'morning', 'midday', 'afternoon', 'late', 'golden', 'dusk',
+];
 
 export const LIGHT_VAR_NAMES = [
   '--canvas',
@@ -11,8 +20,8 @@ export const LIGHT_VAR_NAMES = [
   '--sun',
   '--sx',
   '--sy',
-  '--shx',
   '--skew',
+  '--shaft-h',
   '--shaft-o',
   '--lamp',
   '--tint',
@@ -36,45 +45,76 @@ interface Look {
   sun: Rgba;
   sx: number; // %
   sy: number; // %
-  shx: number; // px
-  skew: number; // deg
-  shaftO: number;
+  skew: number; // deg, within ±28
+  shaftH: number; // dvh
+  shaftO: number; // ≤ 0.6
   lamp: number; // alpha of the amber lamp glow
   tint: Rgba;
 }
 
-// Surfaces: spec §6.2. Light values: light-and-polish mockup (.t-* rules, blend code), except
-// the dawn, day and dusk sun alphas: about 0.3 of the mockup's (.34, .24, .38), so muted text keeps
-// 4.5:1 where the glow and the shaft meet on the canvas (spec §6.3; lightContrast.test.ts).
+// Walnut. Midday's sun alpha is the strongest that keeps muted text at 4.5:1 where the glow and
+// the shaft meet on the canvas (lightContrast.test.ts); every other phase sits below it, so
+// noon stays the brightest. Prominence otherwise comes from the shaft's size and slant.
 const LOOKS: Record<Phase, Look> = {
   night: {
     canvas: [22, 18, 16], card: [32, 26, 22], raised: [42, 35, 29],
-    sun: [90, 150, 160, 0.14], sx: 60, sy: -15, shx: 50, skew: -6, shaftO: 0.25, lamp: 0.2,
+    sun: [90, 150, 160, 0.08], sx: 60, sy: -15, skew: 0, shaftH: 60, shaftO: 0.25, lamp: 0.2,
     tint: [59, 122, 117, 0.1],
   },
   dawn: {
     canvas: [28, 25, 27], card: [37, 32, 35], raised: [46, 40, 44],
-    sun: [242, 170, 135, 0.1], sx: 10, sy: -5, shx: -8, skew: 18, shaftO: 0.55, lamp: 0,
+    sun: [242, 170, 135, 0.07], sx: 12, sy: -4, skew: 24, shaftH: 78, shaftO: 0.4, lamp: 0.04,
     tint: [220, 150, 140, 0.11],
   },
-  day: {
+  morning: {
+    canvas: [31, 26, 24], card: [42, 35, 31], raised: [53, 44, 39],
+    sun: [255, 214, 160, 0.08], sx: 30, sy: -10, skew: 14, shaftH: 64, shaftO: 0.5, lamp: 0,
+    tint: [255, 220, 170, 0.08],
+  },
+  midday: {
     canvas: [33, 27, 23], card: [44, 36, 30], raised: [56, 46, 38],
-    sun: [255, 231, 188, 0.072], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.5, lamp: 0,
-    tint: [255, 230, 190, 0.07],
+    sun: [255, 236, 196, 0.095], sx: 50, sy: -14, skew: 0, shaftH: 44, shaftO: 0.6, lamp: 0,
+    tint: [255, 235, 200, 0.08],
+  },
+  afternoon: {
+    canvas: [33, 27, 23], card: [44, 36, 30], raised: [56, 46, 38],
+    sun: [255, 226, 180, 0.085], sx: 62, sy: -10, skew: -10, shaftH: 56, shaftO: 0.52, lamp: 0,
+    tint: [255, 228, 185, 0.08],
+  },
+  late: {
+    canvas: [32, 26, 22], card: [43, 35, 29], raised: [54, 44, 36],
+    sun: [245, 196, 130, 0.08], sx: 72, sy: -4, skew: -18, shaftH: 68, shaftO: 0.48, lamp: 0.02,
+    tint: [230, 170, 100, 0.1],
+  },
+  golden: {
+    canvas: [31, 25, 21], card: [42, 34, 28], raised: [53, 43, 35],
+    sun: [217, 150, 67, 0.1], sx: 86, sy: 4, skew: -26, shaftH: 82, shaftO: 0.46, lamp: 0.06,
+    tint: [217, 150, 67, 0.13],
   },
   dusk: {
-    canvas: [31, 25, 21], card: [42, 34, 28], raised: [53, 43, 35],
-    sun: [217, 150, 67, 0.11], sx: 94, sy: 8, shx: 86, skew: -22, shaftO: 0.6, lamp: 0.06,
-    tint: [217, 150, 67, 0.13],
+    canvas: [27, 22, 22], card: [37, 30, 30], raised: [47, 39, 38],
+    sun: [170, 110, 130, 0.07], sx: 94, sy: 8, skew: -28, shaftH: 74, shaftO: 0.3, lamp: 0.14,
+    tint: [140, 90, 110, 0.1],
   },
 };
 
-// Sandstone: the owner's light palette ([data-theme="sun"]) with a static, soft window light.
-const SANDSTONE: Look = {
-  canvas: [245, 239, 230], card: [251, 247, 241], raised: [239, 231, 218],
-  sun: [255, 226, 170, 0.28], sx: 50, sy: -12, shx: 40, skew: 4, shaftO: 0.3, lamp: 0,
-  tint: [255, 230, 190, 0.08],
+// Mossy cabin: walnut's surfaces with the channels turned green (r, g, b) -> (b, r, g).
+const moss = (c: Rgb): Rgb => [c[2], c[0], c[1]];
+
+// Sandstone: the light theme. Fixed surfaces and a soft warm light; the shaft's geometry still
+// follows the sun.
+const SANDSTONE = {
+  canvas: [245, 239, 230] as Rgb, card: [251, 247, 241] as Rgb, raised: [239, 231, 218] as Rgb,
+  sun: [255, 226, 170, 0.28] as Rgba, shaftO: 0.3, tint: [255, 230, 190, 0.08] as Rgba,
 };
+
+function themed(look: Look, theme: Theme): Look {
+  if (theme === 'mossy') {
+    return { ...look, canvas: moss(look.canvas), card: moss(look.card), raised: moss(look.raised) };
+  }
+  if (theme === 'sandstone') return { ...look, ...SANDSTONE, lamp: 0 };
+  return look;
+}
 
 interface Sky {
   top: Rgb;
@@ -84,22 +124,39 @@ interface Sky {
   oy: number; // %
 }
 
-// Light-and-polish mockup: the `--sky` stops and the orb of each `.t-*` rule. The dawn orb sits
-// at 29% rather than the reference's 14%: in the window it would be hidden behind the tapestry.
+// The diorama window's sky; the orb crosses east (left) to west (right) through the day.
 const SKIES: Record<Phase, Sky> = {
-  dawn: { top: [74, 58, 82], low: [201, 138, 115], orb: [246, 201, 160], ox: 29, oy: 66 },
-  day: { top: [143, 179, 196], low: [233, 216, 184], orb: [255, 241, 201], ox: 50, oy: 30 },
-  dusk: { top: [90, 64, 104], low: [224, 144, 90], orb: [255, 196, 107], ox: 84, oy: 72 },
   night: { top: [15, 26, 38], low: [38, 58, 74], orb: [232, 228, 208], ox: 72, oy: 34 },
+  dawn: { top: [74, 58, 82], low: [201, 138, 115], orb: [246, 201, 160], ox: 22, oy: 66 },
+  morning: { top: [118, 150, 178], low: [226, 196, 160], orb: [255, 226, 180], ox: 34, oy: 44 },
+  midday: { top: [143, 179, 196], low: [233, 216, 184], orb: [255, 241, 201], ox: 50, oy: 30 },
+  afternoon: { top: [136, 170, 190], low: [232, 210, 176], orb: [255, 236, 190], ox: 60, oy: 38 },
+  late: { top: [116, 132, 160], low: [230, 180, 130], orb: [255, 216, 150], ox: 70, oy: 52 },
+  golden: { top: [90, 64, 104], low: [224, 144, 90], orb: [255, 196, 107], ox: 80, oy: 66 },
+  dusk: { top: [52, 40, 72], low: [120, 80, 96], orb: [240, 170, 140], ox: 88, oy: 76 },
 };
 
 const LAMP_RGB = [217, 150, 67] as const;
 
-// Hours of the day -> look. 24:00 wraps back to night.
-const KEYFRAMES: readonly (readonly [number, Phase])[] = [
-  [0, 'night'], [4.5, 'night'], [6.5, 'dawn'], [8.5, 'dawn'], [10.5, 'day'],
-  [16, 'day'], [18, 'dusk'], [20, 'dusk'], [22, 'night'], [24, 'night'],
+// Phase starts (minute of day), in order from midnight.
+const STARTS: readonly (readonly [number, Phase])[] = [
+  [300, 'dawn'], [390, 'morning'], [660, 'midday'], [840, 'afternoon'],
+  [960, 'late'], [1050, 'golden'], [1140, 'dusk'], [1260, 'night'],
 ];
+
+// Each change of phase blends over an hour centred on the boundary (sunrise over an hour and
+// a half: the sky changes most there); between blends a phase holds its look.
+const blendFor = (p: Phase) => (p === 'dawn' ? 45 : 30);
+const KEYFRAMES: readonly (readonly [number, Phase])[] = (() => {
+  const out: [number, Phase][] = [[0, 'night']];
+  let prev: Phase = 'night';
+  for (const [m, p] of STARTS) {
+    out.push([m - blendFor(p), prev], [m + blendFor(p), p]);
+    prev = p;
+  }
+  out.push([1440, 'night']);
+  return out;
+})();
 
 const MINUTES_PER_DAY = 1440;
 
@@ -129,8 +186,8 @@ function render(a: Look, b: Look, t: number): LightVars {
     '--sun': rgba(sun, sun[3]),
     '--sx': `${num(lerp(a.sx, b.sx, t))}%`,
     '--sy': `${num(lerp(a.sy, b.sy, t))}%`,
-    '--shx': `${num(lerp(a.shx, b.shx, t))}px`,
     '--skew': `${num(lerp(a.skew, b.skew, t))}deg`,
+    '--shaft-h': `${num(lerp(a.shaftH, b.shaftH, t))}dvh`,
     '--shaft-o': lerp(a.shaftO, b.shaftO, t).toFixed(3),
     '--lamp': rgba(LAMP_RGB, lerp(a.lamp, b.lamp, t)),
     '--tint': rgba(tint, tint[3]),
@@ -139,31 +196,30 @@ function render(a: Look, b: Look, t: number): LightVars {
 
 export function phaseAt(minuteOfDay: number): Phase {
   const m = Math.floor(wrapMinute(minuteOfDay));
-  if (m >= 300 && m < 540) return 'dawn';
-  if (m >= 540 && m < 1020) return 'day';
-  if (m >= 1020 && m < 1260) return 'dusk';
-  return 'night';
+  let phase: Phase = 'night';
+  for (const [start, p] of STARTS) if (m >= start) phase = p;
+  return phase;
 }
 
 // The two keyframes around a time of day, and how far between them it is.
 function blendAt(minuteOfDay: number): { from: Phase; to: Phase; t: number } {
-  const h = wrapMinute(minuteOfDay) / 60;
+  const m = wrapMinute(minuteOfDay);
   let i = 0;
-  while (i < KEYFRAMES.length - 2 && h > KEYFRAMES[i + 1][0]) i++;
-  const [h0, from] = KEYFRAMES[i];
-  const [h1, to] = KEYFRAMES[i + 1];
-  const t = h1 === h0 ? 0 : Math.min(1, Math.max(0, (h - h0) / (h1 - h0)));
+  while (i < KEYFRAMES.length - 2 && m > KEYFRAMES[i + 1][0]) i++;
+  const [m0, from] = KEYFRAMES[i];
+  const [m1, to] = KEYFRAMES[i + 1];
+  const t = m1 === m0 ? 0 : Math.min(1, Math.max(0, (m - m0) / (m1 - m0)));
   return { from, to, t };
 }
 
-export function lightAt(minuteOfDay: number): LightVars {
+export function lightAt(minuteOfDay: number, theme: Theme = 'walnut'): LightVars {
   const { from, to, t } = blendAt(minuteOfDay);
-  return render(LOOKS[from], LOOKS[to], t);
+  return render(themed(LOOKS[from], theme), themed(LOOKS[to], theme), t);
 }
 
-export function lightFor(mode: LightMode, minuteOfDay: number): LightVars {
-  if (mode === 'auto') return lightAt(minuteOfDay);
-  const look = mode === 'sandstone' ? SANDSTONE : LOOKS[mode];
+export function lightFor(mode: LightMode, minuteOfDay: number, theme: Theme = 'walnut'): LightVars {
+  if (mode === 'auto') return lightAt(minuteOfDay, theme);
+  const look = themed(LOOKS[mode], theme);
   return render(look, look, 0);
 }
 
@@ -177,13 +233,13 @@ function renderSky(a: Sky, b: Sky, t: number): SkyVars {
   };
 }
 
-/** The diorama window's sky: 'auto' blends the keyframes, a phase holds it, sandstone is day. */
+/** The diorama window's sky: 'auto' blends the keyframes, a fixed mode holds its phase. */
 export function skyFor(mode: LightMode, minuteOfDay: number): SkyVars {
   if (mode === 'auto') {
     const { from, to, t } = blendAt(minuteOfDay);
     return renderSky(SKIES[from], SKIES[to], t);
   }
-  const sky = SKIES[mode === 'sandstone' ? 'day' : mode];
+  const sky = SKIES[mode];
   return renderSky(sky, sky, 0);
 }
 

@@ -40,14 +40,15 @@
   let pullDistance = $state(0);
   const PULL_THRESHOLD = 54;
 
-  // The theme attribute follows the light mode; the browser chrome follows the canvas each minute.
+  // The theme attribute follows the theme; the browser chrome follows the canvas each minute.
   $effect(() => {
     const mode = salo.preferences.light_mode;
-    document.documentElement.setAttribute('data-theme', mode === 'sandstone' ? 'sandstone' : 'night');
+    const theme = salo.preferences.theme;
+    document.documentElement.setAttribute('data-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const paint = () => {
-      const canvas = lightFor(mode, minuteOfDay(new Date()))['--canvas'];
+      const canvas = lightFor(mode, minuteOfDay(new Date()), theme)['--canvas'];
       meta?.setAttribute('content', canvas);
       // Android app: paint the status and gesture bar areas the same colour.
       (window as { SaloSystemBars?: { setColor(c: string): void } }).SaloSystemBars?.setColor(canvas);
@@ -132,7 +133,7 @@
 
 <div class="salo-shell">
   <div class="light-frame" aria-hidden="true">
-    <WindowLight mode={salo.preferences.light_mode} windowLight={salo.preferences.window_light} />
+    <WindowLight mode={salo.preferences.light_mode} theme={salo.preferences.theme} windowLight={salo.preferences.window_light} />
   </div>
 
   {#if !salo.ready}

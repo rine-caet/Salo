@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lightAt, lightFor, minuteOfDay, phaseAt, skyFor } from './light.ts';
+import { lightAt, lightFor, minuteOfDay, phaseAt, skyFor, type LightVars, type Theme } from './light.ts';
+
+const THEMES: Theme[] = ['walnut', 'mossy', 'sandstone'];
 
 function channels(css: string): number[] {
   const m = css.match(/^rgba?\(([^)]*)\)$/);
@@ -9,61 +11,76 @@ function channels(css: string): number[] {
 }
 
 test('phase_boundaries', () => {
-  assert.equal(phaseAt(299), 'night');
-  assert.equal(phaseAt(300), 'dawn');
-  assert.equal(phaseAt(539), 'dawn');
-  assert.equal(phaseAt(540), 'day');
-  assert.equal(phaseAt(1019), 'day');
-  assert.equal(phaseAt(1020), 'dusk');
-  assert.equal(phaseAt(1259), 'dusk');
-  assert.equal(phaseAt(1260), 'night');
-  assert.equal(phaseAt(0), 'night');
-  assert.equal(phaseAt(1439), 'night');
+  const at = (h: number, m = 0) => phaseAt(h * 60 + m);
+  assert.equal(at(4, 59), 'night');
+  assert.equal(at(5), 'dawn');
+  assert.equal(at(6, 29), 'dawn');
+  assert.equal(at(6, 30), 'morning');
+  assert.equal(at(10, 59), 'morning');
+  assert.equal(at(11), 'midday');
+  assert.equal(at(14), 'afternoon');
+  assert.equal(at(16), 'late');
+  assert.equal(at(17, 30), 'golden');
+  assert.equal(at(19), 'dusk');
+  assert.equal(at(20, 59), 'dusk');
+  assert.equal(at(21), 'night');
+  assert.equal(at(0), 'night');
+  assert.equal(at(23, 59), 'night');
 });
 
-test('keyframe_surfaces_exact', () => {
-  assert.equal(lightAt(0)['--canvas'], 'rgb(22, 18, 16)');
-  assert.equal(lightAt(7 * 60 + 30)['--canvas'], 'rgb(28, 25, 27)');
-  assert.equal(lightAt(13 * 60)['--card'], 'rgb(44, 36, 30)');
-  assert.equal(lightAt(19 * 60)['--raised'], 'rgb(53, 43, 35)');
+test('shaft_peaks_at_midday', () => {
+  const o = (h: number, m = 0) => Number(lightAt(h * 60 + m)['--shaft-o']);
+  for (const [h, m] of [[8, 0], [16, 30], [18, 0], [2, 0]]) {
+    assert.ok(o(12) > o(h, m), `noon ${o(12)} vs ${h}:${m} ${o(h, m)}`);
+  }
+  for (let m = 0; m < 1440; m++) assert.ok(Number(lightAt(m)['--shaft-o']) <= 0.6, `minute ${m}`);
+});
+
+test('skew_follows_the_sun', () => {
+  const skew = (m: number) => Number(lightAt(m)['--skew'].replace('deg', ''));
+  for (let m = 0; m < 1440; m++) assert.ok(Math.abs(skew(m)) <= 28, `minute ${m}`);
+  for (const m of [5 * 60 + 45, 8 * 60]) assert.ok(skew(m) > 0, `morning ${m}`);
+  assert.ok(Math.abs(skew(12 * 60 + 30)) < 1);
+  for (const m of [15 * 60, 16 * 60 + 45, 18 * 60, 20 * 60]) assert.ok(skew(m) < 0, `afternoon ${m}`);
+});
+
+test('shaft_is_short_at_midday', () => {
+  const h = (m: number) => parseFloat(lightAt(m)['--shaft-h']);
+  assert.ok(h(12 * 60 + 30) < h(5 * 60 + 45));
+  assert.ok(h(12 * 60 + 30) < h(18 * 60 + 15));
 });
 
 test('no_visible_step', () => {
-  for (let m = 0; m < 1439; m++) {
-    const a = lightAt(m);
-    const b = lightAt(m + 1);
-    for (const k of ['--canvas', '--card', '--raised'] as const) {
-      const ca = channels(a[k]);
-      const cb = channels(b[k]);
-      for (let i = 0; i < 3; i++) {
-        assert.ok(Math.abs(ca[i] - cb[i]) <= 2, `${k} channel ${i} steps at minute ${m}`);
+  for (const theme of THEMES) {
+    for (let m = 0; m < 1440; m++) {
+      const a = lightAt(m, theme);
+      const b = lightAt((m + 1) % 1440, theme);
+      for (const k of ['--canvas', '--card', '--raised'] as const) {
+        const ca = channels(a[k]);
+        const cb = channels(b[k]);
+        for (let i = 0; i < 3; i++) {
+          assert.ok(Math.abs(ca[i] - cb[i]) <= 2, `${theme} ${k} channel ${i} steps at minute ${m}`);
+        }
       }
-    }
-    for (const k of ['--sun', '--lamp'] as const) {
-      const da = channels(a[k])[3];
-      const db = channels(b[k])[3];
-      assert.ok(Math.abs(da - db) <= 0.01, `${k} alpha steps at minute ${m}`);
+      for (const k of ['--sun', '--lamp'] as const) {
+        assert.ok(Math.abs(channels(a[k])[3] - channels(b[k])[3]) <= 0.01, `${theme} ${k} at ${m}`);
+      }
+      const sk = (v: LightVars) => Number(v['--skew'].replace('deg', ''));
+      assert.ok(Math.abs(sk(a) - sk(b)) <= 1, `${theme} skew at ${m}`);
     }
   }
 });
 
-test('wraps_at_midnight', () => {
-  const a = lightAt(1439);
-  const b = lightAt(0);
-  for (const k of ['--canvas', '--card', '--raised'] as const) {
-    const ca = channels(a[k]);
-    const cb = channels(b[k]);
-    for (let i = 0; i < 3; i++) assert.ok(Math.abs(ca[i] - cb[i]) <= 1, `${k} channel ${i}`);
-  }
-});
-
-test('fixed_modes', () => {
-  assert.deepEqual(lightFor('dusk', 0), lightFor('dusk', 720));
-  assert.equal(lightFor('dusk', 0)['--canvas'], 'rgb(31, 25, 21)');
+test('fixed_modes_and_themes', () => {
+  assert.deepEqual(lightFor('golden', 0), lightFor('golden', 720));
+  assert.deepEqual(lightFor('midday', 0), lightAt(12 * 60 + 30));
   for (const m of [0, 400, 800, 1200]) assert.deepEqual(lightFor('auto', m), lightAt(m));
   const sum = (css: string) => channels(css).slice(0, 3).reduce((s, v) => s + v, 0);
-  assert.ok(sum(lightFor('sandstone', 0)['--canvas']) > 600);
-  assert.ok(sum(lightFor('sandstone', 0)['--canvas']) > sum(lightAt(13 * 60)['--canvas']));
+  assert.ok(sum(lightFor('auto', 0, 'sandstone')['--canvas']) > 600);
+  const [r, g] = channels(lightAt(720, 'mossy')['--canvas']);
+  assert.ok(g > r, 'mossy canvas is green');
+  const [wr, wg] = channels(lightAt(720)['--canvas']);
+  assert.ok(wr > wg, 'walnut canvas is brown');
 });
 
 test('minute_of_day_local', () => {
@@ -76,10 +93,13 @@ const SKY_POSITIONS = ['--ox', '--oy'] as const;
 const pct = (v: string) => Number(v.replace('%', ''));
 
 test('sky_keyframes_exact', () => {
-  assert.equal(skyFor('auto', 13 * 60)['--sky-top'], 'rgb(143, 179, 196)');
+  assert.equal(skyFor('auto', 12 * 60 + 30)['--sky-top'], 'rgb(143, 179, 196)');
   assert.equal(skyFor('auto', 0)['--sky-low'], 'rgb(38, 58, 74)');
-  assert.equal(skyFor('dusk', 0)['--orb'], 'rgb(255, 196, 107)');
-  assert.equal(skyFor('day', 0)['--ox'], '50%');
+  assert.equal(skyFor('golden', 0)['--orb'], 'rgb(255, 196, 107)');
+  assert.equal(skyFor('midday', 0)['--ox'], '50%');
+  // The sun crosses the window east to west.
+  const ox = (m: number) => pct(skyFor('auto', m)['--ox']);
+  assert.ok(ox(6 * 60) < ox(9 * 60) && ox(9 * 60) < ox(12 * 60 + 30) && ox(12 * 60 + 30) < ox(18 * 60));
 });
 
 test('sky_no_visible_step', () => {
@@ -112,12 +132,11 @@ test('sky_wraps_at_midnight', () => {
 
 test('sky_fixed_modes', () => {
   assert.deepEqual(skyFor('night', 0), skyFor('night', 720));
-  assert.deepEqual(skyFor('sandstone', 0), skyFor('day', 0));
 });
 
 test('sky_shares_the_light_keyframes', () => {
   // The window and the room light must agree on the phase at every keyframe hour.
-  for (const [minute, phase] of [[0, 'night'], [7 * 60 + 30, 'dawn'], [13 * 60, 'day'], [19 * 60, 'dusk']] as const) {
+  for (const [minute, phase] of [[0, 'night'], [8 * 60, 'morning'], [12 * 60 + 30, 'midday'], [18 * 60 + 15, 'golden']] as const) {
     assert.deepEqual(skyFor('auto', minute), skyFor(phase, 0), `${phase} at ${minute}`);
   }
 });

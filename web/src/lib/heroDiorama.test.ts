@@ -111,7 +111,7 @@ test('clears_and_turns_smoothing_off', () => {
 });
 
 test('background_layers', () => {
-  const css = dioramaBackground(skyFor('day', 0));
+  const css = dioramaBackground(skyFor('midday', 0));
   assert.ok(css.includes('circle at 50% 14.4%'), css);
   assert.ok(css.includes('rgb(143, 179, 196) 0%'), css);
   assert.ok(css.includes('#6d462b 100%'), css);
@@ -121,13 +121,13 @@ test('background_layers', () => {
 test('background_orb_anchored_to_the_scene_box', () => {
   // The window is wider than the 300px scene on desktop and the canvas is centred, so the orb
   // layer is sized and centred like the canvas: --ox/--oy then mean the same scene point everywhere.
-  const css = dioramaBackground(skyFor('day', 0));
+  const css = dioramaBackground(skyFor('midday', 0));
   assert.ok(css.includes('transparent 7px) center / min(100%, 300px) 100% no-repeat'), css);
   assert.ok(css.indexOf('no-repeat') < css.indexOf('linear-gradient'), 'only the orb layer is sized');
 });
 
 test('orb_geometry_matches_the_gradient', () => {
-  const c = orbCentre(skyFor('day', 0));
+  const c = orbCentre(skyFor('midday', 0));
   assert.equal(c.x, 150); // 50% of 300
   assert.ok(Math.abs(c.y - 0.144 * DIORAMA_H) < 1e-9); // 14.4% of 158
   assert.equal(ORB_RADIUS, 7);

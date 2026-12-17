@@ -63,6 +63,22 @@
    Colours: spec 6.2. The light variables (--canvas ... --tint) start at the night
    phase; WindowLight overwrites them on :root once a minute (lib/light.ts). */
 :root {
+  color-scheme: dark;
+  /* v0.3.0 scales: spacing 4/8/12/16/24/32, type 12/14/16/20/28, two radii. */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --t-xs: 12px;
+  --t-sm: 14px;
+  --t-md: 16px;
+  --t-lg: 20px;
+  --t-xl: 28px;
+  --r-control: 12px;
+  /* A wooden tray: a faint lit top edge and a darker bottom edge, no drop shadow. */
+  --tray-edge: inset 0 1px 0 rgba(255, 240, 220, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
   --sage: #6b8e5b;
   --sage-ink: #93b582;
   --sage-btn: #557548;
@@ -81,15 +97,15 @@
   --terra-soft: rgba(196, 93, 75, 0.16);
 
   --cream: #f7efe2;
-  --muted: #a89988;
+  --muted: #b2a392;
   --on-sage: #f7efe2;
   --hair: rgba(247, 239, 226, 0.05);
   --hair-strong: rgba(247, 239, 226, 0.12);
   --well: rgba(0, 0, 0, 0.22);
   --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.22);
 
-  --r-card: 21px;
-  --r-well: 14px;
+  --r-card: 16px;
+  --r-well: var(--r-control);
   --ease-snappy: 100ms ease-out;
   --ease-cozy: 260ms cubic-bezier(0.22, 1, 0.36, 1);
   --nav-h: 64px;
@@ -101,8 +117,8 @@
   --sun: rgba(90, 150, 160, 0.14);
   --sx: 60%;
   --sy: -15%;
-  --shx: 50px;
-  --skew: -6deg;
+  --skew: 0deg;
+  --shaft-h: 60dvh;
   --shaft-o: 0.25;
   --lamp: rgba(217, 150, 67, 0.2);
   --tint: rgba(59, 122, 117, 0.1);
@@ -111,6 +127,8 @@
 /* Sandstone: the light theme. Dark ink on cream, darker ink shades for accent text, each at
    least 4.5:1 on the canvas, card, raised surface and well (contrast.test.ts). */
 [data-theme="sandstone"] {
+  color-scheme: light;
+  --tray-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(58, 46, 37, 0.08);
   --cream: #3a2e25;
   --muted: #6c5d4e;
   --hair: rgba(58, 46, 37, 0.08);
@@ -126,8 +144,8 @@
   --sun: rgba(255, 226, 170, 0.28);
   --sx: 50%;
   --sy: -12%;
-  --shx: 40px;
-  --skew: 4deg;
+  --skew: 0deg;
+  --shaft-h: 44dvh;
   --shaft-o: 0.3;
   --lamp: rgba(217, 150, 67, 0);
   --tint: rgba(255, 230, 190, 0.08);
@@ -159,6 +177,21 @@
   --purple-soft: var(--teal-soft);
   --shadow: var(--shadow-card);
   --radius: var(--r-card);
+}
+
+/* Mossy cabin: green surfaces (light.ts turns walnut's green) with moss and lantern inks. */
+[data-theme="mossy"] {
+  --cream: #eef2e4;
+  --muted: #a3b4a4;
+  --hair: rgba(238, 242, 228, 0.05);
+  --hair-strong: rgba(238, 242, 228, 0.12);
+  --sage-btn: #4f7a52;
+  --sage-ink: #a8c79a;
+  --sage-soft: rgba(110, 160, 112, 0.16);
+  --on-sage: #f4f7ec;
+  --amber: #e0a84f;
+  --amber-ink: #e0a84f;
+  --amber-soft: rgba(224, 168, 79, 0.16);
 }
 
 /* Sandstone readability: amber text and icons take a dark amber (5.1:1 on raised, 5.9:1 on
@@ -239,7 +272,7 @@ h3 {
     background: var(--card);
     border: 1px solid var(--hair);
     border-radius: var(--r-card);
-    box-shadow: var(--shadow-card);
+    box-shadow: var(--tray-edge);
     padding: 16px;
     margin-bottom: 12px;
   }
@@ -291,9 +324,10 @@ h3 {
   .salo-btn-primary {
     min-height: 44px;
     border: none;
-    border-radius: var(--r-well);
-    padding: 12px 14px;
+    border-radius: var(--r-control);
+    padding: 12px 16px;
     background: var(--sage-btn);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--sage-btn) 70%, white);
     color: var(--on-sage);
     font: inherit;
     font-size: 14px;
@@ -316,8 +350,8 @@ h3 {
   .salo-btn-secondary {
     min-height: 44px;
     border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    padding: 9px 14px;
+    border-radius: var(--r-control);
+    padding: 10px 16px;
     background: transparent;
     color: var(--cream);
     font: inherit;
@@ -336,6 +370,51 @@ h3 {
   .salo-btn-secondary:disabled {
     opacity: 0.55;
     cursor: default;
+  }
+
+  /* A quiet action: muted text, no box; 44px tall to tap. */
+  .salo-btn-text {
+    min-height: 44px;
+    border: none;
+    background: transparent;
+    padding: 0 var(--s-2);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-sm);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .salo-btn-text:hover {
+    color: var(--cream);
+  }
+
+  /* Filter chip: 36px to see, 44px to tap. Choices use SegmentedChoice, never chips. */
+  .salo-chip {
+    position: relative;
+    height: 36px;
+    margin: 4px 0;
+    padding: 0 var(--s-3);
+    border-radius: 999px;
+    border: 1px solid var(--hair-strong);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-sm);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .salo-chip::before {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+
+  .salo-chip[aria-pressed="true"] {
+    background: var(--sage-soft);
+    border-color: var(--sage-ink);
+    color: var(--cream);
   }
 
   .salo-btn-danger {

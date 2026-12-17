@@ -170,14 +170,14 @@ class SaloStore {
     }
   }
 
-  /** First start after 0.1.x: keep the mapped light mode, tell the server, drop the old keys. */
+  /** First start after 0.1.x: keep the mapped theme, tell the server, drop the old keys. */
   private async retireLegacyAppearance() {
     const legacyTheme = localStorage.getItem(LS_LEGACY_THEME);
     const hadSavedCopy = localStorage.getItem(LS_PREFS) !== null;
     localStorage.removeItem(LS_LEGACY_THEME);
     localStorage.removeItem(LS_LEGACY_APP_MODE);
-    if (legacyTheme !== null && !hadSavedCopy && this.preferences.light_mode !== 'auto') {
-      await this.savePreferences({ light_mode: this.preferences.light_mode });
+    if (legacyTheme !== null && !hadSavedCopy && this.preferences.theme !== 'walnut') {
+      await this.savePreferences({ theme: this.preferences.theme });
     }
   }
 
@@ -1051,8 +1051,8 @@ class SaloStore {
       // no IndexedDB here: nothing was cached
     }
     for (const key of LS_USER_CACHES) localStorage.removeItem(key);
-    const { light_mode, window_light } = this.preferences;
-    this.setPreferencesLocal({ ...DEFAULT_PREFERENCES, light_mode, window_light });
+    const { theme, light_mode, window_light } = this.preferences;
+    this.setPreferencesLocal({ ...DEFAULT_PREFERENCES, theme, light_mode, window_light });
     this.preferenceEdits = 0;
 
     this.user = null;

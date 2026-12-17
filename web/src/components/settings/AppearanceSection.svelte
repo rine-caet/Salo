@@ -1,6 +1,6 @@
 <script lang="ts">
   import { navTabs, phaseLabel } from '../../lib/appearance';
-  import { lightFor, minuteOfDay, phaseAt, type LightMode, type Phase } from '../../lib/light';
+  import { lightFor, minuteOfDay, phaseAt, PHASES, type LightMode, type Phase, type Theme } from '../../lib/light';
   import { salo } from '../../lib/state.svelte';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
@@ -8,15 +8,24 @@
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
 
-  const MODES: { value: LightMode; label: string }[] = [
-    { value: 'auto', label: 'Auto' },
-    { value: 'dawn', label: 'Dawn' },
-    { value: 'day', label: 'Day' },
-    { value: 'dusk', label: 'Dusk' },
-    { value: 'night', label: 'Night' },
+  const THEMES: { value: Theme; label: string }[] = [
+    { value: 'walnut', label: 'Walnut' },
+    { value: 'mossy', label: 'Mossy cabin' },
     { value: 'sandstone', label: 'Sandstone' },
   ];
-  const PHASES: Phase[] = ['dawn', 'day', 'dusk', 'night'];
+  const MODES: { value: LightMode; label: string }[] = [
+    { value: 'auto', label: 'Sun' },
+    { value: 'morning', label: 'Morning' },
+    { value: 'midday', label: 'Midday' },
+    { value: 'golden', label: 'Golden' },
+    { value: 'night', label: 'Night' },
+  ];
+  const FIXED: Partial<Record<LightMode, Phase>> = {
+    morning: 'morning',
+    midday: 'midday',
+    golden: 'golden',
+    night: 'night',
+  };
 
   // The preview follows the clock in Auto, so it keeps its own minute.
   let minute = $state(minuteOfDay(new Date()));
@@ -31,19 +40,12 @@
   });
 
   const mode = $derived(salo.preferences.light_mode);
-  // The phase whose light shows now: the chosen one, or the clock's in Auto. None for Sandstone.
-  const showing = $derived<Phase | null>(
-    mode === 'auto' ? phaseAt(minute) : mode === 'sandstone' ? null : mode,
-  );
-  const caption = $derived(
-    mode === 'auto'
-      ? 'Follows the clock'
-      : mode === 'sandstone'
-        ? 'Light theme with a soft, steady light'
-        : 'Stays the same all day',
-  );
+  const theme = $derived(salo.preferences.theme);
+  // The phase whose light shows now: the chosen one, or the clock's under Sun.
+  const showing = $derived<Phase | null>(mode === 'auto' ? phaseAt(minute) : (FIXED[mode] ?? null));
+  const caption = $derived(mode === 'auto' ? 'Follows the sun through the day' : 'Stays the same all day');
   const previewStyle = $derived(
-    Object.entries(lightFor(mode, minute))
+    Object.entries(lightFor(mode, minute, theme))
       .map(([k, v]) => `${k}: ${v}`)
       .join('; '),
   );
@@ -54,11 +56,17 @@
   <SectionHeading title="Appearance" />
 
   <div class="mode">
-    <span class="salo-label">Light mode</span>
+    <span class="salo-label">Theme</span>
+    <Segmented
+      options={THEMES}
+      value={theme}
+      ariaLabel="Theme"
+      onChange={(v) => void salo.savePreferences({ theme: v as Theme })}
+    />
+    <span class="salo-label">Light</span>
     <Segmented
       options={MODES}
       value={mode}
-      perRow={3}
       ariaLabel="Light mode"
       onChange={(v) => void salo.savePreferences({ light_mode: v as LightMode })}
     />
@@ -73,7 +81,7 @@
   <!-- The page's one card: a small nav strip and a row in the chosen mode. -->
   <div
     class="salo-card preview"
-    data-theme={mode === 'sandstone' ? 'sandstone' : undefined}
+    data-theme={theme}
     style={previewStyle}
     aria-hidden="true"
   >

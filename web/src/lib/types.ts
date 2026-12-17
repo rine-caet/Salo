@@ -1,4 +1,4 @@
-import type { LightMode } from './light';
+import type { LightMode, Theme } from './light';
 
 export type Sex = 'male' | 'female';
 export type ActivityLevel =
@@ -37,6 +37,7 @@ export interface HealthResponse {
 
 /** Per-user preferences (Settings › Appearance and Body), synced across devices. */
 export interface PreferencesDto {
+  theme: Theme;
   light_mode: LightMode;
   window_light: boolean;
   default_rest_sec: number;

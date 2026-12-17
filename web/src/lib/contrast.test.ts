@@ -8,7 +8,7 @@ import {
   resolveColour,
   type Rgb,
 } from './contrast.ts';
-import { lightFor, type Phase } from './light.ts';
+import { lightFor, type LightMode, type Theme } from './light.ts';
 
 // The tokens as the app ships them: read from app.css, so a changed value is checked here.
 const fsModule = 'node:fs';
@@ -18,6 +18,7 @@ const { readFileSync } = (await import(fsModule)) as {
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 const dark = cssDeclarations(css, ':root');
 const sandstone = { ...dark, ...cssDeclarations(css, '[data-theme="sandstone"]') };
+const mossy = { ...dark, ...cssDeclarations(css, '[data-theme="mossy"]') };
 
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
@@ -67,8 +68,9 @@ const colour = (value: string, tokens: Record<string, string>) =>
   parseColor(resolveColour(value, tokens));
 
 /** The card, raised and canvas surfaces, and the inset well over the card and the raised surface. */
-function surfaces(mode: Phase | 'sandstone', tokens: Record<string, string>) {
-  const v = lightFor(mode, 0);
+function surfaces(mode: string, tokens: Record<string, string>) {
+  const [theme, light] = mode.split(' ') as [Theme, LightMode];
+  const v = lightFor(light, 0, theme);
   const canvas = parseColor(v['--canvas']).rgb;
   const card = parseColor(v['--card']).rgb;
   const raised = parseColor(v['--raised']).rgb;
@@ -82,13 +84,12 @@ function surfaces(mode: Phase | 'sandstone', tokens: Record<string, string>) {
   };
 }
 
-const MODES = [
-  ['dawn', dark],
-  ['day', dark],
-  ['dusk', dark],
-  ['night', dark],
-  ['sandstone', sandstone],
-] as const;
+const THEME_TOKENS = { walnut: dark, mossy, sandstone } as const;
+const MODES = (['walnut', 'mossy', 'sandstone'] as const).flatMap((theme) =>
+  (['morning', 'midday', 'golden', 'night'] as const).map(
+    (light) => [`${theme} ${light}`, THEME_TOKENS[theme]] as const,
+  ),
+);
 
 test('text_tokens_reach_4_5_on_every_surface', () => {
   const failures: string[] = [];
@@ -130,13 +131,21 @@ test('light_text_on_buttons_reaches_4_5', () => {
       ['--on-sage', '--terra-btn'],
       ['--on-sage', '--teal-btn'],
     ];
-    if (mode === 'sandstone') pairs.push(['--on-sage', '--sage-ink']);
+    if (mode.startsWith('sandstone')) pairs.push(['--on-sage', '--sage-ink']);
     for (const [fg, bg] of pairs) {
       const ratio = contrastRatio(colour(tokens[fg], tokens).rgb, colour(tokens[bg], tokens).rgb);
       if (ratio < 4.5) failures.push(`${mode} ${fg} on ${bg}: ${ratio.toFixed(2)}`);
     }
   }
   assert.deepEqual(failures, []);
+});
+
+test('mossy_theme_is_green_and_complete', () => {
+  for (const role of ['--cream', '--muted', '--sage-btn', '--sage-ink', '--amber-ink']) {
+    assert.ok(cssDeclarations(css, '[data-theme="mossy"]')[role], `mossy sets ${role}`);
+  }
+  assert.ok(cssDeclarations(css, ':root')['color-scheme'] === 'dark');
+  assert.ok(cssDeclarations(css, '[data-theme="sandstone"]')['color-scheme'] === 'light');
 });
 
 test('switch_reaches_3_to_1_on_and_off', () => {
