@@ -11,6 +11,7 @@
     clampExercise,
     clashWeekdays,
     cleanName,
+    defaultShortName,
     loadValue,
     moveItem,
     routinePatch,
@@ -52,6 +53,9 @@
 
   let editingId = $state<string | null>(null);
   let name = $state('');
+  let shortName = $state('');
+  /** True once the short name was typed, so it stops following the name. */
+  let shortEdited = $state(false);
   let weekdays = $state<number[]>([]);
   let blocks = $state<Block[]>([]);
   let confirming = $state(false);
@@ -85,6 +89,8 @@
       const r = id === null ? undefined : workouts.routines.find((x) => x.id === id);
       editingId = r?.id ?? null;
       name = r?.name ?? '';
+      shortName = r?.short_name ?? '';
+      shortEdited = r !== undefined;
       weekdays = r ? [...r.weekdays] : [];
       blocks = r
         ? [...r.exercises]
@@ -97,6 +103,15 @@
     // Closing the sheet (or leaving the page) mid-drag ends the drag; so does reopening.
     return () => endDrag?.();
   });
+
+  /** Short names of the other active routines. */
+  const takenShort = $derived(
+    workouts.routines.filter((r) => r.id !== editingId && !r.archived).map((r) => r.short_name),
+  );
+  $effect(() => {
+    if (open && !shortEdited) shortName = defaultShortName(name, takenShort);
+  });
+  const shortClash = $derived(shortName.trim() !== '' && takenShort.includes(shortName.trim()));
 
   const clashes = $derived(
     clashWeekdays(workouts.routines, editingId, name.trim() || 'This routine', weekdays),
@@ -204,13 +219,17 @@
       }
       exercises.push(ex);
     }
+    if (shortClash) {
+      salo.toast('Another routine already uses this short name');
+      return;
+    }
     const clean = cleanName(name);
     if (clean === null || exercises.length === 0) {
       salo.toast('Add a name and at least one exercise');
       return;
     }
     submitting = true;
-    const draft = { name: clean, weekdays: $state.snapshot(weekdays), exercises };
+    const draft = { name: clean, short_name: shortName.trim() || defaultShortName(clean, takenShort), weekdays: $state.snapshot(weekdays), exercises };
     if (editingId === null) {
       workouts.createRoutine(draft);
     } else {
@@ -236,11 +255,32 @@
         id="{uid}-name"
         class="salo-input"
         type="text"
-        maxlength={L.nameMax}
+        maxlength={15}
         autocomplete="off"
         placeholder="Routine name"
         bind:value={name}
       />
+    </div>
+
+    <div class="field">
+      <label class="salo-label" for="{uid}-short">Short name</label>
+      <input
+        id="{uid}-short"
+        class="salo-input"
+        type="text"
+        maxlength={5}
+        autocomplete="off"
+        aria-invalid={shortClash}
+        aria-describedby={shortClash ? `${uid}-short-err` : undefined}
+        value={shortName}
+        oninput={(e) => {
+          shortName = e.currentTarget.value;
+          shortEdited = true;
+        }}
+      />
+      {#if shortClash}
+        <p id="{uid}-short-err" class="error" role="alert">Another routine already uses this short name</p>
+      {/if}
     </div>
 
     <div class="field">
@@ -394,6 +434,13 @@
     white-space: nowrap;
   }
 
+
+  .error {
+    margin: 0;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    color: var(--rose);
+  }
 
   .note {
     margin: 0;

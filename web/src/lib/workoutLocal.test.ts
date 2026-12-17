@@ -88,6 +88,7 @@ function routine(id: string, sort_order: number, history: { effective_from: stri
   return {
     id,
     name: `Routine ${id}`,
+    short_name: 'Routi',
     weekdays: history.at(-1)?.value ?? [],
     sort_order,
     archived: false,
@@ -288,7 +289,7 @@ test('routine_create', () => {
   );
   assert.deepEqual(op, {
     op: 'create_routine',
-    payload: { id: r.id, name: 'Pull', weekdays: [2], exercises, today: '2026-12-16' },
+    payload: { id: r.id, name: 'Pull', short_name: 'Pull', weekdays: [2], exercises, today: '2026-12-16' },
   });
   assert.equal(createRoutine({ name: 'A', weekdays: [], exercises: [] }, [], counter(), '2026-12-16', NOW).routine.sort_order, 0);
 });

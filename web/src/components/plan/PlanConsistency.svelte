@@ -186,9 +186,7 @@
     flex: 1;
     min-width: 0;
     margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     text-align: center;
     font-size: 14px;
     font-weight: 700;

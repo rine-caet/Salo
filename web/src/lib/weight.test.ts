@@ -261,3 +261,10 @@ test('normalize_old_caches', () => {
   assert.equal(ms[0].reached_on, null);
   assert.equal(typeof ms[0].created_at, 'string');
 });
+
+import { stepWeight } from './weight.ts';
+test('stepWeight steps 0.1, or 0.5 when held, floored at 0', () => {
+  assert.equal(stepWeight(76.0, false, 1), 76.1);
+  assert.equal(stepWeight(76.0, true, -1), 75.5);
+  assert.equal(stepWeight(0.05, false, -1), 0);
+});

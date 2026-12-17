@@ -49,6 +49,7 @@
 <section>
   <SectionHeading title="Admin" />
 
+  <div class="salo-card rows">
   <SettingRow label="USDA API key" forId="admin-usda" stack>
     <div class="field">
       <p class="note">
@@ -83,6 +84,7 @@
       {/if}
     </div>
   {/each}
+  </div>
 </section>
 
 <style>

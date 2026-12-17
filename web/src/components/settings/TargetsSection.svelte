@@ -1,17 +1,12 @@
 <script lang="ts">
-  import { ApiError } from '../../lib/api';
   import { customMacrosOf, type ProfilePatch } from '../../lib/profileSaver';
   import { salo } from '../../lib/state.svelte';
-  import type {
-    ActivityLevel,
-    CustomMacroTargets,
-    GoalType,
-    MacroPreset,
-    ProfileDto,
-    Sex,
-  } from '../../lib/types';
-  import { formatWeight, kgToLb, lbToKg } from '../../lib/units';
+  import type { CustomMacroTargets, GoalType, MacroPreset } from '../../lib/types';
+  import { kgToLb, lbToKg } from '../../lib/units';
   import SectionHeading from '../ui/SectionHeading.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
+  import MilestoneRows from '../weight/MilestoneRows.svelte';
+  import { save, setNumber } from './profileSave';
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
 
@@ -21,13 +16,6 @@
     { value: 'high_protein', label: 'High protein' },
     { value: 'low_carb', label: 'Low carb' },
     { value: 'custom', label: 'Custom' },
-  ];
-  const ACTIVITY: { value: ActivityLevel; label: string }[] = [
-    { value: 'sedentary', label: 'Sedentary' },
-    { value: 'lightly_active', label: 'Lightly active' },
-    { value: 'moderately_active', label: 'Moderately active' },
-    { value: 'very_active', label: 'Very active' },
-    { value: 'extra_active', label: 'Extra active' },
   ];
   const GOALS: { value: GoalType; label: string }[] = [
     { value: 'lose', label: 'Lose weight' },
@@ -51,22 +39,6 @@
     const r = Math.round(v);
     return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r).toLocaleString()}`;
   };
-
-  /**
-   * Profile changes go to the server as before; the diary picks up the new targets. A change
-   * that depends on the profile passes a function, so it reads the profile when its save runs:
-   * a save still queued behind another then builds on that one's result.
-   */
-  async function save(patch: ProfilePatch, offlineMsg = 'Updating your targets requires server connection') {
-    try {
-      await salo.saveProfile(patch);
-      void salo.loadDiary(salo.activeDate);
-      return true;
-    } catch (err) {
-      salo.toast(err instanceof ApiError ? err.message : offlineMsg);
-      return false;
-    }
-  }
 
   /** The custom macros as stored now (or seeded from the targets). */
   function customBase(): CustomMacroTargets {
@@ -119,40 +91,49 @@
     );
   }
 
-  /** A biometric number: checked against its range, then saved; a bad entry snaps back. */
-  async function setNumber(
-    el: HTMLInputElement,
-    shown: () => number,
-    min: number,
-    max: number,
-    toPatch: (v: number) => Partial<ProfileDto>,
-    rangeMsg: string,
-  ) {
-    const restore = () => (el.value = String(shown()));
-    const raw = el.value.trim();
-    if (raw === '') return restore();
-    const v = Number(raw);
-    if (!Number.isFinite(v) || v < min || v > max) {
-      salo.toast(rangeMsg);
-      return restore();
-    }
-    if (v === shown()) return;
-    if (!(await save(toPatch(v)))) restore();
-  }
-
-  /** A select: saved, or put back to the stored value when the save fails. */
-  function setSelect(el: HTMLSelectElement, stored: (p: ProfileDto) => string, patch: ProfilePatch) {
-    void save(patch).then((ok) => {
-      if (!ok && salo.profile) el.value = stored(salo.profile);
-    });
-  }
-
-  function setGoal(el: HTMLSelectElement) {
-    const goal = el.value as GoalType;
+  function setGoal(v: string) {
+    const goal = v as GoalType;
+    if (goal === salo.profile?.goal_type) return;
     // Onboarding's pace, so Lose or Gain is not silently the same as Maintain.
-    setSelect(el, (p) => p.goal_type, (p) =>
+    void save((p) =>
       goal !== 'maintain' && p.weekly_rate_kg === 0 ? { goal_type: goal, weekly_rate_kg: 0.4 } : { goal_type: goal },
     );
+  }
+
+  // Goal weight (moved here from Body in 0.3.0).
+  const GOAL_MIN_KG = 25;
+  const GOAL_MAX_KG = 350;
+  const unit = $derived(imperial ? 'lb' : 'kg');
+  const goalKg = $derived(salo.preferences.goal_weight_kg);
+  const goalShown = $derived(
+    goalKg === null ? '' : String(Number((imperial ? kgToLb(goalKg) : goalKg).toFixed(1))),
+  );
+  // The input's bounds in the user's unit, inside 25–350 kg after conversion.
+  const goalMin = $derived(imperial ? Math.ceil(kgToLb(GOAL_MIN_KG) * 10) / 10 : GOAL_MIN_KG);
+  const goalMax = $derived(imperial ? Math.floor(kgToLb(GOAL_MAX_KG) * 10) / 10 : GOAL_MAX_KG);
+
+  function setGoalWeight(el: HTMLInputElement) {
+    const raw = el.value.trim();
+    // The shown value is rounded; saving it back would move an imperial goal a little.
+    if (raw === goalShown) return;
+    if (raw === '') {
+      if (goalKg !== null) void salo.savePreferences({ goal_weight_kg: null });
+      return;
+    }
+    const v = Number(raw);
+    const kg = imperial ? lbToKg(v) : v;
+    if (!Number.isFinite(v) || kg < GOAL_MIN_KG || kg > GOAL_MAX_KG) {
+      salo.toast(`Goal weight must be between ${goalMin} and ${goalMax} ${unit}`);
+      el.value = goalShown;
+      return;
+    }
+    void salo.savePreferences({ goal_weight_kg: Math.round(kg * 100) / 100 });
+  }
+
+  function toggleNutritionOnly() {
+    const next = !salo.nutritionOnly;
+    salo.updateHeroSettingsLocal({ nutrition_only_mode: next });
+    salo.toast(next ? 'Nutrition-only mode enabled' : 'Plan and Profile are back');
   }
 
   const rateShown = $derived(
@@ -164,6 +145,52 @@
   <SectionHeading title="Targets" />
 
   {#if profile && targets}
+<div class="salo-card rows">
+    <SettingRow label="Goal">
+      <div class="seg">
+        <SegmentedChoice options={GOALS} value={profile.goal_type} ariaLabel="Goal" onChange={setGoal} />
+      </div>
+    </SettingRow>
+    {#if profile.goal_type !== 'maintain'}
+      <SettingRow label="Weekly rate" forId="set-rate">
+        <input
+          id="set-rate"
+          class="salo-input salo-num num"
+          type="number"
+          inputmode="decimal"
+          min="0"
+          max={imperial ? 4.4 : 2}
+          step={imperial ? 0.1 : 0.05}
+          value={rateShown}
+          onchange={(e) =>
+            void setNumber(
+              e.currentTarget,
+              () => rateShown,
+              0,
+              imperial ? 4.4 : 2,
+              (v) => ({ weekly_rate_kg: Math.min(2, Number((imperial ? lbToKg(v) : v).toFixed(3))) }),
+              imperial ? 'Weekly rate must be between 0 and 4.4 lb' : 'Weekly rate must be between 0 and 2 kg',
+            )}
+        />
+        <span class="unit">{imperial ? 'lb/wk' : 'kg/wk'}</span>
+      </SettingRow>
+    {/if}
+    <SettingRow label="Goal weight" hint="Leave blank for no goal" forId="set-goal-weight">
+      <input
+        id="set-goal-weight"
+        class="salo-input salo-num num"
+        type="number"
+        inputmode="decimal"
+        min={goalMin}
+        max={goalMax}
+        step="0.1"
+        placeholder="None"
+        value={goalShown}
+        onchange={(e) => setGoalWeight(e.currentTarget)}
+      />
+      <span class="unit">{unit}</span>
+    </SettingRow>
+    <MilestoneRows />
     <SettingRow label="BMR" hint="Mifflin-St Jeor">
       <span class="value tabular">{kcal(targets.bmr_kcal)} kcal</span>
     </SettingRow>
@@ -215,99 +242,28 @@
       />
     </SettingRow>
 
-    <h3 class="sub">About you</h3>
-    <SettingRow label="Sex" forId="set-sex">
-      <select
-        id="set-sex"
-        class="salo-select pick"
-        value={profile.sex}
-        onchange={(e) => setSelect(e.currentTarget, (p) => p.sex, { sex: e.currentTarget.value as Sex })}
-      >
-        <option value="male">Male</option>
-        <option value="female">Female</option>
-      </select>
-    </SettingRow>
-    <SettingRow label="Age" forId="set-age">
-      <input
-        id="set-age"
-        class="salo-input salo-num num"
-        type="number"
-        inputmode="numeric"
-        min="13"
-        max="120"
-        step="1"
-        value={profile.age_years}
-        onchange={(e) =>
-          void setNumber(e.currentTarget, () => profile.age_years, 13, 120, (v) => ({ age_years: Math.round(v) }), 'Age must be between 13 and 120')}
+    <SettingRow label="Nutrition-only mode" hint="Hides Plan and Profile">
+      <Switch
+        on={salo.nutritionOnly}
+        label="Nutrition-only mode"
+        disabled={!salo.heroProfile}
+        onToggle={toggleNutritionOnly}
       />
-      <span class="unit">yrs</span>
     </SettingRow>
-    <SettingRow label="Height" forId="set-height">
-      <input
-        id="set-height"
-        class="salo-input salo-num num"
-        type="number"
-        inputmode="decimal"
-        min="90"
-        max="260"
-        step="0.5"
-        value={profile.height_cm}
-        onchange={(e) =>
-          void setNumber(e.currentTarget, () => profile.height_cm, 90, 260, (v) => ({ height_cm: v }), 'Height must be between 90 and 260 cm')}
-      />
-      <span class="unit">cm</span>
-    </SettingRow>
-    <SettingRow label="Weight" hint="From your latest weigh-in">
-      <span class="value tabular">{formatWeight(profile.current_weight_kg, imperial)}</span>
-    </SettingRow>
-    <SettingRow label="Activity" forId="set-activity">
-      <select
-        id="set-activity"
-        class="salo-select pick"
-        value={profile.activity_level}
-        onchange={(e) =>
-          setSelect(e.currentTarget, (p) => p.activity_level, { activity_level: e.currentTarget.value as ActivityLevel })}
-      >
-        {#each ACTIVITY as a (a.value)}
-          <option value={a.value}>{a.label}</option>
-        {/each}
-      </select>
-    </SettingRow>
-    <SettingRow label="Goal" forId="set-goal">
-      <select id="set-goal" class="salo-select pick" value={profile.goal_type} onchange={(e) => setGoal(e.currentTarget)}>
-        {#each GOALS as g (g.value)}
-          <option value={g.value}>{g.label}</option>
-        {/each}
-      </select>
-    </SettingRow>
-    {#if profile.goal_type !== 'maintain'}
-      <SettingRow label="Weekly rate" forId="set-rate">
-        <input
-          id="set-rate"
-          class="salo-input salo-num num"
-          type="number"
-          inputmode="decimal"
-          min="0"
-          max={imperial ? 4.4 : 2}
-          step={imperial ? 0.1 : 0.05}
-          value={rateShown}
-          onchange={(e) =>
-            void setNumber(
-              e.currentTarget,
-              () => rateShown,
-              0,
-              imperial ? 4.4 : 2,
-              (v) => ({ weekly_rate_kg: Math.min(2, Number((imperial ? lbToKg(v) : v).toFixed(3))) }),
-              imperial ? 'Weekly rate must be between 0 and 4.4 lb' : 'Weekly rate must be between 0 and 2 kg',
-            )}
-        />
-        <span class="unit">{imperial ? 'lb/wk' : 'kg/wk'}</span>
-      </SettingRow>
-    {/if}
+</div>
   {/if}
 </section>
 
 <style>
+  .rows {
+    padding: 0 var(--s-4);
+  }
+
+  .seg {
+    width: 264px;
+    max-width: 100%;
+  }
+
   .value {
     font-size: 14px;
     font-weight: 700;
@@ -343,11 +299,4 @@
     color: var(--muted);
   }
 
-  .sub {
-    margin: 20px 0 0;
-    padding-bottom: 4px;
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--muted);
-  }
 </style>

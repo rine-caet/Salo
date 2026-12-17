@@ -103,13 +103,15 @@
     </div>
   </div>
 
-  <SettingRow label="Window light" hint="Soft light shapes behind the app; colours still follow the time">
-    <Switch
-      on={salo.preferences.window_light}
-      label="Window light"
-      onToggle={() => void salo.savePreferences({ window_light: !salo.preferences.window_light })}
-    />
-  </SettingRow>
+  <div class="salo-card rows">
+    <SettingRow label="Window light" hint="Soft light shapes behind the app; colours still follow the time">
+      <Switch
+        on={salo.preferences.window_light}
+        label="Window light"
+        onToggle={() => void salo.savePreferences({ window_light: !salo.preferences.window_light })}
+      />
+    </SettingRow>
+  </div>
 </section>
 
 <style>

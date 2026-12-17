@@ -135,6 +135,7 @@
 <section>
   <SectionHeading title="Reminders" />
 
+  <div class="salo-card rows">
   <SettingRow label="Deadline reminders" hint="Notify when tagged to-dos are due soon">
     <Switch on={rem.enabled} label="Deadline reminders" onToggle={() => change({ enabled: !rem.enabled })} />
   </SettingRow>
@@ -216,6 +217,7 @@
       {/each}
     {/if}
   {/if}
+  </div>
 </section>
 
 <style>

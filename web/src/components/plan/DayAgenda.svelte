@@ -13,10 +13,10 @@
   } from '../../lib/calendar';
   import { currentDay } from '../../lib/currentDay.svelte';
   import { salo } from '../../lib/state.svelte';
-  import { openQuestSheet } from '../../lib/stores/planUi.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
   import type { PlanDayResponse } from '../../lib/types/quests';
   import Icon from '../ui/Icon.svelte';
+  import PixelEmpty from '../ui/PixelEmpty.svelte';
   import TaskRow from './TaskRow.svelte';
 
   let {
@@ -66,13 +66,6 @@
       >
         <Icon name="expand" size={20} />
       </button>
-      <button
-        type="button"
-        class="salo-btn-primary add"
-        onclick={() => openQuestSheet({ mode: 'new', kind: 'todo', date })}
-      >
-        + Add
-      </button>
     </div>
   </div>
 
@@ -94,7 +87,11 @@
   </div>
 
   {#if empty}
-    <p class="empty">Nothing planned for this day.</p>
+    <PixelEmpty
+      art="planner"
+      title="Nothing planned for this day"
+      body="A free day by the fire. Add a quest or a workout with the + button."
+    />
   {:else}
     {#each rows.dailies as r (r.task.id)}
       <TaskRow task={r.task} {date} done={r.done} locked={r.locked} />
@@ -120,9 +117,7 @@
 
   .title {
     margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     font-size: 17px; /* SectionHeading's size */
     font-weight: 700;
     line-height: 1.3;
@@ -171,12 +166,6 @@
   .icon-btn:focus-visible {
     outline: 2px solid var(--sage-ink);
     outline-offset: -2px;
-  }
-
-  .add {
-    min-height: 44px;
-    padding: 0 16px;
-    white-space: nowrap;
   }
 
   .workout {
@@ -237,12 +226,5 @@
     min-height: 44px;
     padding: 0 12px;
     white-space: nowrap;
-  }
-
-  .empty {
-    margin: 0;
-    padding: 12px 0;
-    font-size: 14px;
-    color: var(--muted);
   }
 </style>

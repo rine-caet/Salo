@@ -45,6 +45,7 @@
 <section>
   <SectionHeading title="Server & sync" />
 
+  <div class="salo-card rows">
   <SettingRow label="Server URL" forId="srv-url" stack>
     <div class="field">
       <div class="inline">
@@ -93,6 +94,7 @@
     <button type="button" class="salo-btn-secondary act" onclick={() => exportData('json')}>JSON</button>
     <button type="button" class="salo-btn-secondary act" onclick={() => exportData('csv')}>CSV</button>
   </SettingRow>
+  </div>
 </section>
 
 <style>

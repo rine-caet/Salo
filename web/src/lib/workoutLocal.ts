@@ -1,6 +1,7 @@
 // Pure reducers: each turns a day or routine plus a user action into the next local state and the
 // sync ops to queue, in order. Ids and times are injected so the results are deterministic.
 import {
+  defaultShortName,
   inEffect,
   planStatus,
   previewFromRoutine,
@@ -386,7 +387,7 @@ function exerciseInputs(list: RoutineExerciseInput[]): RoutineExerciseInput[] {
 }
 
 export function createRoutine(
-  input: { name: string; weekdays: number[]; exercises: RoutineExerciseInput[] },
+  input: { name: string; short_name?: string; weekdays: number[]; exercises: RoutineExerciseInput[] },
   existing: RoutineDto[],
   newId: IdGen,
   today: string,
@@ -394,11 +395,15 @@ export function createRoutine(
 ): { routine: RoutineDto; op: QueuedOp } {
   const id = newId();
   const name = input.name.trim();
+  const short_name =
+    input.short_name?.trim() ||
+    defaultShortName(name, existing.filter((r) => !r.archived).map((r) => r.short_name));
   const weekdays = normalizeWeekdays(input.weekdays);
   const exercises = exerciseInputs(input.exercises);
   const routine: RoutineDto = {
     id,
     name,
+    short_name,
     weekdays,
     sort_order: existing.reduce((max, r) => Math.max(max, r.sort_order + 1), 0),
     archived: false,
@@ -409,7 +414,7 @@ export function createRoutine(
   };
   return {
     routine,
-    op: { op: 'create_routine', payload: { id, name, weekdays, exercises, today } },
+    op: { op: 'create_routine', payload: { id, name, short_name, weekdays, exercises, today } },
   };
 }
 
@@ -419,7 +424,7 @@ export function createRoutine(
  */
 export function updateRoutine(
   routine: RoutineDto,
-  patch: { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] },
+  patch: { name?: string; short_name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] },
   today: string,
   nowIso: string,
 ): { routine: RoutineDto; op: QueuedOp } {
@@ -428,6 +433,10 @@ export function updateRoutine(
   if (patch.name !== undefined) {
     next.name = patch.name.trim();
     payload.name = next.name;
+  }
+  if (patch.short_name !== undefined) {
+    next.short_name = patch.short_name.trim();
+    payload.short_name = next.short_name;
   }
   if (patch.weekdays !== undefined) {
     const weekdays = normalizeWeekdays(patch.weekdays);

@@ -24,7 +24,7 @@
   <div class="tiles">
     {#each kinds as kind (kind)}
       {@const meta = ADD_KIND_META[kind]}
-      <button type="button" class="tile" onclick={() => onOpen(kind)}>
+      <button type="button" class="salo-card tile" onclick={() => onOpen(kind)}>
         <span class="glyph"><Icon name={meta.icon} size={24} /></span>
         <span class="label">{meta.label}</span>
         <span class="hint">{meta.hint}</span>
@@ -37,7 +37,7 @@
   .tiles {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: var(--s-3);
   }
 
   /* An odd last tile (nutrition-only: three tiles) spans both columns. */
@@ -50,15 +50,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: var(--s-1);
     min-width: 0;
     min-height: 96px;
-    padding: 14px 10px;
-    border: 1px solid var(--hair);
-    border-radius: var(--r-well);
-    background: var(--raised);
-    color: var(--cream);
+    padding: var(--s-3);
     font: inherit;
+    color: var(--cream);
     text-align: center;
     cursor: pointer;
     transition: transform var(--ease-snappy);
@@ -76,13 +73,13 @@
   .glyph {
     display: grid;
     place-items: center;
-    margin-bottom: 2px;
+    margin-bottom: var(--s-1);
     color: var(--cream);
   }
 
   .label {
     font-family: var(--font-display);
-    font-size: 16px;
+    font-size: var(--t-md);
     font-weight: 700;
     white-space: nowrap;
   }
@@ -92,7 +89,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--t-xs);
     font-weight: 600;
     color: var(--muted);
   }

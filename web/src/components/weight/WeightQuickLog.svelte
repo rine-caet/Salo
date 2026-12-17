@@ -1,17 +1,17 @@
 <script lang="ts">
   // Log a weigh-in: the number in the user's unit, pre-filled from the latest weigh-in, four
   // nudges and the screen's one sage button. Also used by the (+) sheet, with its own date.
+  import { onDestroy } from 'svelte';
   import { salo } from '../../lib/state.svelte';
   import { currentDay } from '../../lib/stores/today.svelte';
   import { weightStore } from '../../lib/stores/weight.svelte';
   import { formatWeight } from '../../lib/units';
   import {
-    applyNudge,
     dayLabel,
     displayToKg,
     kgToDisplay,
     logDateFor,
-    nudgesFor,
+    stepWeight,
     weightBounds,
     weightInBounds,
   } from '../../lib/weight';
@@ -37,14 +37,43 @@
     typed = { v: typeof v === 'number' && Number.isFinite(v) ? v : null, imperial };
   }
 
-  function nudge(step: number) {
+  /** Hold a stepper 400 ms and it repeats in 0.5 steps; a quick tap steps 0.1. */
+  const HOLD_MS = 400;
+  const REPEAT_MS = 150;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let repeatTimer: ReturnType<typeof setInterval> | undefined;
+  let heldFired = false;
+
+  function step(dir: 1 | -1, held: boolean) {
     if (value === null) return;
-    setValue(applyNudge(value, step));
+    setValue(stepWeight(value, held, dir));
   }
 
-  function stepLabel(step: number): string {
-    return step > 0 ? `+${step}` : `−${Math.abs(step)}`;
+  function holdStart(dir: 1 | -1) {
+    holdStop();
+    heldFired = false;
+    holdTimer = setTimeout(() => {
+      heldFired = true;
+      step(dir, true);
+      repeatTimer = setInterval(() => step(dir, true), REPEAT_MS);
+    }, HOLD_MS);
   }
+
+  function holdStop() {
+    clearTimeout(holdTimer);
+    clearInterval(repeatTimer);
+  }
+
+  /** A tap (click) steps 0.1 unless the hold already stepped. Keyboard clicks have no pointerdown. */
+  function onClick(dir: 1 | -1) {
+    if (heldFired) {
+      heldFired = false;
+      return;
+    }
+    step(dir, false);
+  }
+
+  onDestroy(holdStop);
 
   function log(e: SubmitEvent) {
     e.preventDefault();
@@ -73,84 +102,132 @@
   <label class="salo-label" for="{uid}-kg">
     {day === today ? 'Today’s weight' : `Weight on ${dayLabel(day, today)}`} ({unit})
   </label>
-  <input
-    id="{uid}-kg"
-    class="salo-input salo-num num"
-    type="number"
-    inputmode="decimal"
-    min={bounds.min}
-    max={bounds.max}
-    step="0.1"
-    placeholder={imperial ? '165.0' : '75.0'}
-    bind:value={() => value, setValue}
-  />
-  <div class="nudges" role="group" aria-label="Adjust by">
-    {#each nudgesFor(imperial) as step (step)}
-      <button
-        type="button"
-        class="nudge tabular"
-        aria-label="{step > 0 ? 'Add' : 'Subtract'} {Math.abs(step)} {unit}"
-        disabled={value === null}
-        onclick={() => nudge(step)}
-      >
-        {stepLabel(step)}
-      </button>
-    {/each}
+  <div class="entry">
+    <button
+      type="button"
+      class="step tabular"
+      aria-label="Subtract 0.1 (hold for 0.5)"
+      disabled={value === null}
+      onpointerdown={() => holdStart(-1)}
+      onpointerup={holdStop}
+      onpointerleave={holdStop}
+      onpointercancel={holdStop}
+      oncontextmenu={(e) => e.preventDefault()}
+      onclick={() => onClick(-1)}
+    >
+      −
+    </button>
+    <span class="field">
+      <input
+        id="{uid}-kg"
+        class="salo-input salo-num num tabular"
+        type="number"
+        inputmode="decimal"
+        min={bounds.min}
+        max={bounds.max}
+        step="0.1"
+        placeholder={imperial ? '165.0' : '75.0'}
+        bind:value={() => value, setValue}
+      />
+      <span class="unit">{unit}</span>
+    </span>
+    <button
+      type="button"
+      class="step tabular"
+      aria-label="Add 0.1 (hold for 0.5)"
+      disabled={value === null}
+      onpointerdown={() => holdStart(1)}
+      onpointerup={holdStop}
+      onpointerleave={holdStop}
+      onpointercancel={holdStop}
+      oncontextmenu={(e) => e.preventDefault()}
+      onclick={() => onClick(1)}
+    >
+      +
+    </button>
+    <button type="submit" class="salo-btn-primary log" disabled={submitting}>Log</button>
   </div>
-  <button type="submit" class="salo-btn-primary log" disabled={submitting}>Log</button>
+  <p class="hint">Tap for 0.1 · hold for 0.5</p>
 </form>
 
 <style>
   .quick {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-bottom: 20px;
+    gap: var(--s-2);
+    margin-bottom: var(--s-4);
+  }
+
+  /* [−] [76.0 kg] [+] [Log] */
+  .entry {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px auto;
+    align-items: center;
+    gap: var(--s-2);
+  }
+
+  .field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
   }
 
   .num {
+    padding-right: 36px;
     font-family: var(--font-display);
-    font-size: 20px;
+    font-size: var(--t-lg);
     font-weight: 700;
     text-align: center;
   }
 
-  .nudges {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
+  .unit {
+    position: absolute;
+    right: var(--s-3);
+    font-size: var(--t-sm);
+    font-weight: 700;
+    color: var(--muted);
+    pointer-events: none;
   }
 
-  .nudge {
+  .step {
+    min-width: 44px;
     min-height: 44px;
-    padding: 0 6px;
     border: 1px solid var(--hair-strong);
-    border-radius: 999px;
-    background: var(--raised);
+    border-radius: var(--r-control);
+    background: transparent;
     color: var(--cream);
     font: inherit;
-    font-size: 14px;
+    font-size: var(--t-lg);
     font-weight: 800;
-    white-space: nowrap;
+    touch-action: manipulation;
+    user-select: none;
     cursor: pointer;
-    transition: transform var(--ease-snappy);
   }
 
-  .nudge:active:not(:disabled) {
-    transform: scale(0.97);
+  .step:active:not(:disabled) {
+    background: var(--amber-soft);
   }
 
-  .nudge:disabled {
+  .step:disabled {
     opacity: 0.55;
     cursor: default;
   }
 
-  .nudge:focus-visible {
+  .step:focus-visible {
     outline: 2px solid var(--sage-ink);
     outline-offset: 2px;
   }
 
   .log {
-    width: 100%;
+    min-width: 64px;
+  }
+
+  .hint {
+    margin: 0;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    color: var(--muted);
+    text-align: center;
   }
 </style>

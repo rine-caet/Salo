@@ -47,10 +47,12 @@
         aria-label={tileLabel(iso, d)}
         onclick={() => onPick(iso)}
       >
-        <span class="num tabular" class:today={iso === today}>{Number(iso.slice(8, 10))}</span>
-        <span class="dots" aria-hidden="true">
-          {#if dot}<span class="dot {dot}"></span>{/if}
-          {#if d && d.urgent_count > 0}<span class="dot urgent"></span>{/if}
+        <span class="vis">
+          <span class="num tabular" class:today={iso === today}>{Number(iso.slice(8, 10))}</span>
+          <span class="dots" aria-hidden="true">
+            {#if dot}<span class="dot {dot}"></span>{/if}
+            {#if d && d.urgent_count > 0}<span class="dot urgent"></span>{/if}
+          </span>
         </span>
         <span class="count tabular" aria-hidden="true">
           {counter ? `${counter.done}/${counter.total}` : ''}
@@ -89,13 +91,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
-    height: 52px;
+    height: 56px;
     padding: 0;
     border: none;
-    border-radius: var(--r-well);
-    background: var(--raised);
+    border-radius: var(--r-control);
+    background: transparent;
     color: var(--cream);
     font: inherit;
     cursor: pointer;
@@ -106,7 +108,21 @@
     transform: scale(0.97);
   }
 
-  .tile.selected {
+  /* 34px visual inside the 44px+ hit area. */
+  .vis {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    max-width: 44px;
+    height: 34px;
+    border-radius: var(--r-control);
+    background: var(--raised);
+  }
+
+  .tile.selected .vis {
     box-shadow: inset 0 0 0 2px var(--amber);
   }
 
@@ -118,7 +134,7 @@
   .num {
     font-size: 14px;
     font-weight: 700;
-    line-height: 16px;
+    line-height: 14px;
   }
 
   .num.today {

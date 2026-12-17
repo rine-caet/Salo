@@ -48,7 +48,7 @@ import * as reduce from '../workoutLocal';
 type ExercisePatch = Partial<
   Pick<SessionExerciseDto, 'name' | 'target_sets' | 'target_reps' | 'weight_kg' | 'rest_sec'>
 >;
-type RoutinePatch = { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] };
+type RoutinePatch = { name?: string; short_name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] };
 type LogLists = { sessions: SessionSummaryDto[]; cardio: ExerciseEntryDto[] };
 
 /** Deletes wait this long behind their Undo toast (the toast shows for 5 s). */
@@ -497,6 +497,16 @@ class WorkoutStore {
     );
   }
 
+  /** Shifts a running timer by `sec` (negative shortens it); one that would end now is skipped. */
+  adjustRest(sec: number): void {
+    const rest = this.rest;
+    const now = Date.now();
+    if (!rest || !Number.isFinite(sec) || rest.endAt <= now) return;
+    const endAt = rest.endAt + sec * 1000;
+    if (endAt <= now) return this.skipRest();
+    this.setRest({ ...rest, endAt, durationSec: Math.max(1, rest.durationSec + sec) });
+  }
+
   skipRest(): void {
     this.rest = null;
     try {
@@ -592,12 +602,12 @@ class WorkoutStore {
 
   // --- Routines -----------------------------------------------------------------------
 
-  createRoutine(input: { name: string; weekdays: number[]; exercises: RoutineExerciseInput[] }): void {
+  createRoutine(input: { name: string; short_name?: string; weekdays: number[]; exercises: RoutineExerciseInput[] }): void {
     const routines = this.plainRoutines();
     const valid = this.validRoutinePatch(input, routines, null);
     if (!valid?.name) return;
     const { routine, op } = reduce.createRoutine(
-      { name: valid.name, weekdays: input.weekdays, exercises: valid.exercises ?? [] },
+      { name: valid.name, short_name: input.short_name, weekdays: input.weekdays, exercises: valid.exercises ?? [] },
       routines,
       newId,
       todayIsoDate(),
@@ -1027,6 +1037,7 @@ class WorkoutStore {
       if (name === null) return null;
       valid.name = name;
     }
+    if (patch.short_name !== undefined) valid.short_name = patch.short_name;
     if (patch.weekdays !== undefined) valid.weekdays = patch.weekdays;
     if (patch.exercises !== undefined) {
       const exercises: RoutineExerciseInput[] = [];

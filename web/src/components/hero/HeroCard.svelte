@@ -5,6 +5,7 @@
   import { minuteOfDay } from '../../lib/light';
   import { salo } from '../../lib/state.svelte';
   import type { PixelGrid } from '../../lib/types/hero';
+  import Icon from '../ui/Icon.svelte';
   import Diorama from './Diorama.svelte';
 
   let {
@@ -38,9 +39,23 @@
 
 {#if profile}
   <section class="salo-card hero-card" aria-label="Your hero">
-    <div class="badges">
-      <span class="font-pixel level tabular">LV. {profile.level}</span>
-      <span class="font-pixel gold tabular">{profile.coins} GOLD</span>
+    <div class="head">
+      <div class="who">
+        <h2 class="name">{profile.hero_name}</h2>
+        <p class="sub tabular">
+          <span class="level">Lv. {profile.level}</span>
+          <span aria-hidden="true">·</span>
+          <span class="gold">{profile.coins} gold</span>
+        </p>
+      </div>
+      <button
+        type="button"
+        class="gear"
+        aria-label="Settings"
+        onclick={() => salo.setTab('settings')}
+      >
+        <Icon name="gears" size={24} />
+      </button>
     </div>
 
     <Diorama {hero} {pet} {tapestry} mode={salo.preferences.light_mode} />
@@ -79,28 +94,63 @@
     min-width: 0;
   }
 
-  .badges {
+  .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--s-2);
   }
 
-  .level {
-    padding: 4px 9px;
-    border-radius: 999px;
-    background: var(--amber-soft);
-    color: var(--amber-ink);
-    font-size: 10px;
-    letter-spacing: 0.03em;
-    white-space: nowrap;
+  .who {
+    min-width: 0;
   }
 
+  .name {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--t-lg);
+    font-weight: 800;
+    line-height: 1.2;
+    color: var(--cream);
+  }
+
+  .sub {
+    display: flex;
+    gap: var(--s-1);
+    margin: 0;
+    font-size: var(--t-sm);
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .level,
   .gold {
     color: var(--amber-ink);
-    font-size: 10px;
-    letter-spacing: 0.03em;
     white-space: nowrap;
+  }
+
+  .gear {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--hair);
+    border-radius: var(--r-control);
+    background: var(--card);
+    color: var(--cream);
+    cursor: pointer;
+    transition: transform var(--ease-snappy);
+  }
+
+  .gear:active {
+    transform: scale(0.97);
+  }
+
+  .gear:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
   }
 
   .stats {

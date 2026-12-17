@@ -15,9 +15,14 @@
     onOpen: () => void;
   } = $props();
 
+  const fmt = (n: number) => Math.round(n).toLocaleString();
+
   const eaten = $derived(summary?.food_kcal ?? 0);
   const target = $derived(summary?.effective_goal_kcal ?? 0);
   const meter = $derived(fuelMeter(eaten, target));
+  const left = $derived(
+    eaten > target ? `${fmt(eaten - target)} over` : `${fmt(target - eaten)} left`,
+  );
   const exercise = $derived(
     summary?.include_exercise_in_budget ? Math.round(summary.exercise_kcal) : 0,
   );
@@ -28,12 +33,11 @@
     { label: 'Fat', value: summary?.fat_g ?? 0, target: targets.fat_g },
   ]);
 
-  const fmt = (n: number) => Math.round(n).toLocaleString();
 </script>
 
 <button type="button" class="salo-card fuel" onclick={onOpen}>
   <span class="top">
-    <span class="label">Daily fuel</span>
+    <span class="label">Daily fuel <span class="left tabular">· {left}</span></span>
     <span class="details">Details <Icon name="chevron-right" size={14} /></span>
   </span>
 
@@ -101,6 +105,13 @@
     font-weight: 700;
     font-size: 15px;
     color: var(--cream);
+  }
+
+  .left {
+    font-family: var(--font-sans);
+    font-size: var(--t-sm);
+    font-weight: 700;
+    color: var(--muted);
   }
 
   .details {

@@ -382,12 +382,19 @@ export function restDuration(ex: SessionExerciseDto | undefined, defaultRestSec:
 // --- Routines ----------------------------------------------------------------------
 
 /** The weekly default, Monday first: each day's first routine in list order, or null (rest). */
-export function weekStrip(routines: RoutineDto[]): { weekday: number; routineName: string | null }[] {
+export function weekStrip(
+  routines: RoutineDto[],
+): { weekday: number; routineName: string | null; shortName: string | null; exerciseCount: number }[] {
   const ordered = sortRoutines(routines.filter((r) => !r.archived));
-  return MONDAY_FIRST.map((weekday) => ({
-    weekday,
-    routineName: ordered.find((r) => r.weekdays.includes(weekday))?.name ?? null,
-  }));
+  return MONDAY_FIRST.map((weekday) => {
+    const r = ordered.find((x) => x.weekdays.includes(weekday));
+    return {
+      weekday,
+      routineName: r?.name ?? null,
+      shortName: r ? r.short_name || defaultShortName(r.name, []) : null,
+      exerciseCount: r?.exercises.length ?? 0,
+    };
+  });
 }
 
 /** A chosen weekday another routine also claims, and who trains that day (the first in order). */
@@ -438,10 +445,11 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
 /** Only the fields of an edited routine that differ from the saved one (an update sends these). */
 export function routinePatch(
   routine: RoutineDto,
-  draft: { name: string; weekdays: number[]; exercises: RoutineExerciseInput[] },
-): { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] } {
-  const patch: { name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] } = {};
+  draft: { name: string; short_name?: string; weekdays: number[]; exercises: RoutineExerciseInput[] },
+): { name?: string; short_name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] } {
+  const patch: { name?: string; short_name?: string; weekdays?: number[]; exercises?: RoutineExerciseInput[] } = {};
   if (draft.name !== routine.name) patch.name = draft.name;
+  if (draft.short_name !== undefined && draft.short_name !== routine.short_name) patch.short_name = draft.short_name;
   const days = (d: number[]) => [...new Set(d)].sort((a, b) => a - b).join(',');
   if (days(draft.weekdays) !== days(routine.weekdays)) patch.weekdays = draft.weekdays;
   const saved = [...routine.exercises].sort((a, b) => a.position - b.position);
@@ -582,4 +590,19 @@ export function cleanHistory(raw: unknown): {
   }
   const from = typeof raw.from === 'string' ? raw.from : null;
   return { sessions, cardio, from };
+}
+
+/** The routine short name a name implies; mirrors the server's `derive_short_name`.
+ *  First word, letters and digits only, 5 chars, "Day" if empty; on a clash, 4 chars + a digit 2..9. */
+export function defaultShortName(name: string, taken: string[]): string {
+  const word = name.trim().split(/\s+/)[0] ?? '';
+  const chars = Array.from(word).filter((c) => /[\p{L}\p{N}]/u.test(c));
+  const base = (chars.length > 0 ? chars.slice(0, 5).join('') : 'Day');
+  if (!taken.includes(base)) return base;
+  const stem = Array.from(base).slice(0, 4).join('');
+  for (let d = 2; d <= 9; d += 1) {
+    const c = `${stem}${d}`;
+    if (!taken.includes(c)) return c;
+  }
+  return base;
 }

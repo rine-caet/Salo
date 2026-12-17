@@ -67,6 +67,7 @@ function routine(
   return {
     id,
     name: `Routine ${id}`,
+    short_name: 'Routi',
     weekdays: history.at(-1)?.value ?? [],
     sort_order,
     archived: false,
@@ -479,9 +480,9 @@ const pullDay = named('rB', 'Pull Day', 1, [2, 4]);
 test('week_strip', () => {
   const strip = weekStrip([pushDay, pullDay]);
   assert.equal(strip.length, 7);
-  assert.deepEqual(strip[0], { weekday: 1, routineName: null });
-  assert.deepEqual(strip[1], { weekday: 2, routineName: 'Push Day' });
-  assert.deepEqual(strip[3], { weekday: 4, routineName: 'Pull Day' });
+  assert.deepEqual(strip[0], { weekday: 1, routineName: null, shortName: null, exerciseCount: 0 });
+  assert.deepEqual(strip[1], { weekday: 2, routineName: 'Push Day', shortName: 'Routi', exerciseCount: 0 });
+  assert.deepEqual(strip[3], { weekday: 4, routineName: 'Pull Day', shortName: 'Routi', exerciseCount: 0 });
   assert.deepEqual(
     strip.map((d) => d.weekday),
     [...MONDAY_FIRST],
@@ -724,4 +725,13 @@ test('history_cache_is_read_defensively', () => {
   assert.equal(cleaned.cardio.length, 2);
   assert.equal(cleaned.from, '2026-09-18');
   assert.equal(cleanHistory({ sessions: [], cardio: [] })?.from, null);
+});
+
+import { defaultShortName } from './workout.ts';
+test('defaultShortName mirrors the server rule', () => {
+  assert.equal(defaultShortName('Upper body A', []), 'Upper');
+  assert.equal(defaultShortName('Upper body B', ['Upper']), 'Uppe2');
+  assert.equal(defaultShortName('Push day (heavy)', []), 'Push');
+  assert.equal(defaultShortName('  ', []), 'Day');
+  assert.equal(defaultShortName('(*)', []), 'Day');
 });

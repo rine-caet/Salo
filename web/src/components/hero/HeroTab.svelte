@@ -169,7 +169,7 @@
 </script>
 
 {#if !salo.heroProfile || !heroStore.ready}
-  <p class="loading">Loading your hero…</p>
+  <p class="loading">Loading your profile…</p>
 {:else}
   <div class="grid gap-4 min-[900px]:grid-cols-2 min-[900px]:items-start">
     <div class="flex min-w-0 flex-col gap-3">
@@ -186,7 +186,7 @@
         options={SUBS}
         value={sub}
         onChange={(v) => (sub = v as Sub)}
-        ariaLabel="Hero studio"
+        ariaLabel="Profile studio"
       />
       <div class="salo-card studio">
         {#if sub === 'customize'}

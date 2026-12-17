@@ -17,7 +17,6 @@
     WORKOUT_LIMITS,
   } from '../../lib/workout';
   import Icon from '../ui/Icon.svelte';
-  import RestTimer from './RestTimer.svelte';
   import SetSheet from './SetSheet.svelte';
 
   let {
@@ -225,7 +224,6 @@
     >
       Log set <span class="tabular">{ex.sets.length + 1}</span> ✓
     </button>
-    <RestTimer nextName={ex.name} idleSec={restDuration(ex, defaultRest)} />
   {/if}
 </article>
 

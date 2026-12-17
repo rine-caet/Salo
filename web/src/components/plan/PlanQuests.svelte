@@ -2,13 +2,14 @@
   // Plan › Quests: filter, tag chips and + Add, the Due soon card, then habits, dailies and
   // to-dos as rows on the canvas, and the way into the archive.
   import { currentDay } from '../../lib/currentDay.svelte';
-  import { dueLabel, dueSoon, newKindForFilter, sortTodos, splitDailies } from '../../lib/quests';
+  import { dueLabel, dueSoon, sortTodos, splitDailies } from '../../lib/quests';
   import { salo } from '../../lib/state.svelte';
-  import { openQuestSheet, planUi, type QuestFilter } from '../../lib/stores/planUi.svelte';
+  import { planUi, type QuestFilter } from '../../lib/stores/planUi.svelte';
   import type { TagDto } from '../../lib/types';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import Chips from '../ui/Chips.svelte';
+  import PixelEmpty from '../ui/PixelEmpty.svelte';
   import ArchiveSheet from './ArchiveSheet.svelte';
   import HabitRow from './HabitRow.svelte';
   import TagChip from './TagChip.svelte';
@@ -81,13 +82,6 @@
       {/each}
     </div>
   {/if}
-  <button
-    type="button"
-    class="salo-btn-primary add shrink-0"
-    onclick={() => openQuestSheet({ mode: 'new', kind: newKindForFilter(planUi.filter), date: null })}
-  >
-    + Add
-  </button>
 </div>
 
 {#if soon.length > 0}
@@ -144,7 +138,11 @@
         <section class="section">
           <SectionHeading title="To-dos" count={openTodos.length} />
           {#if openTodos.length === 0}
-            <p class="empty">Nothing to do.</p>
+            <PixelEmpty
+              art="board"
+              title="Nothing to do"
+              body="A quiet board. Pin a one-off task with the + button."
+            />
           {:else}
             {#each openTodos as task (task.id)}
               <TaskRow {task} date={today} done={false} />
@@ -202,13 +200,6 @@
 
   .chips::-webkit-scrollbar {
     display: none;
-  }
-
-  .add {
-    min-height: 44px;
-    margin-left: auto;
-    padding: 0 16px;
-    white-space: nowrap;
   }
 
   .soon {

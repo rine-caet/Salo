@@ -184,6 +184,11 @@ export interface ChartModel {
   avgPath: string;
   goalY: number | null;
   flags: { y: number; reached: boolean; label: string }[];
+  /** The weights at the plot's bottom and top edge (inside the padding). */
+  loKg: number;
+  hiKg: number;
+  /** Where the latest 7-day average sits; null without one. */
+  avgY: number | null;
 }
 
 /** SVG geometry in a w×h box: x by date between the side pads (one point sits in the middle),
@@ -199,7 +204,7 @@ export function chartModel(
 ): ChartModel {
   const values = [...points.map((p) => p.kg), ...avg, ...flags.map((f) => f.kg)];
   if (goalKg !== null) values.push(goalKg);
-  if (values.length === 0) return { dots: [], path: '', avgPath: '', goalY: null, flags: [] };
+  if (values.length === 0) return { dots: [], path: '', avgPath: '', goalY: null, flags: [], loKg: 0, hiKg: 0, avgY: null };
 
   const lo = Math.min(...values) - 0.5;
   const hi = Math.max(...values) + 0.5;
@@ -219,6 +224,9 @@ export function chartModel(
     avgPath: avg.length === dots.length ? line(avg.map(y)) : '',
     goalY: goalKg === null ? null : y(goalKg),
     flags: flags.map((f) => ({ y: y(f.kg), reached: f.reached, label: f.label })),
+    loKg: lo + (pad / (h - pad * 2)) * (hi - lo),
+    hiKg: hi - (pad / (h - pad * 2)) * (hi - lo),
+    avgY: avg.length > 0 ? y(avg[avg.length - 1]) : null,
   };
 }
 
@@ -288,4 +296,9 @@ export function normalizeMilestones(raw: unknown): MilestoneDto[] {
       },
     ];
   });
+}
+
+/** One tap of the weigh-in stepper: 0.1, or 0.5 when held; rounded to 0.1 and never below 0. */
+export function stepWeight(kg: number, held: boolean, dir: 1 | -1): number {
+  return Math.max(0, round1(kg + dir * (held ? 0.5 : 0.1)));
 }

@@ -1,21 +1,28 @@
 <script lang="ts">
   // The Diet tab: date, the fuel card, and the day's food in the order it was logged.
   import { onMount, untrack } from 'svelte';
-  import { defaultMeal, entryMeta } from '../../lib/diet';
-  import { minuteOfDay } from '../../lib/light';
+  import { entryMeta } from '../../lib/diet';
+  import { dietSub } from '../../lib/stores/dietSub.svelte';
   import { diet } from '../../lib/stores/diet.svelte';
   import { currentDay } from '../../lib/stores/today.svelte';
   import { salo } from '../../lib/state.svelte';
   import type { MealSlot } from '../../lib/types';
   import type { DietEntry } from '../../lib/types/diet';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
-  import Icon from '../ui/Icon.svelte';
+  import TabBar from '../ui/TabBar.svelte';
+  import WeightTab from '../weight/WeightTab.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import DetailsSheet from './DetailsSheet.svelte';
   import EntrySheet from './EntrySheet.svelte';
   import FuelCard from './FuelCard.svelte';
 
-  let { onLogFood }: { onLogFood: (meal: MealSlot) => void } = $props();
+  // `onLogFood` is kept for the caller; logging food is the + tile's job now.
+  let { onLogFood: _onLogFood }: { onLogFood: (meal: MealSlot) => void } = $props();
+
+  const SUBS = [
+    { value: 'food', label: 'Food' },
+    { value: 'weight', label: 'Weight' },
+  ];
 
   let editing = $state<DietEntry | null>(null);
   let detailsOpen = $state(false);
@@ -52,6 +59,18 @@
   }
 </script>
 
+<div class="subtabs">
+  <TabBar
+    options={SUBS}
+    value={dietSub.value}
+    onChange={(v) => (dietSub.value = v as 'food' | 'weight')}
+    ariaLabel="Food or Weight"
+  />
+</div>
+
+{#if dietSub.value === 'weight'}
+  <WeightTab />
+{:else}
 <div class="diet">
   <div class="summary-col">
     <div class="date-row">
@@ -65,18 +84,7 @@
   </div>
 
   <section class="list-col">
-    <SectionHeading title="Logged food" count={entries.length}>
-      {#snippet action()}
-        <button
-          type="button"
-          class="salo-btn-primary log"
-          onclick={() => onLogFood(defaultMeal(minuteOfDay(new Date())))}
-        >
-          <Icon name="plus" size={16} />
-          Log food
-        </button>
-      {/snippet}
-    </SectionHeading>
+    <SectionHeading title="Logged food" count={entries.length} />
 
     {#if entries.length > 0}
       <ul class="rows">
@@ -103,6 +111,7 @@
     </button>
   </section>
 </div>
+{/if}
 
 {#if editing}
   <EntrySheet entry={editing} onClose={() => (editing = null)} />
@@ -122,12 +131,8 @@
     margin-bottom: 12px;
   }
 
-  .log {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 16px;
-    border-radius: 999px;
+  .subtabs {
+    margin-bottom: var(--s-3);
   }
 
   .rows {

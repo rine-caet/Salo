@@ -12,6 +12,7 @@
   import SettingsView from './components/SettingsView.svelte';
   import WorkoutView from './components/workout/WorkoutView.svelte';
   import WeightTab from './components/weight/WeightTab.svelte';
+  import { dietSub } from './lib/stores/dietSub.svelte';
   import PlanTab from './components/plan/PlanTab.svelte';
   import QuestSheet from './components/plan/QuestSheet.svelte';
   import SyncBanner from './components/ui/SyncBanner.svelte';
@@ -19,7 +20,7 @@
   import Toast from './components/ui/Toast.svelte';
   import BottomNav from './components/ui/BottomNav.svelte';
   import WindowLight from './components/ui/WindowLight.svelte';
-  import type { AddKind } from './lib/addKinds';
+  import { ADD_HINT_KEY, shouldShowAddHint, type AddKind } from './lib/addKinds';
   import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
   import { openQuestSheet, planUi } from './lib/stores/planUi.svelte';
@@ -126,9 +127,27 @@
     await tick();
     if (kind === 'quest') openQuestSheet({ mode: 'new', kind: 'todo', date: null });
     else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
-    else if (kind === 'weight') /* PLAN-4: weight quick log */ salo.setTab('weight');
+    else if (kind === 'weight') /* PLAN-4: weight quick log */ { dietSub.openWeight(); salo.setTab('diet'); }
     else /* PLAN-5: workout actions */ logCardio();
   }
+
+  // First run: one toast pointing at (+), once the (empty) diary has loaded.
+  $effect(() => {
+    if (!salo.ready || !salo.user || !salo.profile || !salo.diary) return;
+    let seen = false;
+    try {
+      seen = localStorage.getItem(ADD_HINT_KEY) === '1';
+    } catch {
+      seen = true;
+    }
+    if (!shouldShowAddHint(seen, salo.diary.entries.length)) return;
+    try {
+      localStorage.setItem(ADD_HINT_KEY, '1');
+    } catch {
+      /* private mode: skip the hint rather than repeat it */
+    }
+    salo.toast('Tap + to log food, weight, quests or a workout.');
+  });
 </script>
 
 <div class="salo-shell">

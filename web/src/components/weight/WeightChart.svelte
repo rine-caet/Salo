@@ -33,13 +33,27 @@
   let selectedDate = $state<string | null>(null);
 
   const w = $derived(Math.max(160, Math.round(width)));
-  const plotW = $derived(flags.length > 0 ? w - FLAG_GUTTER : w);
+  /** Room at the right edge for the direct end labels. */
+  const LABEL_GUTTER = 40;
+  const plotW = $derived((flags.length > 0 ? w - FLAG_GUTTER : w) - LABEL_GUTTER);
   const model = $derived(chartModel(points, avg, goalKg, flags, plotW, H, PAD));
   const selIndex = $derived(model.dots.findIndex((d) => d.point.date === selectedDate));
   const sel = $derived(selIndex >= 0 ? model.dots[selIndex] : null);
   const last = $derived(model.dots.length > 0 ? model.dots[model.dots.length - 1] : null);
   const readout = $derived(sel ? `${dayLabel(sel.point.date, today)} · ${formatWeight(sel.point.kg, imperial)}` : '');
-  const flagX = $derived(w - FLAG_GUTTER / 2 - 3);
+  const flagX = $derived(plotW + FLAG_GUTTER / 2 - 3);
+  const unitDigits = (kg: number) => formatWeight(kg, imperial).replace(/\s*(kg|lb)$/, '');
+
+  /** The labels at the right end of the lines, nudged apart so they never overlap. */
+  const endLabels = $derived.by(() => {
+    const items: { text: string; y: number; cls: string }[] = [];
+    if (last) items.push({ text: unitDigits(last.point.kg), y: last.y, cls: 'raw' });
+    if (model.avgY !== null && model.dots.length > 1) items.push({ text: 'avg', y: model.avgY, cls: 'avg' });
+    if (model.goalY !== null) items.push({ text: 'goal', y: model.goalY, cls: 'goal' });
+    items.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < items.length; i += 1) items[i].y = Math.max(items[i].y, items[i - 1].y + 14);
+    return items;
+  });
 
   function nearest(x: number): number {
     let best = 0;
@@ -137,6 +151,13 @@
           <circle class="ring" cx={sel.x} cy={sel.y} r="8" />
         {/if}
 
+        <text class="ylab" x="0" y="10">{unitDigits(model.hiKg)}</text>
+        <text class="ylab" x="0" y={H - 2}>{unitDigits(model.loKg)}</text>
+
+        {#each endLabels as l (l.cls)}
+          <text class="endlab {l.cls}" x={plotW + (flags.length > 0 ? FLAG_GUTTER : 0) + 6} y={l.y + 4}>{l.text}</text>
+        {/each}
+
         {#each model.flags as f, i (i)}
           <g class="flag" class:reached={f.reached}>
             <title>{f.label}</title>
@@ -169,7 +190,7 @@
   .readout {
     min-height: 20px;
     margin: 0;
-    font-size: 13px;
+    font-size: var(--t-sm);
     font-weight: 700;
     color: var(--cream);
     text-align: center;
@@ -236,6 +257,26 @@
     fill: none;
     stroke: var(--cream);
     stroke-width: 1.5;
+  }
+
+  .ylab {
+    font-size: var(--t-xs);
+    font-weight: 600;
+    fill: var(--muted);
+  }
+
+  .endlab {
+    font-size: var(--t-xs);
+    font-weight: 800;
+    fill: var(--muted);
+  }
+
+  .endlab.raw {
+    fill: var(--sage-ink);
+  }
+
+  .endlab.goal {
+    fill: var(--teal-ink);
   }
 
   .flag line {

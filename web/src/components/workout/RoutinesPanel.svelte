@@ -30,7 +30,10 @@
   let editor = $state<{ id: string | null } | null>(null);
   let listEl: HTMLUListElement | undefined = $state();
 
-  const firstWord = (name: string) => name.trim().split(/\s+/)[0];
+  /** The strip's selected weekday (0 = Sunday); today until a cell is tapped. */
+  let picked = $state<number | null>(null);
+  const selected = $derived(picked ?? new Date().getDay());
+  const selectedDay = $derived(strip.find((d) => d.weekday === selected));
 
   function toggle(r: RoutineDto, weekday: number) {
     // Only adding a day can make a clash; say so when another routine keeps it.
@@ -62,14 +65,32 @@
     <ol class="strip">
       {#each strip as day (day.weekday)}
         <li class="col">
-          <span class="letter" aria-hidden="true">{WEEKDAY_LETTER[day.weekday]}</span>
-          <span class="plan" class:set={day.routineName !== null} title={day.routineName ?? undefined} aria-hidden="true">
-            {day.routineName ? firstWord(day.routineName) : 'Rest'}
-          </span>
-          <span class="sr-only">{WEEKDAY_NAME[day.weekday]}: {day.routineName ?? 'Rest'}</span>
+          <button
+            type="button"
+            class="cell"
+            class:selected={day.weekday === selected}
+            aria-pressed={day.weekday === selected}
+            aria-label="{WEEKDAY_NAME[day.weekday]}: {day.routineName ?? 'Rest'}"
+            onclick={() => (picked = day.weekday)}
+          >
+            <span class="letter" aria-hidden="true">{WEEKDAY_LETTER[day.weekday]}</span>
+            <span class="plan" class:set={day.routineName !== null} aria-hidden="true">
+              {day.shortName ?? 'Rest'}
+            </span>
+          </button>
         </li>
       {/each}
     </ol>
+    {#if selectedDay}
+      <p class="selected-line" aria-live="polite">
+        <strong>{WEEKDAY_NAME[selectedDay.weekday].slice(0, 3)}</strong> · {selectedDay.routineName ?? 'Rest'}
+        {#if selectedDay.routineName}
+          <span class="count tabular">
+            {selectedDay.exerciseCount} {selectedDay.exerciseCount === 1 ? 'exercise' : 'exercises'}
+          </span>
+        {/if}
+      </p>
+    {/if}
   </section>
 
   <section class="list" aria-label="Routines">
@@ -201,10 +222,50 @@
     color: var(--muted);
   }
 
+  .cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    min-height: 44px;
+    padding: 4px 0;
+    border: 1px solid transparent;
+    border-radius: var(--r-control);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .cell.selected {
+    border-color: var(--hair-strong);
+    background: var(--amber-soft);
+  }
+
+  .cell:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 1px;
+  }
+
+  .selected-line {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s-2);
+    margin: var(--s-2) 0 0;
+    padding-top: var(--s-2);
+    border-top: 1px solid var(--hair);
+    font-size: var(--t-sm);
+    font-weight: 600;
+    color: var(--cream);
+  }
+
+  .count {
+    color: var(--muted);
+  }
+
   .plan {
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
     white-space: nowrap;
     font-size: 12px;
     font-weight: 700;

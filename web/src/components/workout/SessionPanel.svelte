@@ -3,9 +3,9 @@
   // the canvas. Side by side from 900px. A rest or empty day offers a Quick workout instead.
   import { salo } from '../../lib/state.svelte';
   import { workouts } from '../../lib/stores/workouts.svelte';
-  import { formatLoad } from '../../lib/workout';
-  import SectionHeading from '../ui/SectionHeading.svelte';
+  import { completionAction, formatLoad, QUICK_WORKOUT } from '../../lib/workout';
   import ExerciseCard from './ExerciseCard.svelte';
+  import RestTimer from './RestTimer.svelte';
   import SessionExerciseSheet from './SessionExerciseSheet.svelte';
 
   let { wide = false }: { wide?: boolean } = $props();
@@ -15,6 +15,18 @@
   const focus = $derived(Math.min(Math.max(0, workouts.focus), Math.max(0, exercises.length - 1)));
   const restDay = $derived(day?.status === 'rest' || day?.status === 'none');
   const imperial = $derived(salo.profile?.unit_system === 'imperial');
+
+  const routineName = $derived(day?.session?.routine_name ?? day?.plan.routine_name ?? QUICK_WORKOUT);
+  const doneCount = $derived(exercises.filter((e) => e.sets.length >= e.target_sets).length);
+  const completion = $derived(day ? completionAction(day.status) : null);
+  /** Whole minutes since the session started (to its end when finished); null before it starts. */
+  const minutes = $derived.by(() => {
+    const s = day?.session;
+    if (!s?.started_at) return null;
+    const end = s.completed_at ? Date.parse(s.completed_at) : Date.now();
+    const m = Math.round((end - Date.parse(s.started_at)) / 60000);
+    return Number.isFinite(m) && m >= 0 ? m : null;
+  });
 
   /** The exercise sheet: closed, adding (`index` null) or editing one. */
   let sheet = $state<{ index: number | null } | null>(null);
@@ -34,14 +46,22 @@
         <ExerciseCard {day} {exercises} index={focus} onEdit={() => (sheet = { index: focus })} />
       {/if}
 
-      <section class="list" aria-label="Exercises">
-        <SectionHeading title="Exercises" count={exercises.length}>
-          {#snippet action()}
-            <button type="button" class="salo-btn-secondary pill" onclick={() => (sheet = { index: null })}>
-              + Add exercise
-            </button>
-          {/snippet}
-        </SectionHeading>
+      <RestTimer />
+
+      <section class="salo-card list" aria-label="Workout">
+        <header class="head">
+          <div class="titles">
+            <h3 class="wname">{routineName}</h3>
+            <p class="wmeta tabular">
+              {#if minutes !== null}{minutes} min · {/if}{doneCount} of {exercises.length} done
+            </p>
+          </div>
+          {#if completion === 'mark_done'}
+            <button type="button" class="text-link" onclick={() => workouts.markDone()}>Finish</button>
+          {:else if completion === 'reopen'}
+            <button type="button" class="text-link" onclick={() => workouts.reopen()}>Reopen</button>
+          {/if}
+        </header>
 
         {#if exercises.length === 0}
           <p class="muted">No exercises yet.</p>
@@ -73,6 +93,9 @@
               </li>
             {/each}
           </ul>
+          <button type="button" class="text-link add" onclick={() => (sheet = { index: null })}>
+            + Add exercise
+          </button>
         {/if}
       </section>
     </div>
@@ -103,7 +126,59 @@
   .layout {
     display: flex;
     flex-direction: column;
+    gap: var(--s-3);
     min-width: 0;
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-2);
+    margin-bottom: var(--s-1);
+  }
+
+  .titles {
+    min-width: 0;
+  }
+
+  .wname {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--t-md);
+    font-weight: 800;
+    color: var(--cream);
+  }
+
+  .wmeta {
+    margin: 0;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .text-link {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--s-2);
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-sm);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .text-link:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    border-radius: var(--r-control);
+  }
+
+  .add {
+    align-self: flex-start;
   }
 
   /* Desktop: the card on the left, the list on the right. */
@@ -116,10 +191,6 @@
 
   .list {
     min-width: 0;
-    margin-top: 8px;
-  }
-
-  .wide .list {
     margin-top: 0;
   }
 
@@ -200,24 +271,5 @@
 
   .progress.complete {
     color: var(--sage-ink);
-  }
-
-  /* 36px pills with a 44px hit area: 4px beyond the 1px border, measured from the padding box. */
-  .pill {
-    position: relative;
-    min-height: 36px;
-    padding: 0 14px;
-    white-space: nowrap;
-  }
-
-  .pill::after {
-    content: '';
-    position: absolute;
-    inset: -5px -1px;
-  }
-
-  .pill:focus-visible {
-    outline: 2px solid var(--sage-ink);
-    outline-offset: 2px;
   }
 </style>

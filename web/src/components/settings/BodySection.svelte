@@ -1,15 +1,14 @@
 <script lang="ts">
   import { ApiError } from '../../lib/api';
+  import type { ActivityLevel, Sex } from '../../lib/types';
+  import { formatWeight } from '../../lib/units';
+  import { save, setNumber, setSelect } from './profileSave';
   import { salo } from '../../lib/state.svelte';
   import type { UnitSystem } from '../../lib/types';
-  import { kgToLb, lbToKg } from '../../lib/units';
-  import SectionHeading from '../ui/SectionHeading.svelte';
+    import SectionHeading from '../ui/SectionHeading.svelte';
   import SegmentedChoice from '../ui/SegmentedChoice.svelte';
-  import MilestoneRows from '../weight/MilestoneRows.svelte';
   import SettingRow from './SettingRow.svelte';
 
-  const GOAL_MIN_KG = 25;
-  const GOAL_MAX_KG = 350;
   const REST_MIN = 15;
   const REST_MAX = 600;
   const REST_STEP = 15;
@@ -20,14 +19,23 @@
   ];
 
   const imperial = $derived(salo.profile?.unit_system === 'imperial');
-  const unit = $derived(imperial ? 'lb' : 'kg');
-  const goalKg = $derived(salo.preferences.goal_weight_kg);
-  const goalShown = $derived(
-    goalKg === null ? '' : String(Number((imperial ? kgToLb(goalKg) : goalKg).toFixed(1))),
-  );
-  // The input's bounds in the user's unit, inside 25–350 kg after conversion.
-  const goalMin = $derived(imperial ? Math.ceil(kgToLb(GOAL_MIN_KG) * 10) / 10 : GOAL_MIN_KG);
-  const goalMax = $derived(imperial ? Math.floor(kgToLb(GOAL_MAX_KG) * 10) / 10 : GOAL_MAX_KG);
+  const SEXES = [
+    { value: 'male', label: 'Male' },
+    { value: 'female', label: 'Female' },
+  ];
+  const ACTIVITY: { value: ActivityLevel; label: string }[] = [
+    { value: 'sedentary', label: 'Sedentary' },
+    { value: 'lightly_active', label: 'Lightly active' },
+    { value: 'moderately_active', label: 'Moderately active' },
+    { value: 'very_active', label: 'Very active' },
+    { value: 'extra_active', label: 'Extra active' },
+  ];
+
+  function setSex(v: string) {
+    if (!salo.profile || v === salo.profile.sex) return;
+    void save({ sex: v as Sex });
+  }
+  const profile = $derived(salo.profile);
   const rest = $derived(salo.preferences.default_rest_sec);
 
   async function setUnits(v: string) {
@@ -39,24 +47,6 @@
     }
   }
 
-  function setGoalWeight(el: HTMLInputElement) {
-    const raw = el.value.trim();
-    // The shown value is rounded; saving it back would move an imperial goal a little.
-    if (raw === goalShown) return;
-    if (raw === '') {
-      if (goalKg !== null) void salo.savePreferences({ goal_weight_kg: null });
-      return;
-    }
-    const v = Number(raw);
-    const kg = imperial ? lbToKg(v) : v;
-    if (!Number.isFinite(v) || kg < GOAL_MIN_KG || kg > GOAL_MAX_KG) {
-      salo.toast(`Goal weight must be between ${goalMin} and ${goalMax} ${unit}`);
-      el.value = goalShown;
-      return;
-    }
-    void salo.savePreferences({ goal_weight_kg: Math.round(kg * 100) / 100 });
-  }
-
   function stepRest(delta: number) {
     const next = Math.min(REST_MAX, Math.max(REST_MIN, rest + delta));
     if (next !== rest) void salo.savePreferences({ default_rest_sec: next });
@@ -66,6 +56,46 @@
 <section>
   <SectionHeading title="Body" />
 
+<div class="salo-card rows">
+  {#if profile}
+    <SettingRow label="Sex">
+      <div class="units">
+        <SegmentedChoice options={SEXES} value={profile.sex} ariaLabel="Sex" onChange={setSex} />
+      </div>
+    </SettingRow>
+    <SettingRow label="Age" forId="set-age">
+      <input
+        id="set-age"
+        class="salo-input salo-num num"
+        type="number"
+        inputmode="numeric"
+        min="13"
+        max="120"
+        step="1"
+        value={profile.age_years}
+        onchange={(e) =>
+          void setNumber(e.currentTarget, () => profile.age_years, 13, 120, (v) => ({ age_years: Math.round(v) }), 'Age must be between 13 and 120')}
+      />
+      <span class="unit">yrs</span>
+    </SettingRow>
+    <SettingRow label="Height" forId="set-height">
+      <input
+        id="set-height"
+        class="salo-input salo-num num"
+        type="number"
+        inputmode="decimal"
+        min="90"
+        max="260"
+        step="0.5"
+        value={profile.height_cm}
+        onchange={(e) =>
+          void setNumber(e.currentTarget, () => profile.height_cm, 90, 260, (v) => ({ height_cm: v }), 'Height must be between 90 and 260 cm')}
+      />
+      <span class="unit">cm</span>
+    </SettingRow>
+    <SettingRow label="Weight" hint="From your latest weigh-in">
+      <span class="value tabular">{formatWeight(profile.current_weight_kg, imperial)}</span>
+    </SettingRow>
   <SettingRow label="Units">
     <div class="units">
       <SegmentedChoice
@@ -77,23 +107,21 @@
     </div>
   </SettingRow>
 
-  <SettingRow label="Goal weight" hint="Leave blank for no goal" forId="set-goal-weight">
-    <input
-      id="set-goal-weight"
-      class="salo-input salo-num num"
-      type="number"
-      inputmode="decimal"
-      min={goalMin}
-      max={goalMax}
-      step="0.1"
-      placeholder="None"
-      value={goalShown}
-      onchange={(e) => setGoalWeight(e.currentTarget)}
-    />
-    <span class="unit">{unit}</span>
-  </SettingRow>
 
-  <MilestoneRows />
+  <SettingRow label="Activity" forId="set-activity">
+      <select
+        id="set-activity"
+        class="salo-select pick"
+        value={profile.activity_level}
+        onchange={(e) =>
+          setSelect(e.currentTarget, (p) => p.activity_level, { activity_level: e.currentTarget.value as ActivityLevel })}
+      >
+        {#each ACTIVITY as a (a.value)}
+          <option value={a.value}>{a.label}</option>
+        {/each}
+      </select>
+    </SettingRow>
+  {/if}
 
   <SettingRow label="Default rest timer" hint="Between sets">
     <div class="stepper">
@@ -118,9 +146,26 @@
       </button>
     </div>
   </SettingRow>
+</div>
 </section>
 
 <style>
+  .rows {
+    padding: 0 var(--s-4);
+  }
+
+  .value {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--cream);
+    white-space: nowrap;
+  }
+
+  .pick {
+    width: 208px;
+    max-width: 100%;
+  }
+
   .units {
     width: 192px;
     max-width: 100%;

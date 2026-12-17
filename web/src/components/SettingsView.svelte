@@ -9,15 +9,10 @@
   import SettingRow from './settings/SettingRow.svelte';
   import Switch from './settings/Switch.svelte';
   import TargetsSection from './settings/TargetsSection.svelte';
+  import Icon from './ui/Icon.svelte';
   import SectionHeading from './ui/SectionHeading.svelte';
 
   // Every control saves when it changes; the page has no save button and no sage button.
-
-  function toggleNutritionOnly() {
-    const next = !salo.nutritionOnly;
-    salo.updateHeroSettingsLocal({ nutrition_only_mode: next });
-    salo.toast(next ? 'Nutrition-only mode enabled' : 'Plan and Hero are back');
-  }
 
   // Changes still waiting when Sign out was tapped (offline, say): the next tap discards them.
   let unsynced = $state(0);
@@ -46,31 +41,34 @@
 </script>
 
 <div class="settings">
-  <AppearanceSection />
-  <TargetsSection />
-  <BodySection />
+  {#if !salo.nutritionOnly}
+    <button type="button" class="back" aria-label="Back to Profile" onclick={() => salo.setTab('hero')}>
+      <Icon name="chevron-left" size={20} />
+      <span>Settings</span>
+    </button>
+  {:else}
+    <h1 class="title">Settings</h1>
+  {/if}
 
-  <section>
-    <SectionHeading title="Hero" />
-    <SettingRow label="Nutrition-only mode" hint="Hides Plan and Hero">
-      <Switch
-        on={salo.nutritionOnly}
-        label="Nutrition-only mode"
-        disabled={!salo.heroProfile}
-        onToggle={toggleNutritionOnly}
-      />
-    </SettingRow>
-    {#if !salo.nutritionOnly}
-      <SettingRow label="HP damage from negative habits" hint="Scoring a negative habit costs 5 HP">
-        <Switch
-          on={salo.heroProfile?.enable_hp_penalty ?? false}
-          label="HP damage from negative habits"
-          disabled={!salo.heroProfile}
-          onToggle={toggleHpPenalty}
-        />
-      </SettingRow>
-    {/if}
-  </section>
+  <AppearanceSection />
+  <BodySection />
+  <TargetsSection />
+
+  {#if !salo.nutritionOnly}
+    <section>
+      <SectionHeading title="Game" />
+      <div class="salo-card rows">
+        <SettingRow label="HP damage from negative habits" hint="Scoring a negative habit costs 5 HP">
+          <Switch
+            on={salo.heroProfile?.enable_hp_penalty ?? false}
+            label="HP damage from negative habits"
+            disabled={!salo.heroProfile}
+            onToggle={toggleHpPenalty}
+          />
+        </SettingRow>
+      </div>
+    </section>
+  {/if}
 
   <!-- Deadline reminders are for quests, which nutrition-only mode hides (as before). -->
   {#if !salo.nutritionOnly}
@@ -79,34 +77,64 @@
 
   <ServerSection />
 
+  <section>
+    <SectionHeading title="Account" />
+    <div class="salo-card rows">
+      <SettingRow
+        label={salo.user?.username ?? 'Signed in'}
+        hint={confirming
+          ? `${salo.queuedCount} change${salo.queuedCount === 1 ? '' : 's'} not synced; signing out discards ${salo.queuedCount === 1 ? 'it' : 'them'}`
+          : salo.user?.is_admin
+            ? 'Admin'
+            : 'Signed in'}
+      >
+        <button type="button" class="salo-btn-secondary act" disabled={signingOut} onclick={signOut}>
+          {confirming ? 'Sign out anyway' : 'Sign out'}
+        </button>
+      </SettingRow>
+    </div>
+  </section>
+
   {#if salo.user?.is_admin}
     <AdminSection />
   {/if}
-
-  <section>
-    <SectionHeading title="Account" />
-    <SettingRow
-      label={salo.user?.username ?? 'Signed in'}
-      hint={confirming
-        ? `${salo.queuedCount} change${salo.queuedCount === 1 ? '' : 's'} not synced; signing out discards ${salo.queuedCount === 1 ? 'it' : 'them'}`
-        : salo.user?.is_admin
-          ? 'Admin'
-          : 'Signed in'}
-    >
-      <button type="button" class="salo-btn-secondary act" disabled={signingOut} onclick={signOut}>
-        {confirming ? 'Sign out anyway' : 'Sign out'}
-      </button>
-    </SettingRow>
-  </section>
 </div>
 
 <style>
   .settings {
     display: flex;
     flex-direction: column;
-    gap: 28px;
+    gap: var(--s-5);
     max-width: 640px;
     margin: 0 auto;
+  }
+
+  .settings :global(.rows) {
+    padding: 0 var(--s-4);
+  }
+
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-2);
+    align-self: flex-start;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--s-2) 0 0;
+    border: 0;
+    background: none;
+    color: var(--cream);
+    font-family: var(--font-display);
+    font-size: var(--t-lg);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: var(--t-lg);
+    font-weight: 700;
   }
 
   .act {

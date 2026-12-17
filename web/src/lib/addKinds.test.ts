@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ADD_KIND_META, addKinds } from './addKinds.ts';
+import { ADD_KIND_META, addKinds, shouldShowAddHint } from './addKinds.ts';
 
 test('add_kinds', () => {
   assert.deepEqual(addKinds(false), ['food', 'quest', 'weight', 'workout']);
@@ -16,4 +16,10 @@ test('add_kinds_labels', () => {
     weight: { label: 'Weight', hint: "Today's weigh-in", icon: 'weight' },
     workout: { label: 'Workout', hint: 'Session, cardio or rest', icon: 'workout' },
   });
+});
+
+test('should_show_add_hint', () => {
+  assert.equal(shouldShowAddHint(false, 0), true);
+  assert.equal(shouldShowAddHint(true, 0), false);
+  assert.equal(shouldShowAddHint(false, 3), false);
 });

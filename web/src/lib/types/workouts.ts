@@ -21,6 +21,8 @@ export interface RoutineExerciseDto {
 export interface RoutineDto {
   id: string;
   name: string;
+  /** At most 5 characters; shown in the week strip. Unique among a user's active routines. */
+  short_name: string;
   /** Weekdays in effect on the request's `today`, `0 = Sunday … 6 = Saturday`. */
   weekdays: number[];
   sort_order: number;

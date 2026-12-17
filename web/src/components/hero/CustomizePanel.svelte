@@ -6,6 +6,7 @@
   import { heroStore } from '../../lib/stores/hero.svelte';
   import type { PixelShopItem } from '../../lib/types';
   import type { HeroDraft } from '../../lib/types/hero';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
 
   let {
     draft,
@@ -42,11 +43,6 @@
   ];
 
   const pillRows = $derived<{ key: keyof HeroDraft; label: string; options: Option[] }[]>([
-    {
-      key: 'hair_style',
-      label: 'Hair style',
-      options: HAIR_STYLES.map((s) => ({ id: s.id, label: s.label })),
-    },
     { key: 'outfit', label: 'Outfit', options: options('outfit', false) },
     { key: 'hat', label: 'Hat', options: options('hat', true) },
     { key: 'accessory', label: 'Accessory', options: options('accessory', true) },
@@ -95,9 +91,17 @@
 
   <!-- Skin, hair style, hair colour, then the gear slots. -->
   {@render swatches(swatchRows[0])}
-  {@render pills(pillRows[0])}
+  <div class="row">
+    <span class="salo-label" id="hero-hair_style">Hair style</span>
+    <SegmentedChoice
+      options={HAIR_STYLES.map((s) => ({ value: s.id, label: s.label }))}
+      value={draft.hair_style}
+      onChange={(v) => set('hair_style', v as HeroDraft['hair_style'])}
+      ariaLabel="Hair style"
+    />
+  </div>
   {@render swatches(swatchRows[1])}
-  {#each pillRows.slice(1) as row (row.key)}
+  {#each pillRows as row (row.key)}
     {@render pills(row)}
   {/each}
 

@@ -18,3 +18,11 @@ export const ADD_KIND_META: Record<
   weight: { label: 'Weight', hint: "Today's weigh-in", icon: 'weight' },
   workout: { label: 'Workout', hint: 'Session, cardio or rest', icon: 'workout' },
 };
+
+/** localStorage flag set once the first-run "Tap +" hint has been shown. */
+export const ADD_HINT_KEY = 'salo.hint.add';
+
+/** The first-run hint shows once, to a user with nothing logged yet. */
+export function shouldShowAddHint(seen: boolean, entries: number): boolean {
+  return !seen && entries === 0;
+}

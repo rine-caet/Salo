@@ -105,9 +105,9 @@
     overflow: hidden;
     padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--hair-strong);
-    border-radius: 22px 22px 0 0;
+    border-radius: 24px 24px 0 0;
     background: var(--card);
-    box-shadow: var(--shadow-card);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
     animation: sheet-up var(--ease-cozy) both;
   }
 
@@ -174,7 +174,7 @@
       max-width: 480px;
       padding-bottom: 24px;
       border: 1px solid var(--hair-strong);
-      border-radius: 22px;
+      border-radius: 24px;
       animation-name: sheet-fade;
     }
   }
