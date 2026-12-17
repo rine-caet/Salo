@@ -17,7 +17,7 @@
   import SyncBanner from './components/ui/SyncBanner.svelte';
   import Segmented from './components/ui/Segmented.svelte';
   import Toast from './components/ui/Toast.svelte';
-  import TopNav from './components/ui/TopNav.svelte';
+  import BottomNav from './components/ui/BottomNav.svelte';
   import WindowLight from './components/ui/WindowLight.svelte';
   import type { AddKind } from './lib/addKinds';
   import { lightFor, minuteOfDay } from './lib/light';
@@ -149,12 +149,7 @@
   {:else if !salo.profile}
     <OnboardingWizard />
   {:else}
-    <TopNav
-      active={salo.activeTab}
-      nutritionOnly={salo.nutritionOnly}
-      onSelect={(t) => salo.setTab(t)}
-      onAdd={() => (addSheetOpen = true)}
-    />
+
 
     <SyncBanner />
 
@@ -202,6 +197,13 @@
         <SettingsView />
       {/if}
     </main>
+
+    <BottomNav
+      active={salo.activeTab}
+      nutritionOnly={salo.nutritionOnly}
+      onSelect={(t) => salo.setTab(t)}
+      onAdd={() => (addSheetOpen = true)}
+    />
 
     <AddSheet open={addSheetOpen} nutritionOnly={salo.nutritionOnly} onClose={() => (addSheetOpen = false)} onOpen={openAdd} />
     <FoodLogger open={foodModalOpen} date={salo.activeDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />

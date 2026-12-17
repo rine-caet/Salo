@@ -5,6 +5,8 @@
     | 'weight'
     | 'plan'
     | 'hero'
+    | 'profile'
+    | 'gears'
     | 'settings'
     | 'plus'
     | 'chevron-left'
@@ -59,8 +61,17 @@
     <rect class="df" x="3.5" y="4.5" width="17" height="15" rx="4" />
     <path d="M8 12.5a4 4 0 0 1 8 0" />
   {:else if name === 'plan'}
-    <rect class="df" x="3.5" y="5" width="17" height="15.5" rx="4" />
-    <path d="m9 13.5 2 2 4-4" />
+    <rect class="df" x="3.5" y="5" width="17" height="15.5" rx="3" />
+    <path d="M3.5 10h17M8 3v4M16 3v4" />
+    <path d="M8 14h2M14 14h2M8 17h2" />
+  {:else if name === 'profile'}
+    <circle class="df" cx="12" cy="8.5" r="4" />
+    <path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6" />
+  {:else if name === 'gears'}
+    <circle class="df" cx="9" cy="10" r="3" />
+    <path d="M9 3.5v2M9 14.5v2M2.5 10h2M13.5 10h2M4.4 5.4l1.4 1.4M12.2 13.2l1.4 1.4M4.4 14.6l1.4-1.4M12.2 6.8l1.4-1.4" />
+    <circle class="df" cx="17" cy="17" r="2" />
+    <path d="M17 13v1.5M17 19.5V21M13 17h1.5M19.5 17H21" />
   {:else if name === 'hero'}
     <path class="df" d="M12 21s7.5-3.5 7.5-9.5V6L12 3 4.5 6v5.5C4.5 17.5 12 21 12 21Z" />
   {:else if name === 'settings'}

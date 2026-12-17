@@ -24,7 +24,8 @@
     position: fixed;
     left: 16px;
     right: 16px;
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    /* Above the bottom bar. */
+    bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom, 0px));
     z-index: 60;
     display: flex;
     justify-content: center;

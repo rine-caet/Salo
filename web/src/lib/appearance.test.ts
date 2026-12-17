@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { coerceTab, migrateLegacyAppearance, navTabs, phaseLabel, restorePreferences } from './appearance.ts';
 
 test('nav_tabs', () => {
-  assert.deepEqual(navTabs(false), ['workout', 'diet', 'weight', 'plan', 'hero', 'settings']);
-  assert.deepEqual(navTabs(true), ['workout', 'diet', 'weight', 'settings']);
+  // Bottom bar: Train · Food · (+) · Plan · Profile. Nutrition-only swaps Plan and Profile for
+  // Settings, which otherwise opens from Profile.
+  assert.deepEqual(navTabs(false), ['workout', 'diet', 'plan', 'hero']);
+  assert.deepEqual(navTabs(true), ['workout', 'diet', 'settings']);
 });
 
 test('legacy_theme', () => {
@@ -18,6 +20,9 @@ test('coerce_tab', () => {
   assert.equal(coerceTab('hero', false), 'hero');
   assert.equal(coerceTab('recipes', false), 'diet');
   assert.equal(coerceTab(null, false), 'diet');
+  // Settings is a page off Profile, still a place to come back to; Weight now lives in Food.
+  assert.equal(coerceTab('settings', false), 'settings');
+  assert.equal(coerceTab('weight', false), 'diet');
 });
 
 test('nutrition_only_moves_off_hidden_tab', () => {

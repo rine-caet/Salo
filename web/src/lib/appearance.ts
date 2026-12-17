@@ -5,12 +5,12 @@ import type { PreferencesDto } from './types';
 
 export type TabId = 'workout' | 'diet' | 'weight' | 'plan' | 'hero' | 'settings';
 
-const ALL_TABS: readonly TabId[] = ['workout', 'diet', 'weight', 'plan', 'hero', 'settings'];
-const NUTRITION_ONLY_HIDDEN: readonly TabId[] = ['plan', 'hero'];
-
-/** The tabs the nav shows, in order. The (+) cell is not a tab. Nutrition-only hides Plan and Hero. */
+/**
+ * The bottom bar's tabs, in order; the (+) tile sits in the middle and is not a tab. Settings
+ * opens from Profile, so nutrition-only (no Plan, no Profile) shows it in the bar instead.
+ */
 export function navTabs(nutritionOnly: boolean): TabId[] {
-  return ALL_TABS.filter((t) => !(nutritionOnly && NUTRITION_ONLY_HIDDEN.includes(t)));
+  return nutritionOnly ? ['workout', 'diet', 'settings'] : ['workout', 'diet', 'plan', 'hero'];
 }
 
 /** Maps a 0.1.x `salo_theme` value onto a theme: 'light' becomes Sandstone, anything else Walnut. */
@@ -20,7 +20,7 @@ export function migrateLegacyAppearance(legacyTheme: string | null): Theme {
 
 /** A saved tab id that is unknown or hidden in the current mode falls back to Diet. */
 export function coerceTab(saved: string | null, nutritionOnly: boolean): TabId {
-  const found = navTabs(nutritionOnly).find((t) => t === saved);
+  const found = [...navTabs(nutritionOnly), 'settings' as const].find((t) => t === saved);
   return found ?? 'diet';
 }
 
