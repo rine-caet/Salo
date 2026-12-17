@@ -1,6 +1,7 @@
 pub mod args;
 pub mod help;
 pub mod install;
+pub mod status;
 
 #[cfg(test)]
 pub(crate) mod testutil {

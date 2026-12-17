@@ -190,9 +190,6 @@ impl CpuSampler {
 
 pub fn collect_snapshot(cpu_sampler: &mut CpuSampler) -> HostSnapshot {
     let mut snap = HostSnapshot {
-        salo_admin_installed: Path::new("/usr/local/bin/salo-admin").is_file(),
-        hostname: read_hostname(),
-        host_arch: std::env::consts::ARCH.to_string(),
         cpu_percent: cpu_sampler.sample(),
         ..HostSnapshot::default()
     };
@@ -200,55 +197,69 @@ pub fn collect_snapshot(cpu_sampler: &mut CpuSampler) -> HostSnapshot {
     let (port, host_bind, db_path) = read_salo_env();
     snap.port = port;
     snap.host_bind = host_bind;
-    snap.db_path = db_path.clone();
-
-    if let Ok(meta) = fs::metadata(&db_path) {
-        snap.db_size_bytes = Some(meta.len());
-    }
+    snap.db_path = db_path;
 
     let unit_exists = Path::new("/etc/systemd/system/salo.service").exists()
         || Path::new("/usr/local/bin/salo-server").exists();
     snap.service_installed = unit_exists;
-
     if unit_exists {
-        let show = read_systemctl_show();
-        let active = show.get("ActiveState").map(String::as_str).unwrap_or("");
-        snap.service_state = match active {
-            "active" | "activating" | "reloading" => ServiceState::Running,
-            "failed" => ServiceState::Failed,
-            "inactive" | "deactivating" => ServiceState::Stopped,
-            _ => {
-                if Path::new("/etc/systemd/system/salo.service").exists() {
-                    ServiceState::Stopped
-                } else {
-                    ServiceState::NotInstalled
-                }
+        apply_systemd_state(&mut snap, false, "salo.service");
+    }
+    fill_host_details(&mut snap);
+    snap
+}
+
+/// Fills service state, boot, pid, memory and uptime from `systemctl [--user] show <unit>`.
+pub fn apply_systemd_state(snap: &mut HostSnapshot, user: bool, unit: &str) {
+    let show = read_systemctl_show_for(user, unit);
+    let active = show.get("ActiveState").map(String::as_str).unwrap_or("");
+    snap.service_state = match active {
+        "active" | "activating" | "reloading" => ServiceState::Running,
+        "failed" => ServiceState::Failed,
+        "inactive" | "deactivating" => ServiceState::Stopped,
+        _ => {
+            if user || Path::new("/etc/systemd/system/salo.service").exists() {
+                ServiceState::Stopped
+            } else {
+                ServiceState::NotInstalled
             }
-        };
-        snap.boot_enabled = show
-            .get("UnitFileState")
-            .map(|v| v == "enabled" || v == "enabled-runtime")
-            .unwrap_or(false);
-        snap.main_pid = show
-            .get("MainPID")
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|&pid| pid > 0);
-        snap.server_rss_bytes = show
-            .get("MemoryCurrent")
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|&bytes| bytes < u64::MAX / 2)
-            .or_else(|| snap.main_pid.and_then(read_proc_rss));
-        snap.uptime_secs = show
-            .get("ActiveEnterTimestampMonotonic")
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|&start_us| start_us > 0)
-            .and_then(|start_us| {
-                if snap.service_state == ServiceState::Running {
-                    read_monotonic_uptime_us().map(|now_us| now_us.saturating_sub(start_us) / 1_000_000)
-                } else {
-                    None
-                }
-            });
+        }
+    };
+    snap.boot_enabled = show
+        .get("UnitFileState")
+        .map(|v| v == "enabled" || v == "enabled-runtime")
+        .unwrap_or(false);
+    snap.main_pid = show
+        .get("MainPID")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&pid| pid > 0);
+    snap.server_rss_bytes = show
+        .get("MemoryCurrent")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&bytes| bytes < u64::MAX / 2)
+        .or_else(|| snap.main_pid.and_then(read_proc_rss));
+    snap.uptime_secs = show
+        .get("ActiveEnterTimestampMonotonic")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&start_us| start_us > 0)
+        .and_then(|start_us| {
+            if snap.service_state == ServiceState::Running {
+                read_monotonic_uptime_us().map(|now_us| now_us.saturating_sub(start_us) / 1_000_000)
+            } else {
+                None
+            }
+        });
+}
+
+/// Fills everything that does not depend on how the server is run: host, database size,
+/// health, memory, disk, temperature, addresses and Tailscale. Uses `snap.port` and
+/// `snap.db_path`.
+pub fn fill_host_details(snap: &mut HostSnapshot) {
+    snap.salo_admin_installed = Path::new("/usr/local/bin/salo-admin").is_file();
+    snap.hostname = read_hostname();
+    snap.host_arch = std::env::consts::ARCH.to_string();
+    if let Ok(meta) = fs::metadata(&snap.db_path) {
+        snap.db_size_bytes = Some(meta.len());
     }
 
     let health = probe_health(snap.port);
@@ -274,8 +285,7 @@ pub fn collect_snapshot(cpu_sampler: &mut CpuSampler) -> HostSnapshot {
     snap.temp_celsius = read_cpu_temp();
     snap.lan_ip = read_lan_ip();
 
-    collect_tailscale(&mut snap);
-    snap
+    collect_tailscale(snap);
 }
 
 fn read_hostname() -> String {
@@ -322,12 +332,13 @@ fn read_salo_env() -> (u16, String, String) {
     (port, host, db_path)
 }
 
-fn read_systemctl_show() -> HashMap<String, String> {
+pub fn read_systemctl_show_for(user: bool, unit: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     let Ok(out) = Command::new("systemctl")
+        .args(if user { &["--user"][..] } else { &[][..] })
         .args([
             "show",
-            "salo.service",
+            unit,
             "--no-pager",
             "-p",
             "ActiveState",
@@ -353,7 +364,7 @@ fn read_systemctl_show() -> HashMap<String, String> {
     map
 }
 
-fn read_proc_rss(pid: u32) -> Option<u64> {
+pub fn read_proc_rss(pid: u32) -> Option<u64> {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("VmRSS:") {
@@ -415,7 +426,7 @@ pub fn needs_update(api_level: Option<u32>) -> bool {
     api_level.unwrap_or(1) < EXPECTED_API_LEVEL
 }
 
-fn probe_health(port: u16) -> HealthInfo {
+pub fn probe_health(port: u16) -> HealthInfo {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
         return HealthInfo::default();
