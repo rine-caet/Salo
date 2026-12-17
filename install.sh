@@ -359,6 +359,7 @@ wait_for_health() {
 }
 
 GUI_INSTALLED=0
+CLI_INSTALLED=0
 
 install_control_gui() {
   [[ "$MODE" == "system" ]] || return 0
@@ -424,6 +425,42 @@ install_control_gui() {
   fi
 
   [[ -x /usr/local/bin/salo-control ]] && GUI_INSTALLED=1 || true
+}
+
+# The `salo` terminal command (start, stop, status, backups, a menu), for both install modes:
+# /usr/local/bin/salo for a dedicated install, ~/.local/bin/salo for a portable one.
+install_salo_cli() {
+  local dest="/usr/local/bin/salo"
+  [[ "$MODE" == "system" ]] || dest="${TARGET_HOME}/.local/bin/salo"
+
+  local cli_bin=""
+  for candidate in "${SCRIPT_DIR}/salo" "${SCRIPT_DIR}/crates/salo-control/target/release/salo"; do
+    if binary_matches_arch "$candidate" "$HOST_ARCH"; then
+      cli_bin="$candidate"
+      break
+    fi
+  done
+  if [[ -z "$cli_bin" && -f "${SCRIPT_DIR}/crates/salo-control/Cargo.toml" && -n "$CARGO_BIN" ]]; then
+    if run_with_spinner "Building the salo command (${HOST_ARCH})" "$CARGO_BIN" build --release --bin salo --manifest-path "${SCRIPT_DIR}/crates/salo-control/Cargo.toml"; then
+      cli_bin="${SCRIPT_DIR}/crates/salo-control/target/release/salo"
+    fi
+  fi
+  if [[ -z "$cli_bin" || ! -x "$cli_bin" ]]; then
+    warn "Could not install the salo command; the server is unaffected."
+    return 0
+  fi
+
+  install -d "$(dirname "$dest")"
+  install -m 0755 "$cli_bin" "$dest"
+  if [[ "$MODE" != "system" && ${EUID:-$(id -u)} -eq 0 && -n "${TARGET_USER:-}" ]]; then
+    chown "${TARGET_USER}:${TARGET_USER}" "$(dirname "$dest")" "$dest" 2>/dev/null || true
+  fi
+  CLI_INSTALLED=1
+  ok "Installed the salo command (${dest})"
+  if [[ "$MODE" != "system" && ":${PATH}:" != *":${TARGET_HOME}/.local/bin:"* ]]; then
+    warn "${TARGET_HOME}/.local/bin is not on your PATH yet: add it, or run ${dest} directly."
+  fi
+  return 0
 }
 
 # --- Banner & System Detection ------------------------------------------------
@@ -569,6 +606,7 @@ if [[ $UPDATE_MODE -eq 1 ]]; then
       "${INSTALL_DIR}/bin/salo-start" >/dev/null
     fi
   fi
+  install_salo_cli
 
   step "3/3" "Verify Health & Finish"
   wait_for_health "$PORT" "$MODE" "${INSTALL_DIR:-}"
@@ -587,6 +625,7 @@ if [[ $UPDATE_MODE -eq 1 ]]; then
   echo "    Localhost : ${CYAN}http://127.0.0.1:${PORT}${RESET}"
   [[ "$HOST" == "0.0.0.0" && -n "$LAN_IP" ]] && echo "    Home WiFi : ${CYAN}http://${LAN_IP}:${PORT}${RESET}"
   [[ -n "$TS_DNS" ]] && echo "    Tailscale : ${CYAN}https://${TS_DNS}${RESET}"
+  [[ $CLI_INSTALLED -eq 1 ]] && echo "    Manage    : ${CYAN}salo --status${RESET} ${DIM}· salo --control · salo --help${RESET}"
   [[ $GUI_INSTALLED -eq 1 ]] && echo "    Control   : ${CYAN}salo-control${RESET} ${DIM}(or 'Salo Server Control' in app menu)${RESET}"
   echo ""
   rm -f "$LOG_FILE"
@@ -910,6 +949,7 @@ EOF
   fi
   ok "Started portable salo-server in ${INSTALL_DIR}"
 fi
+install_salo_cli
 
 # --- Step 6: Tailscale Exposure & Live Verification --------------------------
 step "6/6" "Verify Health & Remote Access"
@@ -963,6 +1003,7 @@ echo "    2. Register your ${WHITE}first account${RESET} — it automatically be
 echo "    3. For family members, generate invite codes under ${WHITE}Profile → Server & Backup${RESET}."
 echo ""
 echo "  ${BOLD}Management:${RESET}"
+[[ $CLI_INSTALLED -eq 1 ]] && echo "    Manage    : ${CYAN}salo --status${RESET} ${DIM}· salo --control · salo --help${RESET}"
 if [[ "$MODE" == "system" ]]; then
   echo "    Status    : ${DIM}sudo systemctl status salo${RESET}"
   echo "    Logs      : ${DIM}journalctl -u salo -f${RESET}"

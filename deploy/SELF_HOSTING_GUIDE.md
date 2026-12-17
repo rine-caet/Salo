@@ -28,6 +28,27 @@ On the target PC/SBC, extract and run `./install.sh` (it automatically uses the 
 
 ---
 
+## Managing the Server: `salo`
+
+`install.sh` also installs the `salo` command (`/usr/local/bin/salo` for a dedicated
+install, `~/.local/bin/salo` for a portable one). It works over SSH:
+
+```bash
+salo --status        # running? version, addresses for your phone, last backup, disk
+salo --start         # also: --stop, --restart
+salo --logs 200      # add --follow to keep watching
+salo --backup        # --backups lists them, --restore NAME puts one back
+salo --tailscale private   # off | private | public
+salo --control       # a menu with everything
+salo --help          # the full guide
+```
+
+On a dedicated install, changes ask for your password through `sudo`; `salo --status`
+never does. If a machine has more than one Salo install, `salo` acts on the running one,
+or asks you to pick with `--install dedicated|portable|user`.
+
+---
+
 ## 1. Run Locally on Your Laptop (Today)
 
 ```bash

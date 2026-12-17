@@ -72,6 +72,11 @@ if [[ $INCLUDE_BINARY -eq 1 && -x "${ROOT_DIR}/crates/salo-control/target/releas
   chmod +x "${STAGE_DIR}/salo-control"
 fi
 
+if [[ $INCLUDE_BINARY -eq 1 && -x "${ROOT_DIR}/crates/salo-control/target/release/salo" ]]; then
+  cp "${ROOT_DIR}/crates/salo-control/target/release/salo" "${STAGE_DIR}/salo"
+  chmod +x "${STAGE_DIR}/salo"
+fi
+
 chmod +x "${STAGE_DIR}/install.sh" "${STAGE_DIR}/uninstall.sh" "${STAGE_DIR}/deploy/backup.sh" "${STAGE_DIR}/deploy/pack-bundle.sh" "${STAGE_DIR}/deploy/salo-admin.sh"
 
 tar -C "$STAGE_PARENT" -czf "$OUT_PATH" salo
