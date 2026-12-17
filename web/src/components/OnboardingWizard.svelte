@@ -5,6 +5,7 @@
   import Icon from './ui/Icon.svelte';
   import SectionHeading from './ui/SectionHeading.svelte';
   import SegmentedChoice from './ui/SegmentedChoice.svelte';
+  import ThemePicker from './ui/ThemePicker.svelte';
 
   let step = $state(1);
   let unitSystem = $state<UnitSystem>('metric');
@@ -34,7 +35,7 @@
     { value: 'maintain', label: 'Maintain' },
     { value: 'gain', label: 'Gain' },
   ];
-  const STEP_TITLES = ['About you', 'Typical daily activity', 'Your goal'];
+  const STEP_TITLES = ['Choose your colours', 'About you', 'Typical daily activity', 'Your goal'];
 
   const previewBmr = $derived(
     Math.round(10 * weightKg + 6.25 * heightCm - 5 * ageYears + (sex === 'male' ? 5 : -161)),
@@ -93,7 +94,7 @@
             Back
           </button>
         {/if}
-        <span class="step tabular">Step {step} of 3</span>
+        <span class="step tabular">Step {step} of 4</span>
       </div>
       <h1>Personalize your daily goals</h1>
       <p class="sub">Calculated with Mifflin-St Jeor science on your own server.</p>
@@ -107,6 +108,10 @@
       <SectionHeading title={STEP_TITLES[step - 1]} />
 
       {#if step === 1}
+        <ThemePicker value={salo.preferences.theme} label="Colours" onChange={(t) => void salo.savePreferences({ theme: t })} />
+        <p class="hint">You can change this any time in Settings.</p>
+        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 2)}>Next</button>
+      {:else if step === 2}
         <div class="field">
           <span class="salo-label">Sex</span>
           <SegmentedChoice
@@ -156,8 +161,8 @@
           </div>
         </div>
 
-        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 2)}>Next</button>
-      {:else if step === 2}
+        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 3)}>Next</button>
+      {:else if step === 3}
         <div class="options">
           {#each ACTIVITY as tier (tier.value)}
             <button
@@ -178,7 +183,7 @@
           {/each}
         </div>
 
-        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 3)}>Next</button>
+        <button type="button" class="salo-btn-primary submit" onclick={() => (step = 4)}>Next</button>
       {:else}
         <SegmentedChoice
           options={GOALS}
@@ -300,6 +305,13 @@
   .sub {
     margin: 6px 0 0;
     font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .hint {
+    margin: 0;
+    font-size: var(--t-sm);
     line-height: 1.4;
     color: var(--muted);
   }

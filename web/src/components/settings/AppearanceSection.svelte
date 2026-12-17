@@ -1,18 +1,14 @@
 <script lang="ts">
   import { navTabs, phaseLabel } from '../../lib/appearance';
-  import { lightFor, minuteOfDay, phaseAt, PHASES, type LightMode, type Phase, type Theme } from '../../lib/light';
+  import { lightFor, minuteOfDay, phaseAt, PHASES, type LightMode, type Phase } from '../../lib/light';
   import { salo } from '../../lib/state.svelte';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
   import SegmentedChoice from '../ui/SegmentedChoice.svelte';
+  import ThemePicker from '../ui/ThemePicker.svelte';
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
 
-  const THEMES: { value: Theme; label: string }[] = [
-    { value: 'walnut', label: 'Walnut' },
-    { value: 'mossy', label: 'Mossy cabin' },
-    { value: 'sandstone', label: 'Sandstone' },
-  ];
   const MODES: { value: LightMode; label: string }[] = [
     { value: 'auto', label: 'Sun' },
     { value: 'morning', label: 'Morning' },
@@ -57,12 +53,7 @@
 
   <div class="mode">
     <span class="salo-label">Theme</span>
-    <SegmentedChoice
-      options={THEMES}
-      value={theme}
-      ariaLabel="Theme"
-      onChange={(v) => void salo.savePreferences({ theme: v as Theme })}
-    />
+    <ThemePicker value={theme} label="Theme" onChange={(t) => void salo.savePreferences({ theme: t })} />
     <span class="salo-label">Light</span>
     <SegmentedChoice
       options={MODES}
