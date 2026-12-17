@@ -37,6 +37,8 @@ pub struct RoutineExerciseDto {
 pub struct RoutineDto {
     pub id: String,
     pub name: String,
+    /// Up to five characters, shown in the week strip.
+    pub short_name: String,
     /// Weekdays in effect on the request's `today` (the client's date; the server's UTC date
     /// when omitted) as `0 = Sunday … 6`.
     pub weekdays: Vec<u8>,
@@ -62,6 +64,8 @@ pub struct RoutineExerciseInput {
 pub struct CreateRoutineRequest {
     pub id: Option<String>,
     pub name: String,
+    #[serde(default)]
+    pub short_name: Option<String>,
     pub weekdays: Vec<u8>,
     pub exercises: Vec<RoutineExerciseInput>,
     pub today: Option<String>,
@@ -70,6 +74,8 @@ pub struct CreateRoutineRequest {
 #[derive(Debug, Deserialize)]
 pub struct UpdateRoutineRequest {
     pub name: Option<String>,
+    #[serde(default)]
+    pub short_name: Option<String>,
     pub weekdays: Option<Vec<u8>>,
     pub exercises: Option<Vec<RoutineExerciseInput>>,
     pub today: Option<String>,
@@ -122,6 +128,64 @@ fn validate_name(raw: &str) -> AppResult<String> {
         ));
     }
     Ok(name.to_string())
+}
+
+/// Default week-strip label: the first word, letters and digits only, cut to five
+/// characters ("Day" when nothing is left); on a clash with `taken`, the last character
+/// becomes 2..=9. Mirrors `defaultShortName` in web/src/lib/workout.ts.
+pub fn derive_short_name(name: &str, taken: &[String]) -> String {
+    let word: String = name
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(5)
+        .collect();
+    let base = if word.is_empty() {
+        "Day".to_string()
+    } else {
+        word
+    };
+    if !taken.iter().any(|t| t == &base) {
+        return base;
+    }
+    let stem: String = base.chars().take(4).collect();
+    for n in 2..=9 {
+        let cand = format!("{stem}{n}");
+        if !taken.iter().any(|t| t == &cand) {
+            return cand;
+        }
+    }
+    base
+}
+
+fn validate_short_name(raw: &str) -> AppResult<Option<String>> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.chars().count() > 5 {
+        return Err(AppError::BadRequest(
+            "short_name must be 1..=5 characters".to_string(),
+        ));
+    }
+    Ok(Some(s.to_string()))
+}
+
+async fn taken_short_names(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    except_id: &str,
+) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT short_name FROM workout_routines
+         WHERE user_id = ? AND archived = 0 AND id != ? AND short_name IS NOT NULL",
+    )
+    .bind(user_id)
+    .bind(except_id)
+    .fetch_all(conn)
+    .await?)
 }
 
 fn validate_weekdays(days: &[u8]) -> AppResult<u8> {
@@ -284,6 +348,9 @@ async fn build_routine_dto(
         .map(|m| weekdays_from_mask(*m))
         .unwrap_or_default();
     Ok(RoutineDto {
+        short_name: row
+            .get::<Option<String>, _>("short_name")
+            .unwrap_or_else(|| derive_short_name(&row.get::<String, _>("name"), &[])),
         exercises: load_exercises(pool, &id).await?,
         schedule_history: history
             .iter()
@@ -450,6 +517,12 @@ pub(crate) async fn create_routine_internal(
     req: CreateRoutineRequest,
 ) -> AppResult<RoutineDto> {
     let name = validate_name(&req.name)?;
+    let short = req
+        .short_name
+        .as_deref()
+        .map(validate_short_name)
+        .transpose()?
+        .flatten();
     let mask = validate_weekdays(&req.weekdays)?;
     validate_exercises(&req.exercises)?;
     let today = resolve_today(req.today.as_deref())?;
@@ -475,6 +548,16 @@ pub(crate) async fn create_routine_internal(
         return build_routine_dto(pool, &existing, &today).await;
     }
 
+    let taken = taken_short_names(&mut tx, user_id, &id).await?;
+    let short = match short {
+        Some(s) if taken.contains(&s) => {
+            return Err(AppError::Conflict(
+                "another routine already uses this short name".to_string(),
+            ))
+        }
+        Some(s) => s,
+        None => derive_short_name(&name, &taken),
+    };
     let now = Utc::now().to_rfc3339();
     let next_order: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM workout_routines WHERE user_id = ?",
@@ -483,12 +566,13 @@ pub(crate) async fn create_routine_internal(
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO workout_routines (id, user_id, name, sort_order, archived, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?)",
+        "INSERT INTO workout_routines (id, user_id, name, short_name, sort_order, archived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
     )
     .bind(&id)
     .bind(user_id)
     .bind(&name)
+    .bind(&short)
     .bind(next_order)
     .bind(&now)
     .bind(&now)
@@ -520,6 +604,12 @@ pub(crate) async fn update_routine_internal(
     req: UpdateRoutineRequest,
 ) -> AppResult<RoutineDto> {
     let name = req.name.as_deref().map(validate_name).transpose()?;
+    let short = req
+        .short_name
+        .as_deref()
+        .map(validate_short_name)
+        .transpose()?
+        .flatten();
     let mask = req.weekdays.as_deref().map(validate_weekdays).transpose()?;
     if let Some(list) = &req.exercises {
         validate_exercises(list)?;
@@ -527,6 +617,13 @@ pub(crate) async fn update_routine_internal(
     let today = resolve_today(req.today.as_deref())?;
     let mut tx = pool.begin_with(BEGIN_WRITE).await?;
     fetch_active_routine_row(&mut *tx, user_id, id).await?;
+    if let Some(s) = &short {
+        if taken_short_names(&mut tx, user_id, id).await?.contains(s) {
+            return Err(AppError::Conflict(
+                "another routine already uses this short name".to_string(),
+            ));
+        }
+    }
 
     if let Some(mask) = mask {
         drop_later_schedules(&mut tx, id, &today).await?;
@@ -539,9 +636,11 @@ pub(crate) async fn update_routine_internal(
         replace_exercises(&mut tx, id, list).await?;
     }
     sqlx::query(
-        "UPDATE workout_routines SET name = COALESCE(?, name), updated_at = ? WHERE id = ?",
+        "UPDATE workout_routines SET name = COALESCE(?, name),
+         short_name = COALESCE(?, short_name), updated_at = ? WHERE id = ?",
     )
     .bind(name)
+    .bind(short)
     .bind(Utc::now().to_rfc3339())
     .bind(id)
     .execute(&mut *tx)

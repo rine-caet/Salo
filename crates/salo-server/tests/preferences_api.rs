@@ -22,13 +22,13 @@ async fn preferences_defaults_and_update() {
         Method::PUT,
         "/api/v1/preferences",
         Some(&token),
-        Some(json!({"light_mode":"dusk","window_light":false,"default_rest_sec":120,"goal_weight_kg":74})),
+        Some(json!({"light_mode":"golden","window_light":false,"default_rest_sec":120,"goal_weight_kg":74})),
     )
     .await;
     let g = srv
         .json(Method::GET, "/api/v1/preferences", Some(&token), None)
         .await;
-    assert_eq!(g["light_mode"], "dusk");
+    assert_eq!(g["light_mode"], "golden");
     assert_eq!(g["window_light"], false);
     assert_eq!(g["default_rest_sec"], 120);
     assert_eq!(g["goal_weight_kg"], 74.0);

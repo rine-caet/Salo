@@ -451,7 +451,7 @@ async fn export_json_and_csv() {
             Method::PUT,
             "/api/v1/preferences",
             Some(&token),
-            Some(json!({ "light_mode": "dusk", "window_light": false, "default_rest_sec": 120 })),
+            Some(json!({ "light_mode": "golden", "window_light": false, "default_rest_sec": 120 })),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{pr}");
@@ -473,7 +473,7 @@ async fn export_json_and_csv() {
     assert_eq!(exported["pantry_items"].as_array().unwrap().len(), 1);
     assert_eq!(exported["daily_recaps"].as_array().unwrap().len(), 1);
     assert!(exported["preferences"].is_object());
-    assert_eq!(exported["preferences"]["light_mode"], "dusk");
+    assert_eq!(exported["preferences"]["light_mode"], "golden");
 
     let (st, csv_bytes) = srv
         .req_raw(Method::GET, "/api/v1/export/csv", Some(&token), None)

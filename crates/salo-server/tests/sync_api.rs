@@ -145,7 +145,7 @@ async fn op_on_deleted_entity_is_skipped() {
         &tok,
         &json!({ "operations": [
             { "op": "update_routine", "id": id, "name": "Renamed offline" },
-            { "op": "put_preferences", "light_mode": "dusk" }
+            { "op": "put_preferences", "light_mode": "golden" }
         ]}),
     )
     .await;
@@ -156,7 +156,7 @@ async fn op_on_deleted_entity_is_skipped() {
     let prefs = srv
         .json(Method::GET, "/api/v1/preferences", Some(&tok), None)
         .await;
-    assert_eq!(prefs["light_mode"], "dusk");
+    assert_eq!(prefs["light_mode"], "golden");
     assert_eq!(
         srv.sql_text(&format!(
             "SELECT name FROM workout_routines WHERE id = '{id}'"
@@ -445,7 +445,7 @@ async fn one_bad_op_does_not_reject_the_batch() {
             "/api/v1/sync/batch",
             Some(&tok),
             Some(json!({ "operations": [
-                { "op": "put_preferences", "light_mode": "dusk" },
+                { "op": "put_preferences", "light_mode": "golden" },
                 { "op": "from_a_newer_client", "id": "op-x", "anything": [1, 2] },
                 { "op": "put_preferences", "default_rest_sec": 120 }
             ]})),
@@ -466,7 +466,7 @@ async fn one_bad_op_does_not_reject_the_batch() {
     let prefs = srv
         .json(Method::GET, "/api/v1/preferences", Some(&tok), None)
         .await;
-    assert_eq!(prefs["light_mode"], "dusk");
+    assert_eq!(prefs["light_mode"], "golden");
     assert_eq!(prefs["default_rest_sec"], 120);
 
     // Without an id the error names the op's position.

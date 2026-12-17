@@ -54,6 +54,7 @@ pub async fn init_db(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .await?;
 
     MIGRATOR.run(&pool).await?;
+    backfill_short_names(&pool).await?;
     seed_common_dishes(&pool).await?;
 
     Ok(pool)
@@ -111,5 +112,33 @@ async fn seed_common_dishes(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         }
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Gives every routine without a short name (rows from before migration 0006) one that
+/// is unique among its owner's routines.
+async fn backfill_short_names(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    use sqlx::Row;
+    let rows = sqlx::query(
+        "SELECT id, user_id, name FROM workout_routines WHERE short_name IS NULL
+         ORDER BY user_id, archived, sort_order, created_at, id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for r in rows {
+        let user_id: String = r.get("user_id");
+        let taken: Vec<String> = sqlx::query_scalar(
+            "SELECT short_name FROM workout_routines WHERE user_id = ? AND short_name IS NOT NULL",
+        )
+        .bind(&user_id)
+        .fetch_all(pool)
+        .await?;
+        let short = crate::routes::workouts::derive_short_name(&r.get::<String, _>("name"), &taken);
+        sqlx::query("UPDATE workout_routines SET short_name = ? WHERE id = ?")
+            .bind(short)
+            .bind(r.get::<String, _>("id"))
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }

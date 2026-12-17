@@ -11,11 +11,25 @@ use crate::error::{AppError, AppResult};
 use crate::routes::hero::deserialize_double_option;
 use crate::AppState;
 
-const LIGHT_MODES: [&str; 6] = ["auto", "dawn", "day", "dusk", "night", "sandstone"];
+const LIGHT_MODES: [&str; 5] = ["auto", "morning", "midday", "golden", "night"];
+const THEMES: [&str; 3] = ["walnut", "mossy", "sandstone"];
+
+/// v0.2.0 clients still send the old light modes while they upgrade: map them to
+/// (light_mode, theme to set). "sandstone" was a light mode then and is a theme now.
+fn legacy_light_mode(mode: &str) -> Option<(&'static str, Option<&'static str>)> {
+    match mode {
+        "dawn" => Some(("morning", None)),
+        "day" => Some(("midday", None)),
+        "dusk" => Some(("golden", None)),
+        "sandstone" => Some(("auto", Some("sandstone"))),
+        _ => None,
+    }
+}
 const EPOCH: &str = "1970-01-01T00:00:00+00:00";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PreferencesDto {
+    pub theme: String,
     pub light_mode: String,
     pub window_light: bool,
     pub default_rest_sec: i64,
@@ -25,6 +39,7 @@ pub struct PreferencesDto {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdatePreferencesRequest {
+    pub theme: Option<String>,
     pub light_mode: Option<String>,
     pub window_light: Option<bool>,
     pub default_rest_sec: Option<i64>,
@@ -34,6 +49,7 @@ pub struct UpdatePreferencesRequest {
 
 fn defaults() -> PreferencesDto {
     PreferencesDto {
+        theme: "walnut".to_string(),
         light_mode: "auto".to_string(),
         window_light: true,
         default_rest_sec: 90,
@@ -66,7 +82,7 @@ pub(crate) async fn get_preferences_internal(
     user_id: &str,
 ) -> AppResult<PreferencesDto> {
     let row = sqlx::query(
-        "SELECT light_mode, window_light, default_rest_sec, goal_weight_kg, updated_at \
+        "SELECT theme, light_mode, window_light, default_rest_sec, goal_weight_kg, updated_at \
          FROM user_preferences WHERE user_id = ?",
     )
     .bind(user_id)
@@ -74,6 +90,7 @@ pub(crate) async fn get_preferences_internal(
     .await?;
     Ok(match row {
         Some(r) => PreferencesDto {
+            theme: r.get("theme"),
             light_mode: r.get("light_mode"),
             window_light: r.get::<i64, _>("window_light") != 0,
             default_rest_sec: r.get("default_rest_sec"),
@@ -87,8 +104,22 @@ pub(crate) async fn get_preferences_internal(
 pub(crate) async fn update_preferences_internal(
     pool: &SqlitePool,
     user_id: &str,
-    req: UpdatePreferencesRequest,
+    mut req: UpdatePreferencesRequest,
 ) -> AppResult<PreferencesDto> {
+    if let Some((mode, theme)) = req.light_mode.as_deref().and_then(legacy_light_mode) {
+        req.light_mode = Some(mode.to_string());
+        if let Some(t) = theme {
+            req.theme.get_or_insert_with(|| t.to_string());
+        }
+    }
+    if let Some(theme) = &req.theme {
+        if !THEMES.contains(&theme.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "theme must be one of {}",
+                THEMES.join(", ")
+            )));
+        }
+    }
     if let Some(mode) = &req.light_mode {
         if !LIGHT_MODES.contains(&mode.as_str()) {
             return Err(AppError::BadRequest(format!(
@@ -114,7 +145,7 @@ pub(crate) async fn update_preferences_internal(
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let row = sqlx::query(
-        "SELECT light_mode, window_light, default_rest_sec, goal_weight_kg \
+        "SELECT theme, light_mode, window_light, default_rest_sec, goal_weight_kg \
          FROM user_preferences WHERE user_id = ?",
     )
     .bind(user_id)
@@ -122,10 +153,14 @@ pub(crate) async fn update_preferences_internal(
     .await?;
     let mut cur = defaults();
     if let Some(r) = row {
+        cur.theme = r.get("theme");
         cur.light_mode = r.get("light_mode");
         cur.window_light = r.get::<i64, _>("window_light") != 0;
         cur.default_rest_sec = r.get("default_rest_sec");
         cur.goal_weight_kg = r.get("goal_weight_kg");
+    }
+    if let Some(v) = req.theme {
+        cur.theme = v;
     }
     if let Some(v) = req.light_mode {
         cur.light_mode = v;
@@ -143,13 +178,14 @@ pub(crate) async fn update_preferences_internal(
 
     sqlx::query(
         "INSERT INTO user_preferences \
-         (user_id, light_mode, window_light, default_rest_sec, goal_weight_kg, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(user_id) DO UPDATE SET light_mode = excluded.light_mode, \
+         (user_id, theme, light_mode, window_light, default_rest_sec, goal_weight_kg, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(user_id) DO UPDATE SET theme = excluded.theme, light_mode = excluded.light_mode, \
          window_light = excluded.window_light, default_rest_sec = excluded.default_rest_sec, \
          goal_weight_kg = excluded.goal_weight_kg, updated_at = excluded.updated_at",
     )
     .bind(user_id)
+    .bind(&cur.theme)
     .bind(&cur.light_mode)
     .bind(cur.window_light as i64)
     .bind(cur.default_rest_sec)
