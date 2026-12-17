@@ -827,7 +827,7 @@ pub fn parse_backups_output(raw: &str) -> Vec<BackupEntry> {
     list
 }
 
-fn is_running_as_root() -> bool {
+pub fn is_running_as_root() -> bool {
     let Ok(status) = fs::read_to_string("/proc/self/status") else {
         return false;
     };

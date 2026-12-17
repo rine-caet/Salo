@@ -1,5 +1,6 @@
 //! `salo` — run and look after a Salo server from the terminal.
 
+use salo_control::cli::actions;
 use salo_control::cli::args::{parse_args, Action, Cli};
 use salo_control::cli::help::help_text;
 use salo_control::cli::install::{choose, find_installs, ChooseError, Probe};
@@ -52,9 +53,6 @@ fn run(cli: Cli) -> i32 {
             print!("{}", render(install, &snap, &last_backup(install), &others));
             status_exit_code(&snap)
         }
-        _ => {
-            eprintln!("salo: not built yet");
-            1
-        }
+        _ => actions::run(install, &found, &cli),
     }
 }
