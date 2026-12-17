@@ -11,7 +11,7 @@
   import type { CustomFoodBody } from '../../lib/types/diet';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
 
   let {
     food = null,
@@ -258,7 +258,7 @@
 
   <div class="field">
     <span class="salo-label">Measured in</span>
-    <Segmented
+    <SegmentedChoice
       options={BASE_UNITS}
       value={baseUnit}
       onChange={(v) => (baseUnit = v as BaseUnit)}

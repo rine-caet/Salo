@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatFriendlyDate, shiftIsoDate } from '../../lib/units';
+  import { dayStepperLabel, shiftIsoDate } from '../../lib/units';
   import Icon from './Icon.svelte';
 
   let {
@@ -12,7 +12,7 @@
     today: string;
   } = $props();
 
-  const label = $derived(formatFriendlyDate(date, today));
+  const label = $derived(dayStepperLabel(date, today));
 </script>
 
 <div class="switcher">
@@ -36,13 +36,12 @@
 </div>
 
 <style>
+  /* A full-width row: chevrons at the edges, the day centred; no pill, no box. */
   .switcher {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    max-width: 100%;
-    border-radius: 999px;
-    border: 1px solid var(--hair);
-    background: var(--card);
+    justify-content: space-between;
+    width: 100%;
   }
 
   .step {
@@ -53,7 +52,7 @@
     height: 44px;
     padding: 0;
     border: none;
-    border-radius: 999px;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
@@ -73,13 +72,16 @@
   }
 
   .label {
-    min-width: 92px;
-    padding: 0 4px;
+    flex: 1;
+    min-width: 0;
+    padding: 0 var(--s-1);
     text-align: center;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-family: var(--font-display);
     font-weight: 700;
-    font-size: 14px;
+    font-size: var(--t-md);
     color: var(--cream);
   }
 

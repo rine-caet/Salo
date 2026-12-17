@@ -6,7 +6,7 @@
   import { heroStore } from '../../lib/stores/hero.svelte';
   import type { PixelShopItem } from '../../lib/types';
   import Icon from '../ui/Icon.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import Chips from '../ui/Chips.svelte';
 
   type Filter = 'all' | 'hat' | 'outfit' | 'accessory' | 'pet';
 
@@ -82,12 +82,11 @@
 
 <div class="shop">
   <div class="filter">
-    <Segmented
+    <Chips
       options={FILTERS}
       value={filter}
       onChange={(v) => (filter = v as Filter)}
       ariaLabel="Gear slot"
-      perRow={3}
     />
   </div>
 

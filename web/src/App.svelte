@@ -15,7 +15,7 @@
   import PlanTab from './components/plan/PlanTab.svelte';
   import QuestSheet from './components/plan/QuestSheet.svelte';
   import SyncBanner from './components/ui/SyncBanner.svelte';
-  import Segmented from './components/ui/Segmented.svelte';
+  import SegmentedChoice from './components/ui/SegmentedChoice.svelte';
   import Toast from './components/ui/Toast.svelte';
   import BottomNav from './components/ui/BottomNav.svelte';
   import WindowLight from './components/ui/WindowLight.svelte';

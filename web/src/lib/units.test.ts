@@ -14,3 +14,14 @@ test('format_weight_uses_the_factor', () => {
   assert.equal(formatWeight(80, true), '176.4 lb');
   assert.equal(formatWeight(80, false), '80.0 kg');
 });
+
+test('day_stepper_label', async () => {
+  const { dayStepperLabel } = await import('./units.ts');
+  const plain = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  };
+  assert.equal(dayStepperLabel('2026-12-17', '2026-12-17'), `Today · ${plain('2026-12-17')}`);
+  assert.equal(dayStepperLabel('2026-12-16', '2026-12-17'), `Yesterday · ${plain('2026-12-16')}`);
+  assert.equal(dayStepperLabel('2026-12-10', '2026-12-17'), plain('2026-12-10'));
+});

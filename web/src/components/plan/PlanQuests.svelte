@@ -8,7 +8,7 @@
   import type { TagDto } from '../../lib/types';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import Chips from '../ui/Chips.svelte';
   import ArchiveSheet from './ArchiveSheet.svelte';
   import HabitRow from './HabitRow.svelte';
   import TagChip from './TagChip.svelte';
@@ -61,7 +61,7 @@
   const soon = $derived(dueSoon(salo.tasks, today, salo.notifLeadDays, salo.notifRemindTags));
 </script>
 
-<Segmented
+<Chips
   options={FILTERS}
   value={planUi.filter}
   onChange={(v) => (planUi.filter = v as QuestFilter)}

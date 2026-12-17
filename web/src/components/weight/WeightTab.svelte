@@ -19,7 +19,7 @@
   } from '../../lib/weight';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import TabBar from '../ui/TabBar.svelte';
   import MilestoneSheet from './MilestoneSheet.svelte';
   import WeighInSheet from './WeighInSheet.svelte';
   import WeightChart from './WeightChart.svelte';
@@ -104,7 +104,7 @@
     {/if}
 
     <div class="range">
-      <Segmented
+      <TabBar
         options={RANGE_OPTIONS}
         value={range}
         onChange={(v) => (range = v as WeightRange)}

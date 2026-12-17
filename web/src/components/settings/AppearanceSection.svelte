@@ -4,7 +4,7 @@
   import { salo } from '../../lib/state.svelte';
   import Icon from '../ui/Icon.svelte';
   import SectionHeading from '../ui/SectionHeading.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
 
@@ -57,14 +57,14 @@
 
   <div class="mode">
     <span class="salo-label">Theme</span>
-    <Segmented
+    <SegmentedChoice
       options={THEMES}
       value={theme}
       ariaLabel="Theme"
       onChange={(v) => void salo.savePreferences({ theme: v as Theme })}
     />
     <span class="salo-label">Light</span>
-    <Segmented
+    <SegmentedChoice
       options={MODES}
       value={mode}
       ariaLabel="Light mode"

@@ -4,7 +4,7 @@
   import type { UnitSystem } from '../../lib/types';
   import { kgToLb, lbToKg } from '../../lib/units';
   import SectionHeading from '../ui/SectionHeading.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
   import MilestoneRows from '../weight/MilestoneRows.svelte';
   import SettingRow from './SettingRow.svelte';
 
@@ -68,7 +68,7 @@
 
   <SettingRow label="Units">
     <div class="units">
-      <Segmented
+      <SegmentedChoice
         options={UNITS}
         value={salo.profile?.unit_system ?? 'metric'}
         ariaLabel="Units"

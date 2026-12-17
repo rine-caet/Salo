@@ -14,7 +14,7 @@
   import { heroStore } from '../../lib/stores/hero.svelte';
   import type { HeroProfileDto } from '../../lib/types';
   import type { HeroDraft, PixelGrid } from '../../lib/types/hero';
-  import Segmented from '../ui/Segmented.svelte';
+  import TabBar from '../ui/TabBar.svelte';
   import BossCard from './BossCard.svelte';
   import CustomizePanel from './CustomizePanel.svelte';
   import HeroCard from './HeroCard.svelte';
@@ -182,7 +182,7 @@
       <BossCard />
     </div>
     <div class="flex min-w-0 flex-col gap-3">
-      <Segmented
+      <TabBar
         options={SUBS}
         value={sub}
         onChange={(v) => (sub = v as Sub)}

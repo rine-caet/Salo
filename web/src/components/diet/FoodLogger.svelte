@@ -19,7 +19,8 @@
   import BarcodeScannerModal from '../BarcodeScannerModal.svelte';
   import ModalSheet from '../ModalSheet.svelte';
   import Icon from '../ui/Icon.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
+  import TabBar from '../ui/TabBar.svelte';
   import FoodForm from './FoodForm.svelte';
   import PantryPane from './PantryPane.svelte';
   import PortionPicker from './PortionPicker.svelte';
@@ -182,7 +183,7 @@
 <ModalSheet {open} {title} {onClose}>
   {#if step === 'browse'}
     <div class="step">
-      <Segmented options={MODES} value={mode} onChange={pickMode} ariaLabel="Log food by" />
+      <TabBar options={MODES} value={mode} onChange={pickMode} ariaLabel="Log food by" />
       {#if mode === 'scan'}
         <ScanPane
           bind:this={scanPane}
@@ -209,7 +210,7 @@
 
       <div class="field">
         <span class="salo-label">Meal</span>
-        <Segmented
+        <SegmentedChoice
           options={MEALS}
           value={meal}
           onChange={(v) => (meal = v as MealSlot)}

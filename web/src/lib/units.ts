@@ -29,6 +29,18 @@ export function formatFriendlyDate(iso: string, today: string = todayIsoDate()):
   return dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
+/** The day stepper's label: "Today · Thu, Dec 17" near today, the plain date otherwise. */
+export function dayStepperLabel(iso: string, today: string = todayIsoDate()): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const plain = new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  const near = formatFriendlyDate(iso, today);
+  return near === plain ? plain : `${near} · ${plain}`;
+}
+
 /** Pounds in one kilogram: the one factor every weight shown in lb goes through. */
 export const LB_PER_KG = 2.20462;
 

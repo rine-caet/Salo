@@ -14,7 +14,7 @@
   } from '../../lib/diet';
   import type { FoodDto } from '../../lib/types';
   import type { PortionUnit, ServingOption } from '../../lib/types/diet';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
 
   let {
     food,
@@ -94,7 +94,7 @@
     />
   </div>
 
-  <Segmented options={unitChoices} value={unit} onChange={pickUnit} ariaLabel="Unit" />
+  <SegmentedChoice options={unitChoices} value={unit} onChange={pickUnit} ariaLabel="Unit" />
 
   {#if unit === 'serv' && servings.length > 0}
     <div class="servings" role="radiogroup" aria-label="Serving">

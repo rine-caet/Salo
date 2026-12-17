@@ -6,7 +6,7 @@
   import { currentDay } from '../../lib/currentDay.svelte';
   import type { WorkoutSubTab } from '../../lib/workout';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import TabBar from '../ui/TabBar.svelte';
   import LogPanel from './LogPanel.svelte';
   import RoutinesPanel from './RoutinesPanel.svelte';
   import SaveWeightsSheet from './SaveWeightsSheet.svelte';
@@ -66,7 +66,7 @@
   {:else}
     <p class="loading">Loading…</p>
   {/if}
-  <Segmented
+  <TabBar
     options={SUB_TABS}
     value={workouts.subTab}
     onChange={(v) => (workouts.subTab = v as WorkoutSubTab)}

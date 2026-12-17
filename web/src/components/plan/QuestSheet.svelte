@@ -25,7 +25,7 @@
   import type { QuestItem, QuestKind, ResetFrequency, TaskPriority } from '../../lib/types/quests';
   import { todayIsoDate } from '../../lib/units';
   import ModalSheet from '../ModalSheet.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
   import TagChip from './TagChip.svelte';
 
   const KINDS = [
@@ -280,7 +280,7 @@
 <ModalSheet open={target !== null} title={sheetTitle} onClose={closeQuestSheet}>
   <form class="form" onsubmit={save}>
     {#if !editing}
-      <Segmented
+      <SegmentedChoice
         options={KINDS}
         value={kind}
         onChange={(v) => (kind = v as QuestKind)}
@@ -309,7 +309,7 @@
     {#if kind === 'habit'}
       <div>
         <span class="salo-label">Polarity</span>
-        <Segmented
+        <SegmentedChoice
           options={POLARITIES}
           value={polarity}
           onChange={(v) => (polarity = v as HabitPolarity)}
@@ -318,7 +318,7 @@
       </div>
       <div>
         <span class="salo-label">Reset</span>
-        <Segmented
+        <SegmentedChoice
           options={RESETS}
           value={reset}
           onChange={(v) => (reset = v as ResetFrequency)}
@@ -328,7 +328,7 @@
     {:else if kind === 'daily'}
       <div>
         <span class="salo-label">Repeat</span>
-        <Segmented
+        <SegmentedChoice
           options={REPEATS}
           value={repeat.mode}
           onChange={(v) => (repeat = { ...repeat, mode: v as RepeatMode })}
@@ -430,7 +430,7 @@
       </div>
       <div>
         <span class="salo-label">Priority</span>
-        <Segmented
+        <SegmentedChoice
           options={PRIORITIES}
           value={priority}
           onChange={(v) => (priority = v as TaskPriority)}

@@ -4,7 +4,7 @@
   import { diet } from '../../lib/stores/diet.svelte';
   import { salo } from '../../lib/state.svelte';
   import type { MealSlot } from '../../lib/types';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
 
   let {
     date,
@@ -59,7 +59,7 @@
 <form class="pane" onsubmit={submit} novalidate>
   <div class="field">
     <span class="salo-label">Meal</span>
-    <Segmented options={MEALS} value={meal} onChange={(v) => (meal = v as MealSlot)} ariaLabel="Meal" />
+    <SegmentedChoice options={MEALS} value={meal} onChange={(v) => (meal = v as MealSlot)} ariaLabel="Meal" />
   </div>
 
   <div class="field">

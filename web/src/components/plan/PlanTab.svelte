@@ -1,9 +1,9 @@
 <script lang="ts">
-  // The Plan tab: a sub-view switch, then Quests, Calendar or Consistency.
+  // The Plan tab: a sub-view switch, then Quests, Calendar or Streaks.
   import { onMount } from 'svelte';
   import { salo } from '../../lib/state.svelte';
   import { planUi, type PlanSub } from '../../lib/stores/planUi.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import TabBar from '../ui/TabBar.svelte';
   import PlanCalendar from './PlanCalendar.svelte';
   import PlanConsistency from './PlanConsistency.svelte';
   import PlanQuests from './PlanQuests.svelte';
@@ -13,7 +13,7 @@
   const VIEWS: { value: PlanSub; label: string }[] = [
     { value: 'quests', label: 'Quests' },
     { value: 'calendar', label: 'Calendar' },
-    { value: 'consistency', label: 'Consistency' },
+    { value: 'consistency', label: 'Streaks' },
   ];
 
   onMount(() => {
@@ -22,7 +22,7 @@
 </script>
 
 <div class="head">
-  <Segmented
+  <TabBar
     options={VIEWS}
     value={planUi.sub}
     onChange={(v) => (planUi.sub = VIEWS.find((o) => o.value === v)?.value ?? 'quests')}

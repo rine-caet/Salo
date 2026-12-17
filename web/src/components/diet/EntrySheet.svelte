@@ -13,7 +13,7 @@
   import type { MealSlot } from '../../lib/types';
   import type { DietEntry, EntryForm, Macros } from '../../lib/types/diet';
   import ModalSheet from '../ModalSheet.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
   import PortionPicker from './PortionPicker.svelte';
 
   let { entry, onClose }: { entry: DietEntry; onClose: () => void } = $props();
@@ -108,7 +108,7 @@
   <form class="form" onsubmit={save}>
     <div class="field">
       <span class="salo-label">Meal</span>
-      <Segmented
+      <SegmentedChoice
         options={MEALS}
         value={meal}
         onChange={(v) => (meal = v as MealSlot)}

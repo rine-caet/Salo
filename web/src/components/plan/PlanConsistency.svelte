@@ -46,7 +46,7 @@
 </script>
 
 {#if read.key === KEY && !data}
-  <p class="offline">Consistency needs the server once.</p>
+  <p class="offline">Streaks need the server once.</p>
 {:else if data}
   {@const s = data.summary}
   <section class="salo-card">

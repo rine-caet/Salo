@@ -13,7 +13,7 @@
   import { salo } from '../../lib/state.svelte';
   import { heroStore } from '../../lib/stores/hero.svelte';
   import type { HeroDraft, PixelGrid } from '../../lib/types/hero';
-  import Segmented from '../ui/Segmented.svelte';
+  import SegmentedChoice from '../ui/SegmentedChoice.svelte';
   import PixelPainter from './PixelPainter.svelte';
 
   type Canvas = 'hero' | 'tapestry';
@@ -50,7 +50,7 @@
 </script>
 
 <div class="painter-panel">
-  <Segmented
+  <SegmentedChoice
     options={CANVASES}
     value={canvas}
     onChange={(v) => onCanvas(v as Canvas)}

@@ -4,7 +4,7 @@
   import type { ActivityLevel, GoalType, ProfileDto, Sex, UnitSystem } from '../lib/types';
   import Icon from './ui/Icon.svelte';
   import SectionHeading from './ui/SectionHeading.svelte';
-  import Segmented from './ui/Segmented.svelte';
+  import SegmentedChoice from './ui/SegmentedChoice.svelte';
 
   let step = $state(1);
   let unitSystem = $state<UnitSystem>('metric');
@@ -109,7 +109,7 @@
       {#if step === 1}
         <div class="field">
           <span class="salo-label">Sex</span>
-          <Segmented
+          <SegmentedChoice
             options={SEXES}
             value={sex}
             onChange={(v) => (sex = v as Sex)}
@@ -180,7 +180,7 @@
 
         <button type="button" class="salo-btn-primary submit" onclick={() => (step = 3)}>Next</button>
       {:else}
-        <Segmented
+        <SegmentedChoice
           options={GOALS}
           value={goalType}
           onChange={(v) => (goalType = v as GoalType)}

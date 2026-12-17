@@ -1,3 +1,4 @@
+<!-- A choice between a few values (theme, units, meal…). Views use TabBar; filters use Chips. -->
 <script lang="ts">
   let {
     options,
@@ -84,7 +85,7 @@
     gap: 2px;
     width: 100%;
     padding: 3px;
-    border-radius: 999px;
+    border-radius: var(--r-control);
     background: var(--well);
     border: 1px solid var(--hair);
   }
@@ -95,12 +96,12 @@
     min-height: 36px;
     padding: 0 8px;
     border: 1px solid transparent;
-    border-radius: 999px;
+    border-radius: 9px;
     background: transparent;
     /* Unselected labels: cream mixed toward muted, readable on the well in every theme. */
     color: color-mix(in srgb, var(--cream) 70%, var(--muted));
     font: inherit;
-    font-size: 13px;
+    font-size: var(--t-sm);
     font-weight: 700;
     cursor: pointer;
     transition:
@@ -136,6 +137,6 @@
     background: var(--raised);
     border-color: var(--hair-strong);
     color: var(--cream);
-    box-shadow: var(--shadow-card);
+    box-shadow: var(--tray-edge);
   }
 </style>
