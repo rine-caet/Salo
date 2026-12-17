@@ -1,14 +1,27 @@
-<!-- An empty state with small pixel art (the one place besides the hero and shop that uses it). -->
+<!-- An empty state with small pixel art (the one place besides the hero and shop that uses it).
+     `row` puts small art beside the words, for an empty state inside a card. -->
 <script lang="ts">
-  let { art, title, body }: { art: 'board' | 'planner'; title: string; body: string } = $props();
+  let {
+    art,
+    title,
+    body,
+    layout = 'stack',
+  }: {
+    art: 'board' | 'planner' | 'journal';
+    title: string;
+    body: string;
+    layout?: 'stack' | 'row';
+  } = $props();
+
+  const size = $derived(layout === 'row' ? 40 : 64);
 </script>
 
-<div class="empty">
+<div class="empty" class:row={layout === 'row'}>
   <svg
     class="art"
     viewBox="0 0 16 16"
-    width="64"
-    height="64"
+    width={size}
+    height={size}
     shape-rendering="crispEdges"
     aria-hidden="true"
   >
@@ -23,6 +36,20 @@
       <rect x="6" y="6" width="4" height="1" fill="var(--muted)" />
       <rect x="6" y="8" width="3" height="1" fill="var(--muted)" />
       <rect x="7" y="3" width="2" height="2" fill="var(--terra)" />
+    {:else if art === 'journal'}
+      <!-- an open book on its cover, a quill resting on the right page -->
+      <rect x="0" y="12" width="16" height="2" fill="var(--amber)" opacity="0.55" />
+      <rect x="1" y="5" width="6" height="8" fill="var(--cream)" />
+      <rect x="9" y="5" width="6" height="8" fill="var(--cream)" />
+      <rect x="7" y="6" width="2" height="7" fill="var(--hair-strong)" />
+      <rect x="2" y="7" width="4" height="1" fill="var(--muted)" />
+      <rect x="2" y="9" width="3" height="1" fill="var(--muted)" />
+      <rect x="2" y="11" width="4" height="1" fill="var(--muted)" />
+      <rect x="10" y="9" width="3" height="1" fill="var(--muted)" />
+      <rect x="10" y="11" width="2" height="1" fill="var(--muted)" />
+      <rect x="13" y="1" width="2" height="2" fill="var(--terra)" />
+      <rect x="12" y="3" width="2" height="2" fill="var(--terra)" />
+      <rect x="11" y="5" width="1" height="2" fill="var(--muted)" />
     {:else}
       <rect x="2" y="2" width="12" height="13" fill="var(--cream)" />
       <rect x="2" y="2" width="12" height="3" fill="var(--terra)" />
@@ -36,8 +63,10 @@
       <rect x="10" y="10" width="2" height="2" fill="var(--sage)" />
     {/if}
   </svg>
-  <p class="title">{title}</p>
-  <p class="body">{body}</p>
+  <div class="words">
+    <p class="title">{title}</p>
+    <p class="body">{body}</p>
+  </div>
 </div>
 
 <style>
@@ -54,6 +83,13 @@
     margin-bottom: var(--s-1);
   }
 
+  .words {
+    display: flex;
+    flex-direction: column;
+    align-items: inherit;
+    gap: var(--s-1);
+  }
+
   .title {
     margin: 0;
     font-size: var(--t-md);
@@ -66,5 +102,32 @@
     max-width: 28ch;
     font-size: var(--t-sm);
     color: var(--muted);
+  }
+
+  .empty.row {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--s-3);
+    padding: 0;
+    text-align: left;
+  }
+
+  .empty.row .art {
+    flex-shrink: 0;
+    margin-bottom: 0;
+  }
+
+  .empty.row .words {
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .empty.row .title {
+    font-size: var(--t-sm);
+  }
+
+  .empty.row .body {
+    max-width: none;
+    font-size: var(--t-xs);
   }
 </style>

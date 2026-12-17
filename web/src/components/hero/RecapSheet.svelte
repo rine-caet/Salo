@@ -1,15 +1,14 @@
 <script lang="ts">
-  // The Evening recap (spec §12): the day's numbers, a saved note per date and the hearth.
+  // The Evening recap (spec §12): the day's numbers and the hearth. The 0.3.0 note ("One quiet
+  // win") is gone: the daily journal replaced it.
   // Every write goes through heroStore (optimistic, then the sync queue).
   import { untrack } from 'svelte';
   import {
     HEARTH_XP,
-    NOTE_MAX_CHARS,
     canClaimHearth,
     formatKcal,
     formatXpEarned,
     isHearthClaimed,
-    noteLength,
     workoutLabel,
   } from '../../lib/hero';
   import { heroStore } from '../../lib/stores/hero.svelte';
@@ -38,44 +37,6 @@
   const hearthDay = $derived(canClaimHearth(date, today, false));
   const hearthClaimed = $derived(isHearthClaimed(recap, heroStore.pending[date]));
 
-  // --- Note field ---------------------------------------------------------------------------
-  let noteDraft = $state('');
-  /** The date the field shows, and the trimmed note it was last filled from or saved as. */
-  let fieldDate = '';
-  let baseline = '';
-
-  /** The note this device knows for `d`: a queued edit wins; `undefined` when nothing is known. */
-  function knownNote(d: string): string | null | undefined {
-    const queued = heroStore.pending[d]?.note;
-    return queued !== undefined ? queued : heroStore.recaps[d]?.note;
-  }
-
-  function fillNote(value: string) {
-    noteDraft = value;
-    baseline = value.trim();
-  }
-
-  // A new date refills the field. A newer saved note (a load landing late) refills it only
-  // while the field holds no unsaved edit, so it never overwrites what the owner typed.
-  $effect(() => {
-    const d = date;
-    const known = knownNote(d);
-    untrack(() => {
-      if (d !== fieldDate) {
-        fieldDate = d;
-        fillNote(known ?? '');
-      } else if (known !== undefined && (known ?? '') !== baseline && noteDraft.trim() === baseline) {
-        fillNote(known ?? '');
-      }
-    });
-  });
-
-  /** Saves the note when its trimmed value changed; an over-long note is refused with a toast. */
-  function commitNote() {
-    if (noteDraft.trim() === baseline) return;
-    if (heroStore.saveNote(date, noteDraft)) baseline = noteDraft.trim();
-  }
-
   // --- Dates and loading --------------------------------------------------------------------
   function load(d: string) {
     // Offline, the store falls back to the cache; a failing cache read stays silent.
@@ -93,13 +54,11 @@
 
   function changeDate(next: string) {
     if (next > today) return;
-    commitNote();
     date = next;
     load(next);
   }
 
   function close() {
-    commitNote();
     onClose();
   }
 </script>
@@ -137,19 +96,6 @@
         <div class="tile-label">XP earned</div>
         <div class="tile-value tabular">{recap ? formatXpEarned(recap.xp_earned) : EMPTY}</div>
       </div>
-    </div>
-
-    <div class="note">
-      <label for="recap-note" class="salo-label">One quiet win</label>
-      <textarea
-        id="recap-note"
-        class="salo-input"
-        rows="2"
-        placeholder="One quiet win from today…"
-        bind:value={noteDraft}
-        onblur={commitNote}
-      ></textarea>
-      <div class="counter tabular">{noteLength(noteDraft)}/{NOTE_MAX_CHARS}</div>
     </div>
 
     {#if hearthDay}
@@ -210,22 +156,6 @@
 
   .damage {
     color: var(--terra-ink);
-  }
-
-  .note {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .note textarea {
-    resize: vertical;
-  }
-
-  .counter {
-    align-self: flex-end;
-    font-size: 11px;
-    color: var(--muted);
   }
 
   .hearth,

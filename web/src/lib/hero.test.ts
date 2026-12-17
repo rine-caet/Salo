@@ -19,8 +19,6 @@ import {
   isHearthClaimed,
   loadUnlessDropped,
   mergeDraft,
-  noteLength,
-  normalizeNote,
   overlayRecap,
   pct,
   pendingAfterSync,
@@ -81,15 +79,6 @@ test('paths_always_carry_today', () => {
     date: '2026-12-14',
     today: '2026-12-14',
   });
-});
-
-test('note_limit_counts_code_points', () => {
-  assert.deepEqual(normalizeNote('  '), { note: null, tooLong: false });
-  assert.deepEqual(normalizeNote(' hi '), { note: 'hi', tooLong: false });
-  assert.equal(normalizeNote('🌿'.repeat(280)).tooLong, false);
-  assert.equal(normalizeNote('🌿'.repeat(281)).tooLong, true);
-  assert.equal(noteLength('🌿🌿'), 2);
-  assert.equal(noteLength('  ab  '), 2);
 });
 
 test('hearth_claimable_window', () => {

@@ -4,6 +4,7 @@
     | 'diet'
     | 'weight'
     | 'plan'
+    | 'journal'
     | 'hero'
     | 'profile'
     | 'gears'
@@ -64,6 +65,9 @@
     <rect class="df" x="3.5" y="5" width="17" height="15.5" rx="3" />
     <path d="M3.5 10h17M8 3v4M16 3v4" />
     <path d="M8 14h2M14 14h2M8 17h2" />
+  {:else if name === 'journal'}
+    <path class="df" d="M5 4.5h10.5a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z" />
+    <path d="M5 16.5a3 3 0 0 1 3-3h10.5M9 8h6M9 10.5h4" />
   {:else if name === 'profile'}
     <circle class="df" cx="12" cy="8.5" r="4" />
     <path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6" />

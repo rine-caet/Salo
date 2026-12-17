@@ -16,6 +16,7 @@
   import { liveRead } from '../../lib/stores/quests.svelte';
   import type { PlanDayResponse } from '../../lib/types/quests';
   import Icon from '../ui/Icon.svelte';
+  import JournalCard from './JournalCard.svelte';
   import PixelEmpty from '../ui/PixelEmpty.svelte';
   import TaskRow from './TaskRow.svelte';
 
@@ -68,6 +69,8 @@
       </button>
     </div>
   </div>
+
+  <JournalCard {date} {today} />
 
   <div class="workout border-b border-[var(--hair)]">
     <span class="label">Workout</span>

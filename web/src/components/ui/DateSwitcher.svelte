@@ -6,10 +6,13 @@
     date,
     onChange,
     today,
+    max,
   }: {
     date: string;
     onChange: (iso: string) => void;
     today: string;
+    /** The last day Next may reach (e.g. today); none when omitted. */
+    max?: string;
   } = $props();
 
   const label = $derived(dayStepperLabel(date, today));
@@ -29,6 +32,7 @@
     type="button"
     class="step"
     aria-label="Next day"
+    disabled={max !== undefined && date >= max}
     onclick={() => onChange(shiftIsoDate(date, 1))}
   >
     <Icon name="chevron-right" size={18} />
@@ -64,6 +68,16 @@
   .step:active {
     transform: scale(0.97);
     background: var(--raised);
+  }
+
+  .step:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .step:disabled:active {
+    transform: none;
+    background: transparent;
   }
 
   .step:focus-visible {

@@ -15,6 +15,7 @@
   import { dietSub } from './lib/stores/dietSub.svelte';
   import PlanTab from './components/plan/PlanTab.svelte';
   import QuestSheet from './components/plan/QuestSheet.svelte';
+  import JournalSheet from './components/plan/JournalSheet.svelte';
   import SyncBanner from './components/ui/SyncBanner.svelte';
   import SegmentedChoice from './components/ui/SegmentedChoice.svelte';
   import Toast from './components/ui/Toast.svelte';
@@ -23,7 +24,7 @@
   import { ADD_HINT_KEY, shouldShowAddHint, type AddKind } from './lib/addKinds';
   import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
-  import { openQuestSheet, planUi } from './lib/stores/planUi.svelte';
+  import { closeJournal, openJournal, openQuestSheet, planUi } from './lib/stores/planUi.svelte';
   import { workouts } from './lib/stores/workouts.svelte';
   import type { HabitDto, MealSlot, TaskDto } from './lib/types';
   import { todayIsoDate } from './lib/units';
@@ -128,6 +129,7 @@
     if (kind === 'quest') openQuestSheet({ mode: 'new', kind: 'todo', date: null });
     else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
     else if (kind === 'weight') /* PLAN-4: weight quick log */ { dietSub.openWeight(); salo.setTab('diet'); }
+    else if (kind === 'journal') openJournal(todayIsoDate());
     else /* PLAN-5: workout actions */ logCardio();
   }
 
@@ -228,6 +230,12 @@
     <FoodLogger open={foodModalOpen} date={salo.activeDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />
     <ExerciseModal open={exerciseModalOpen} onClose={() => (exerciseModalOpen = false)} />
     <QuestSheet />
+    <JournalSheet
+      open={planUi.journalDate !== null}
+      date={planUi.journalDate ?? todayIsoDate()}
+      onClose={closeJournal}
+      onDateChange={openJournal}
+    />
   {/if}
 
   <Toast />

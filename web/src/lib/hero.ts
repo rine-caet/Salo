@@ -7,7 +7,6 @@ import type { RpgDeltaResult } from './types.ts';
 
 export const HEARTH_XP = 20;
 export const HEARTH_HP = 4;
-export const NOTE_MAX_CHARS = 280;
 export const RECAP_GLOW_FROM_MINUTE = 18 * 60;
 export const TAPESTRY_SIZE = 12;
 
@@ -59,20 +58,6 @@ export function weekStartIso(today: string): string {
 /** A boss kept on the device, if it is this week's; last week's boss is not shown in a new week. */
 export function bossForWeek(boss: BossStatusDto | undefined | null, today: string): BossStatusDto | null {
   return boss && boss.week_start === weekStartIso(today) ? boss : null;
-}
-
-// --- Note ---------------------------------------------------------------------------------
-
-/** Code points of the trimmed note: the server counts `chars()`, not UTF-16 units. */
-export function noteLength(raw: string): number {
-  return Array.from(raw.trim()).length;
-}
-
-/** Trim; blank clears the note (`null`); more than 280 code points is refused. */
-export function normalizeNote(raw: string): { note: string | null; tooLong: boolean } {
-  const note = raw.trim();
-  if (note === '') return { note: null, tooLong: false };
-  return { note, tooLong: noteLength(note) > NOTE_MAX_CHARS };
 }
 
 // --- Hearth -------------------------------------------------------------------------------

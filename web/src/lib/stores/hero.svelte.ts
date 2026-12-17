@@ -2,14 +2,12 @@ import { ApiError, api } from '../api';
 import { heroApi } from '../api/hero';
 import {
   HEARTH_XP,
-  NOTE_MAX_CHARS,
   addPending,
   bossForWeek,
   claimHearthOp,
   hearthOffered,
   hearthToast,
   loadUnlessDropped,
-  normalizeNote,
   overlayRecap,
   pendingAfterSync,
   refusedRecapChanges,
@@ -182,23 +180,6 @@ class HeroStore {
     void saveKvCache(recapKey(date), merged);
   }
 
-  /** Returns false (with a toast) when the note is over the limit. */
-  saveNote(date: string, raw: string): boolean {
-    const { note, tooLong } = normalizeNote(raw);
-    if (tooLong) {
-      salo.toast(`Notes can be at most ${NOTE_MAX_CHARS} characters`);
-      return false;
-    }
-    this.setPending(addPending(this.pending, date, { note }));
-    const cur = this.recaps[date];
-    if (cur) {
-      this.recaps[date] = { ...cur, note };
-      void saveKvCache(recapKey(date), this.recaps[date]);
-    }
-    void salo.commitMutation('save_recap_note', { date, note });
-    salo.toast('Note saved');
-    return true;
-  }
 
   claimHearth(date: string): void {
     const hero = salo.heroProfile;

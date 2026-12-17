@@ -1,7 +1,8 @@
 <script lang="ts">
   // The month grid inside the calendar's card: a Monday-first weekday row, one tile per day
-  // (number, workout and urgent dots, a done/total counter), then the legend.
+  // (number, workout, journal and urgent marks, a done/total counter), then the legend.
   import { dayCounter, monthGrid, tileLabel, workoutDot } from '../../lib/calendar';
+  import { journalStore } from '../../lib/stores/journal.svelte';
   import type { PlanMonthDay } from '../../lib/types/quests';
 
   let {
@@ -38,19 +39,22 @@
       {@const d = byDate.get(iso)}
       {@const dot = d ? workoutDot(d.workout_status) : null}
       {@const counter = d ? dayCounter(d) : null}
+      <!-- This device's saves first (they may not have synced), then the server's mark. -->
+      {@const journal = journalStore.hasEntry(iso) ?? d?.has_journal ?? false}
       <button
         type="button"
         class="tile"
         class:selected={iso === selected}
         aria-pressed={iso === selected}
         aria-current={iso === today ? 'date' : undefined}
-        aria-label={tileLabel(iso, d)}
+        aria-label={journal ? `${tileLabel(iso, d)}, journal entry` : tileLabel(iso, d)}
         onclick={() => onPick(iso)}
       >
         <span class="vis">
           <span class="num tabular" class:today={iso === today}>{Number(iso.slice(8, 10))}</span>
           <span class="dots" aria-hidden="true">
             {#if dot}<span class="dot {dot}"></span>{/if}
+            {#if journal}<span class="dot journal"></span>{/if}
             {#if d && d.urgent_count > 0}<span class="dot urgent"></span>{/if}
           </span>
         </span>
@@ -64,6 +68,7 @@
 
 <p class="legend">
   <span class="key"><span class="dot workout" aria-hidden="true"></span>Workout</span>
+  <span class="key"><span class="dot journal" aria-hidden="true"></span>Journal</span>
   <span class="key"><span class="dot urgent" aria-hidden="true"></span>Urgent</span>
   <span class="hint">Tap again to open the day</span>
 </p>
@@ -165,6 +170,12 @@
 
   .dot.workout-missed {
     box-shadow: inset 0 0 0 1.5px var(--teal);
+  }
+
+  /* A square, so it reads apart from the round workout and urgent dots. */
+  .dot.journal {
+    border-radius: 1px;
+    background: var(--amber-ink);
   }
 
   .dot.urgent {

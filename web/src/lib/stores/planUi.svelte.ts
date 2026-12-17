@@ -36,11 +36,14 @@ class PlanUiStore {
   viewYear = $state(yearOf(currentDay.value));
   viewMonth = $state(monthOf(currentDay.value));
   sheet = $state<QuestSheetTarget | null>(null);
+  /** The day the journal sheet shows, or null while it is closed. */
+  journalDate = $state<string | null>(null);
 
   /** Back to a fresh Plan tab: nothing of the last user's sheet, filters or calendar place. */
   reset(): void {
     const today = currentDay.value;
     this.sheet = null;
+    this.journalDate = null;
     this.filter = 'all';
     this.tagId = null;
     this.zoom = 'month';
@@ -88,4 +91,12 @@ export function openQuestSheet(t: QuestSheetTarget): void {
 
 export function closeQuestSheet(): void {
   planUi.sheet = null;
+}
+
+export function openJournal(date: string): void {
+  planUi.journalDate = date;
+}
+
+export function closeJournal(): void {
+  planUi.journalDate = null;
 }
