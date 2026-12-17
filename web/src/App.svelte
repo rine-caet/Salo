@@ -47,7 +47,10 @@
     const meta = document.querySelector('meta[name="theme-color"]');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const paint = () => {
-      meta?.setAttribute('content', lightFor(mode, minuteOfDay(new Date()))['--canvas']);
+      const canvas = lightFor(mode, minuteOfDay(new Date()))['--canvas'];
+      meta?.setAttribute('content', canvas);
+      // Android app: paint the status and gesture bar areas the same colour.
+      (window as { SaloSystemBars?: { setColor(c: string): void } }).SaloSystemBars?.setColor(canvas);
       timer = setTimeout(paint, 60_000 - (Date.now() % 60_000) + 50);
     };
     paint();
