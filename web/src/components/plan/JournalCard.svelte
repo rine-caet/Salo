@@ -1,8 +1,11 @@
 <script lang="ts">
   // The selected day's journal on the Plan calendar: the first lines and the word count, or an
   // invitation to write. Days after today show nothing (the journal is for today and earlier).
+  // A day the server marks but this device cannot read (offline) says so instead of inviting a
+  // new entry that would replace it.
   import { dayLabel } from '../../lib/calendar';
-  import { countWords } from '../../lib/journal';
+  import { countWords, trimJournal } from '../../lib/journal';
+  import { salo } from '../../lib/state.svelte';
   import { journalStore } from '../../lib/stores/journal.svelte';
   import { openJournal } from '../../lib/stores/planUi.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -10,16 +13,20 @@
 
   let { date, today }: { date: string; today: string } = $props();
 
+  // Reads on every day change (offline too: the device copy) and again on coming back online,
+  // so a day that could not be read fills in.
   $effect(() => {
+    void salo.online;
     if (date <= today) void journalStore.load(date).catch(() => {});
   });
 
   const text = $derived(journalStore.text(date));
   const words = $derived(countWords(text));
+  const view = $derived(journalStore.view(date));
 </script>
 
 {#if date <= today}
-  {#if text.trim() !== ''}
+  {#if view === 'card'}
     <button
       type="button"
       class="salo-card journal"
@@ -30,10 +37,15 @@
         <span class="name"><Icon name="journal" size={18} />Journal</span>
         <span class="words tabular">{words} {words === 1 ? 'word' : 'words'}</span>
       </span>
-      <span class="preview">{text.trim()}</span>
+      <span class="preview">{trimJournal(text)}</span>
       <span class="more">Read and edit ›</span>
     </button>
-  {:else}
+  {:else if view === 'locked'}
+    <div class="salo-card journal locked">
+      <span class="name"><Icon name="journal" size={18} />Journal</span>
+      <span class="words">Saved on the server · connect to read</span>
+    </div>
+  {:else if view === 'empty'}
     <div class="salo-card empty">
       <PixelEmpty
         art="journal"
@@ -67,7 +79,11 @@
     transition: transform var(--ease-snappy);
   }
 
-  .journal:active {
+  .journal.locked {
+    cursor: default;
+  }
+
+  .journal:not(.locked):active {
     transform: scale(0.99);
   }
 

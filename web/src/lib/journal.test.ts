@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { JournalEntryDto } from './types/journal.ts';
 import {
   JOURNAL_MAX_CHARS,
   JOURNAL_MAX_WORDS,
@@ -10,6 +11,8 @@ import {
   journalSaveState,
   journalStatus,
   journalStatusLine,
+  journalView,
+  loadEntry,
   nextValue,
   saveDecision,
   shouldRefill,
@@ -125,4 +128,74 @@ test('status_line_copy', () => {
     journalStatusLine('over', { kind: 'chars' }),
     'Not saved · too long — 10,000 characters at most',
   );
+});
+
+const dto = (body: string): JournalEntryDto => ({
+  date: '2026-12-14',
+  body,
+  word_count: countWords(body),
+  updated_at: body ? '2026-12-14T20:00:00Z' : null,
+});
+
+test('a_queued_save_loads_from_the_device_not_the_server', async () => {
+  // Written offline, app restarted, still offline (or the startup sync still running).
+  let fetched = 0;
+  const r = await loadEntry('2026-12-14', {
+    queued: async () => true,
+    fetch: async () => {
+      fetched += 1;
+      return dto('older server text');
+    },
+    cached: async () => dto('written offline'),
+  });
+  assert.equal(fetched, 0);
+  assert.equal(r.entry?.body, 'written offline');
+  assert.equal(r.failed, false);
+});
+
+test('online_takes_the_server_copy', async () => {
+  const r = await loadEntry('2026-12-14', {
+    queued: async () => false,
+    fetch: async () => dto('from the server'),
+    cached: async () => dto('stale'),
+  });
+  assert.equal(r.entry?.body, 'from the server');
+});
+
+test('offline_falls_back_to_the_device_copy', async () => {
+  const r = await loadEntry('2026-12-14', {
+    queued: async () => false,
+    fetch: async () => {
+      throw new Error('offline');
+    },
+    cached: async () => dto('kept'),
+  });
+  assert.equal(r.entry?.body, 'kept');
+  assert.equal(r.failed, false);
+});
+
+test('offline_with_no_copy_is_unknown_not_empty', async () => {
+  const r = await loadEntry('2026-12-14', {
+    queued: async () => false,
+    fetch: async () => {
+      throw new Error('offline');
+    },
+    cached: async () => undefined,
+  });
+  assert.equal(r.entry, undefined);
+  assert.equal(r.failed, true);
+});
+
+test('journal_view_never_invites_writing_over_an_unread_entry', () => {
+  const v = (o: Partial<Parameters<typeof journalView>[0]>) =>
+    journalView({ text: '', known: true, remoteMark: false, failed: false, ...o });
+  assert.equal(v({ text: 'A quiet walk.' }), 'card');
+  assert.equal(v({}), 'empty');
+  // Offline, the server marks the day but its text never reached this device.
+  assert.equal(v({ known: false, remoteMark: true, failed: true }), 'locked');
+  assert.equal(v({ known: false, remoteMark: true }), 'loading');
+  assert.equal(v({ known: false }), 'empty');
+  // Only the server's whitespace counts as empty (U+FEFF is a word there).
+  assert.equal(v({ text: '\ufeff' }), 'card');
+  assert.equal(v({ text: ' \u0085 ' }), 'empty');
 });

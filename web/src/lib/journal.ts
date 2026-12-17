@@ -100,3 +100,45 @@ export function journalStatusLine(state: JournalSaveState, over: JournalOver | n
   if (state === 'saving') return 'Saving…';
   return 'Saved';
 }
+
+export interface LoadDeps<E> {
+  /** A save of this device's waits for the day (queued, or still being written). */
+  queued: (date: string) => Promise<boolean>;
+  fetch: (date: string) => Promise<E>;
+  cached: (date: string) => Promise<E | undefined>;
+}
+
+/**
+ * The day's entry as this device should show it. While a save of ours is queued the server copy
+ * is older than ours, so the device copy (written by every save) is used and the server is not
+ * asked. Offline, the device copy; with none, the entry is unknown (`failed`), never empty.
+ */
+export async function loadEntry<E>(
+  date: string,
+  deps: LoadDeps<E>,
+): Promise<{ entry: E | undefined; failed: boolean }> {
+  const cached = () => deps.cached(date).catch(() => undefined);
+  if (await deps.queued(date)) return { entry: await cached(), failed: false };
+  try {
+    return { entry: await deps.fetch(date), failed: false };
+  } catch {
+    const entry = await cached();
+    return { entry, failed: entry === undefined };
+  }
+}
+
+/**
+ * What the selected day shows. A day the server marks but whose text this device could not read
+ * is `locked` (offline) or `loading`, never `empty`: an empty state there would invite writing
+ * over an entry the owner cannot see.
+ */
+export function journalView(s: {
+  text: string;
+  known: boolean;
+  remoteMark: boolean;
+  failed: boolean;
+}): 'card' | 'empty' | 'locked' | 'loading' {
+  if (trimJournal(s.text) !== '') return 'card';
+  if (s.known || !s.remoteMark) return 'empty';
+  return s.failed ? 'locked' : 'loading';
+}

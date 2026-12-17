@@ -25,6 +25,11 @@
 
   const cells = $derived(monthGrid(year, month));
   const byDate = $derived(new Map(days.map((d) => [d.date, d])));
+
+  // The day card must know a day is written even when its text cannot be read (offline).
+  $effect(() => {
+    journalStore.markRemote(days.filter((d) => d.has_journal).map((d) => d.date));
+  });
 </script>
 
 <div class="weekdays" aria-hidden="true">

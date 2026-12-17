@@ -14,6 +14,7 @@
     shouldRefill,
     trimJournal,
   } from '../../lib/journal';
+  import { salo } from '../../lib/state.svelte';
   import { journalStore } from '../../lib/stores/journal.svelte';
   import ModalSheet from '../ModalSheet.svelte';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
@@ -68,6 +69,16 @@
         baseline = incoming;
       }
     });
+  });
+
+  // An entry the server has but this device could not read stays read-only (writing would
+  // replace it); it is read again when the connection comes back.
+  const view = $derived(journalStore.view(date));
+  const unreadable = $derived(view === 'locked' || view === 'loading');
+  $effect(() => {
+    if (open && salo.online && untrack(() => journalStore.view(date)) === 'locked') {
+      void journalStore.load(date).catch(() => {});
+    }
   });
 
   // Leaving the app (switching away, locking the phone) saves first.
@@ -133,7 +144,12 @@
       class="salo-input entry"
       aria-label={`Journal entry for ${dayLabel(date)}`}
       aria-describedby={countId}
-      placeholder="How was the day?"
+      placeholder={view === 'locked'
+        ? 'Saved on the server · connect to read and edit'
+        : view === 'loading'
+          ? 'Loading…'
+          : 'How was the day?'}
+      disabled={unreadable}
       {value}
       onbeforeinput={onBeforeInput}
       oninput={onInput}

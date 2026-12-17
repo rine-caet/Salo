@@ -1,5 +1,13 @@
 import { journalApi } from '../api/journal';
-import { countWords, journalSaveState, journalStatus, saveDecision, trimJournal } from '../journal';
+import {
+  countWords,
+  journalSaveState,
+  journalStatus,
+  journalView,
+  loadEntry,
+  saveDecision,
+  trimJournal,
+} from '../journal';
 import type { JournalSaveState } from '../journal';
 import { getKvCache, hasQueuedKey, saveKvCache } from '../offline';
 import { salo } from '../state.svelte';
@@ -20,10 +28,16 @@ class JournalStore {
   /** Server copies, with this device's saves laid over them. */
   entries = $state<Record<string, JournalEntryDto>>({});
   drafts = $state<Record<string, string>>({});
+  /** Days the server's calendar marks as written (only ever set true; entries win once read). */
+  remoteMarks = $state<Record<string, true>>({});
+  /** Days whose entry could not be read: offline, with no copy on this device. */
+  failed = $state<Record<string, true>>({});
   private ready: Promise<void> | null = null;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   /** Bumped by every save, so a server read that started earlier cannot undo it. */
   private saves: Record<string, number> = {};
+  /** Saves still being written to the outbox, which `hasQueuedKey` cannot see yet. */
+  private enqueuing: Record<string, number> = {};
 
   constructor() {
     salo.onUserReset(() => this.reset());
@@ -34,7 +48,10 @@ class JournalStore {
     this.persistTimer = null;
     this.entries = {};
     this.drafts = {};
+    this.remoteMarks = {};
+    this.failed = {};
     this.saves = {};
+    this.enqueuing = {};
     this.ready = null;
   }
 
@@ -69,19 +86,42 @@ class JournalStore {
     return e ? e.body !== '' : undefined;
   }
 
-  /** The server copy, unless a save of this device's is still queued or happened meanwhile. */
+  /** What the selected day shows (see `journalView`). */
+  view(date: string): 'card' | 'empty' | 'locked' | 'loading' {
+    return journalView({
+      text: this.text(date),
+      known: this.entries[date] !== undefined,
+      remoteMark: this.remoteMarks[date] === true,
+      failed: this.failed[date] === true,
+    });
+  }
+
+  /** Remembers the server's calendar marks, so an unread entry is never shown as empty. */
+  markRemote(dates: readonly string[]): void {
+    for (const d of dates) if (this.remoteMarks[d] !== true) this.remoteMarks[d] = true;
+  }
+
+  /**
+   * The day's entry: the server copy, or this device's while one of its saves is queued (the
+   * device copy is newer, and it survives a restart). A save made meanwhile wins over the read.
+   */
   async load(date: string): Promise<void> {
     await this.init();
     const live = salo.captureSession();
     const seq = this.saves[date] ?? 0;
-    let entry: JournalEntryDto | undefined;
-    try {
-      if (await hasQueuedKey(replaceKey(date))) return;
-      entry = await journalApi.get(date);
-    } catch {
-      entry = await getKvCache<JournalEntryDto>(entryKey(date)).catch(() => undefined);
+    const { entry, failed } = await loadEntry<JournalEntryDto>(date, {
+      queued: async (d) =>
+        (this.enqueuing[d] ?? 0) > 0 || (await hasQueuedKey(replaceKey(d)).catch(() => false)),
+      fetch: (d) => journalApi.get(d),
+      cached: (d) => getKvCache<JournalEntryDto>(entryKey(d)),
+    });
+    if (!live() || (this.saves[date] ?? 0) !== seq) return;
+    if (failed) {
+      this.failed[date] = true;
+      return;
     }
-    if (!entry || !live() || (this.saves[date] ?? 0) !== seq) return;
+    delete this.failed[date];
+    if (!entry) return;
     this.entries[date] = entry;
     void saveKvCache(entryKey(date), entry);
   }
@@ -114,7 +154,12 @@ class JournalStore {
     };
     this.entries[date] = entry;
     void saveKvCache(entryKey(date), entry);
-    void salo.commitMutation('save_journal', { date, body }, { replaceKey: replaceKey(date) });
+    this.enqueuing[date] = (this.enqueuing[date] ?? 0) + 1;
+    void salo
+      .commitMutation('save_journal', { date, body }, { replaceKey: replaceKey(date) })
+      .finally(() => {
+        this.enqueuing[date] = (this.enqueuing[date] ?? 1) - 1;
+      });
     return 'saved';
   }
 
