@@ -1,4 +1,4 @@
-mod system;
+use salo_control::system;
 mod theme;
 
 use chrono::{Local, TimeZone};
