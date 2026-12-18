@@ -224,7 +224,7 @@
   }
 
   /* Keyboard focus, as the bar and the gates show it. */
-  .day,
+  .day:focus-visible,
   .text-btn:focus-visible {
     outline: 2px solid var(--sage-ink);
     outline-offset: 2px;

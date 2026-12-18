@@ -199,9 +199,9 @@
   }
 
   /* Keyboard focus, as the bar and the gates show it. */
-  .pressable,
-  .open,
-  .plus,
+  .pressable:focus-visible,
+  .open:focus-visible,
+  .plus:focus-visible,
   .text-btn:focus-visible {
     outline: 2px solid var(--sage-ink);
     outline-offset: 2px;
