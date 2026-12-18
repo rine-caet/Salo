@@ -250,3 +250,63 @@ async fn water_keeps_the_time_it_was_logged() {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
     }
 }
+
+/// Spec 8: migration 0008 on a copy of a 0.3.3 database fills the new preference columns of
+/// rows that already exist, and adds an empty water table.
+#[tokio::test]
+async fn migration_0008_upgrades_a_v033_database() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use sqlx::Row;
+    use std::str::FromStr;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let old = dir.path().join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for e in std::fs::read_dir(&src).unwrap() {
+        let name = e.unwrap().file_name().into_string().unwrap();
+        if name.as_str() < "0008" {
+            std::fs::copy(src.join(&name), old.join(&name)).unwrap();
+        }
+    }
+    let db_path = dir.path().join("v033.db");
+    {
+        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+            .unwrap()
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+        sqlx::migrate::Migrator::new(old.as_path())
+            .await
+            .unwrap()
+            .run(&pool)
+            .await
+            .unwrap();
+        let now = "2026-12-17T08:00:00+00:00";
+        for sql in [
+            format!("INSERT INTO users (id, username, password_hash, is_admin, created_at) VALUES ('u1','old','x',1,'{now}')"),
+            format!("INSERT INTO user_preferences (user_id, theme, updated_at) VALUES ('u1','meadow','{now}')"),
+        ] {
+            sqlx::query(&sql).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+    }
+
+    let pool = salo_server::db::init_db(&db_path).await.unwrap();
+    let row = sqlx::query(
+        "SELECT theme, water_goal_ml, glass_ml, home_layout, home_used FROM user_preferences WHERE user_id = 'u1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.get::<String, _>("theme"), "meadow");
+    assert_eq!(row.get::<i64, _>("water_goal_ml"), 2000);
+    assert_eq!(row.get::<i64, _>("glass_ml"), 250);
+    assert_eq!(row.get::<Option<String>, _>("home_layout"), None);
+    assert_eq!(row.get::<Option<String>, _>("home_used"), None);
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM water_entries")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
