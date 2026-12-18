@@ -135,7 +135,13 @@
   function setWaterMl(el: HTMLInputElement, field: 'water_goal_ml' | 'glass_ml') {
     const range = field === 'water_goal_ml' ? WATER_GOAL_RANGE : GLASS_RANGE;
     const current = salo.preferences[field];
-    const v = Number(el.value.trim());
+    const raw = el.value.trim();
+    // A blank field keeps what is saved, as the profile's number rows do.
+    if (raw === '') {
+      el.value = String(current);
+      return;
+    }
+    const v = Number(raw);
     if (!Number.isInteger(v) || v < range.min || v > range.max) {
       const what = field === 'water_goal_ml' ? 'Daily water goal' : 'Glass size';
       salo.toast(`${what} must be between ${range.min} and ${range.max} ml`);

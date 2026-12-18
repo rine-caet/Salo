@@ -13,10 +13,10 @@
   } from '../../lib/hero';
   import { heroStore } from '../../lib/stores/hero.svelte';
   import { todayIsoDate } from '../../lib/units';
+  import { litres } from '../../lib/water';
   import ModalSheet from '../ModalSheet.svelte';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
   import Icon from '../ui/Icon.svelte';
-  import { litres } from '../../lib/water';
 
   let { open, onClose }: { open: boolean; onClose: () => void } = $props();
 
@@ -144,7 +144,6 @@
     border-radius: var(--r-well);
     background: var(--well);
   }
-
 
   .tile-label {
     font-size: 11px;

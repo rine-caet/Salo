@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { coerceTab, migrateLegacyAppearance, navTabs, phaseLabel, restorePreferences } from './appearance.ts';
 
 test('nav_tabs', () => {
-  // Bottom bar: Train · Food · (+) · Plan · Profile. Nutrition-only swaps Plan and Profile for
-  // Settings, which otherwise opens from Profile.
-  assert.deepEqual(navTabs(false), ['workout', 'diet', 'plan', 'hero']);
-  assert.deepEqual(navTabs(true), ['workout', 'diet', 'settings']);
+  // Bottom bar: Home · Train · Food · Plan · Profile; (+) floats above it. Nutrition-only swaps
+  // Plan and Profile for Settings, which otherwise opens from Profile.
+  assert.deepEqual(navTabs(false), ['home', 'workout', 'diet', 'plan', 'hero']);
+  assert.deepEqual(navTabs(true), ['home', 'workout', 'diet', 'settings']);
 });
 
 test('legacy_theme', () => {
@@ -16,18 +16,19 @@ test('legacy_theme', () => {
 });
 
 test('coerce_tab', () => {
-  assert.equal(coerceTab('hero', true), 'diet');
+  assert.equal(coerceTab('hero', true), 'home');
   assert.equal(coerceTab('hero', false), 'hero');
-  assert.equal(coerceTab('recipes', false), 'diet');
-  assert.equal(coerceTab(null, false), 'diet');
+  assert.equal(coerceTab('home', true), 'home');
+  assert.equal(coerceTab('recipes', false), 'home');
+  assert.equal(coerceTab(null, false), 'home');
   // Settings is a page off Profile, still a place to come back to; Weight now lives in Food.
   assert.equal(coerceTab('settings', false), 'settings');
-  assert.equal(coerceTab('weight', false), 'diet');
+  assert.equal(coerceTab('weight', false), 'home');
 });
 
 test('nutrition_only_moves_off_hidden_tab', () => {
-  assert.equal(coerceTab('plan', true), 'diet');
-  assert.equal(coerceTab('hero', true), 'diet');
+  assert.equal(coerceTab('plan', true), 'home');
+  assert.equal(coerceTab('hero', true), 'home');
   assert.equal(coerceTab('settings', true), 'settings');
   assert.equal(coerceTab('plan', false), 'plan');
 });

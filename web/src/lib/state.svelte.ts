@@ -56,7 +56,6 @@ import type {
 import { todayIsoDate } from './units';
 
 const LS_PREFS = 'salo_prefs';
-const LS_TAB = 'salo_tab';
 // 0.1.x keys: the theme is read once into the preferences, then both are removed.
 const LS_LEGACY_THEME = 'salo_theme';
 const LS_LEGACY_APP_MODE = 'salo_app_mode';
@@ -99,7 +98,8 @@ class SaloStore {
       hasStorage ? localStorage.getItem(LS_LEGACY_THEME) : null,
     ),
   );
-  activeTab = $state<TabId>(coerceTab(hasStorage ? localStorage.getItem(LS_TAB) : null, false));
+  /** Every fresh start opens on Home; the last tab is not restored. */
+  activeTab = $state<TabId>('home');
 
   // Local-first canonical state for Quests, Hero, Tags & Progress
   heroProfile = $state<HeroProfileDto | null>(null);
@@ -136,12 +136,11 @@ class SaloStore {
 
   setTab(t: TabId) {
     this.activeTab = coerceTab(t, this.nutritionOnly);
-    localStorage.setItem(LS_TAB, this.activeTab);
   }
 
-  /** Nutrition-only hides Plan and Hero; leave them for Diet if one is open. */
+  /** Nutrition-only hides Plan and Hero; leave them for Home if one is open. */
   private keepTabVisible() {
-    if (coerceTab(this.activeTab, this.nutritionOnly) !== this.activeTab) this.setTab('diet');
+    if (coerceTab(this.activeTab, this.nutritionOnly) !== this.activeTab) this.setTab('home');
   }
 
   private setPreferencesLocal(next: PreferencesDto) {
@@ -1082,7 +1081,7 @@ class SaloStore {
     this.syncRejectedCount = 0;
     this.refusalsToReconcile = false;
     this.backoffMs = 5000;
-    this.setTab('diet');
+    this.setTab('home');
   }
 
   /**

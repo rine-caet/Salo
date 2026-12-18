@@ -4,14 +4,16 @@ import type { LightMode, Phase, Theme } from './light';
 import { DEFAULT_NEW_THEME, THEME_LIST } from './themes.ts';
 import type { PreferencesDto } from './types';
 
-export type TabId = 'workout' | 'diet' | 'weight' | 'plan' | 'hero' | 'settings';
+export type TabId = 'home' | 'workout' | 'diet' | 'weight' | 'plan' | 'hero' | 'settings';
 
 /**
- * The bottom bar's tabs, in order; the (+) tile sits in the middle and is not a tab. Settings
+ * The bottom bar's tabs, in order; the round (+) floats above the bar and is not a tab. Settings
  * opens from Profile, so nutrition-only (no Plan, no Profile) shows it in the bar instead.
  */
 export function navTabs(nutritionOnly: boolean): TabId[] {
-  return nutritionOnly ? ['workout', 'diet', 'settings'] : ['workout', 'diet', 'plan', 'hero'];
+  return nutritionOnly
+    ? ['home', 'workout', 'diet', 'settings']
+    : ['home', 'workout', 'diet', 'plan', 'hero'];
 }
 
 /** Maps a 0.1.x `salo_theme` value onto a theme: 'light' becomes Sandstone, anything else Walnut. */
@@ -22,7 +24,7 @@ export function migrateLegacyAppearance(legacyTheme: string | null): Theme {
 /** A saved tab id that is unknown or hidden in the current mode falls back to Diet. */
 export function coerceTab(saved: string | null, nutritionOnly: boolean): TabId {
   const found = [...navTabs(nutritionOnly), 'settings' as const].find((t) => t === saved);
-  return found ?? 'diet';
+  return found ?? 'home';
 }
 
 const PHASE_LABELS: Record<Phase, string> = {
