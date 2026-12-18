@@ -8,7 +8,7 @@ use crate::error::AppResult;
 use crate::AppState;
 
 /// Feature level of this server's API; clients compare it to know what is available.
-pub const API_LEVEL: u32 = 5;
+pub const API_LEVEL: u32 = 6;
 
 #[derive(Debug, Serialize)]
 pub struct HealthResponse {

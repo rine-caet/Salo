@@ -116,3 +116,118 @@ async fn preferences_defaults_and_update() {
     assert!(f["goal_weight_kg"].is_null());
     assert_eq!(f["theme"], "meadow"); // a new account's own row, not the admin's
 }
+
+async fn put_prefs(srv: &TestServer, token: &str, body: serde_json::Value) -> StatusCode {
+    srv.req(Method::PUT, "/api/v1/preferences", Some(token), Some(body))
+        .await
+        .0
+}
+
+#[tokio::test]
+async fn preferences_include_water_and_home_defaults() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    let g = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert_eq!(g["water_goal_ml"], 2000);
+    assert_eq!(g["glass_ml"], 250);
+    assert!(g["home_layout"].is_null());
+    assert_eq!(g["home_used"], json!([]));
+}
+
+#[tokio::test]
+async fn preferences_reject_out_of_range_water() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"water_goal_ml": 400})).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"glass_ml": 1001})).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"home_used": ["Not-An-Id"]})).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"water_goal_ml": 6000, "glass_ml": 50})).await,
+        StatusCode::OK
+    );
+    let g = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert_eq!(g["water_goal_ml"], 6000);
+    assert_eq!(g["glass_ml"], 50);
+}
+
+#[tokio::test]
+async fn home_used_is_additive() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"home_used": ["food"]})).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"home_used": ["water"]})).await,
+        StatusCode::OK
+    );
+    let g = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert_eq!(g["home_used"], json!(["food", "water"]));
+}
+
+#[tokio::test]
+async fn home_layout_round_trips_and_resets() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    let layout = json!([{"id": "food", "shown": true}, {"id": "water", "shown": false}]);
+    assert_eq!(
+        put_prefs(&srv, &token, json!({ "home_layout": layout })).await,
+        StatusCode::OK
+    );
+    let g = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert_eq!(g["home_layout"], layout);
+    // Other fields do not disturb the layout.
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"glass_ml": 300})).await,
+        StatusCode::OK
+    );
+    let g = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert_eq!(g["home_layout"], layout);
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"home_layout": null})).await,
+        StatusCode::OK
+    );
+    let g = srv
+        .json(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert!(g["home_layout"].is_null());
+}
+
+#[tokio::test]
+async fn bad_home_layout_text_reads_as_default() {
+    let srv = TestServer::new().await;
+    let (token, _) = srv.register_admin("rine", "supersecurepass").await;
+    srv.sql_exec("UPDATE user_preferences SET home_layout = 'not json', home_used = 'nope'")
+        .await;
+    let (st, g) = srv
+        .req(Method::GET, "/api/v1/preferences", Some(&token), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(g["home_layout"].is_null());
+    assert_eq!(g["home_used"], json!([]));
+    // A later save still works on top of the bad text.
+    assert_eq!(
+        put_prefs(&srv, &token, json!({"home_used": ["water"]})).await,
+        StatusCode::OK
+    );
+}
