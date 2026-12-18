@@ -13,6 +13,7 @@ import {
   newlySeen,
   withVisibleOrder,
   HOME_CARD_META,
+  cardLabel,
   questsToday,
   stripDayLabel,
   recapState,
@@ -222,4 +223,10 @@ test('every home card has a name and an icon', () => {
   assert.equal(HOME_CARD_META.boss.label, 'Weekly boss');
   assert.equal(HOME_CARD_META.water.icon, 'water');
   assert.equal(Object.keys(HOME_CARD_META).length, 7);
+});
+
+test('card label calls the boss card "Your hero" while it teaches', () => {
+  assert.equal(cardLabel('boss', []), 'Your hero');
+  assert.equal(cardLabel('boss', ['boss']), 'Weekly boss');
+  assert.equal(cardLabel('water', []), 'Water');
 });

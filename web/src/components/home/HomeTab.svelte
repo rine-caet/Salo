@@ -9,6 +9,7 @@
   import { isHearthClaimed } from '../../lib/hero';
   import {
     availableCards,
+    cardLabel,
     cardTeaches,
     greeting,
     HOME_CARD_META,
@@ -279,7 +280,7 @@
       teach: { line: 'Weigh in now and then for a trend.', action: 'Weigh in', onAction: openWeight },
     },
     boss: {
-      title: cardTeaches('boss', used) ? 'Your hero' : HOME_CARD_META.boss.label,
+      title: cardLabel('boss', used),
       icon: HOME_CARD_META.boss.icon,
       tone: 'terra',
       value: !boss ? '—' : boss.defeated_at ? 'Defeated' : `${fmt(boss.hp_remaining)} HP left`,

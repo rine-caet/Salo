@@ -2,8 +2,10 @@
   // Edit Home: which cards Home shows, and in what order. Every change saves at once (a queued
   // `put_preferences`); "Reset to default" saves no layout, so the default applies. Up next,
   // This week and the evening recap are fixed parts of Home and are not listed.
+  import { tick } from 'svelte';
   import {
     availableCards,
+    cardLabel,
     HOME_CARD_META,
     mergeLayout,
     moveCard,
@@ -19,7 +21,10 @@
 
   let { open, onClose }: { open: boolean; onClose: () => void } = $props();
 
+  const uid = $props.id();
   const saved = $derived(salo.preferences.home_layout ?? null);
+  const used = $derived(salo.preferences.home_used ?? []);
+  let listEl = $state<HTMLUListElement>();
   const layout = $derived(mergeLayout(saved, availableCards(salo.nutritionOnly)));
 
   function save(visible: HomeCardSetting[]) {
@@ -33,6 +38,12 @@
 
   function move(id: HomeCardId, dir: -1 | 1) {
     save(moveCard(layout, id, dir));
+    // A moved row can drop keyboard focus: keep it on the button, or its partner at an end.
+    void tick().then(() => {
+      const find = (d: number) => listEl?.querySelector<HTMLButtonElement>(`[data-move="${id}:${d}"]`);
+      const el = find(dir);
+      (el && !el.disabled ? el : find(-dir))?.focus();
+    });
   }
 
   function reset() {
@@ -42,24 +53,27 @@
 </script>
 
 <ModalSheet {open} title="Edit Home" {onClose}>
-  <ul class="rows">
+  <span class="salo-label" id="{uid}-cards">Cards</span>
+  <ul class="rows" aria-labelledby="{uid}-cards" bind:this={listEl}>
     {#each layout as c, i (c.id)}
-      {@const meta = HOME_CARD_META[c.id]}
+      {@const label = cardLabel(c.id, used)}
       <li class="row">
-        <span class="ico"><Icon name={meta.icon} size={20} /></span>
-        <span class="name">{meta.label}</span>
-        <Switch on={c.shown} label="Show {meta.label}" onToggle={() => toggle(c.id)} />
+        <span class="ico"><Icon name={HOME_CARD_META[c.id].icon} size={20} /></span>
+        <span class="name">{label}</span>
+        <Switch on={c.shown} label="Show {label}" onToggle={() => toggle(c.id)} />
         <div class="moves">
           <IconButton
             icon="chevron-right"
             upward
             label="Move up"
+            data-move="{c.id}:-1"
             disabled={i === 0}
             onclick={() => move(c.id, -1)}
           />
           <IconButton
             icon="chevron-down"
             label="Move down"
+            data-move="{c.id}:1"
             disabled={i === layout.length - 1}
             onclick={() => move(c.id, 1)}
           />

@@ -228,3 +228,8 @@ export function withVisibleOrder(
   let next = 0;
   return full.map((c) => (ids.has(c.id) ? { ...visible[next++] } : { ...c }));
 }
+
+/** A card's name: the boss card is "Your hero" until the hero has earned anything. */
+export function cardLabel(id: HomeCardId, used: readonly string[]): string {
+  return id === 'boss' && cardTeaches(id, used) ? 'Your hero' : HOME_CARD_META[id].label;
+}
