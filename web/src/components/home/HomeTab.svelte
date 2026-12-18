@@ -525,4 +525,11 @@
     font-weight: 800;
     cursor: pointer;
   }
+
+  /* Keyboard focus, as the bar and the gates show it. */
+  .text-btn,
+  .recap:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
+  }
 </style>

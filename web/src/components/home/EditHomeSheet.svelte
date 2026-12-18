@@ -53,38 +53,46 @@
 </script>
 
 <ModalSheet {open} title="Edit Home" {onClose}>
-  <span class="salo-label" id="{uid}-cards">Cards</span>
-  <ul class="rows" aria-labelledby="{uid}-cards" bind:this={listEl}>
-    {#each layout as c, i (c.id)}
-      {@const label = cardLabel(c.id, used)}
-      <li class="row">
-        <span class="ico"><Icon name={HOME_CARD_META[c.id].icon} size={20} /></span>
-        <span class="name">{label}</span>
-        <Switch on={c.shown} label="Show {label}" onToggle={() => toggle(c.id)} />
-        <div class="moves">
-          <IconButton
-            icon="chevron-right"
-            upward
-            label="Move up"
-            data-move="{c.id}:-1"
-            disabled={i === 0}
-            onclick={() => move(c.id, -1)}
-          />
-          <IconButton
-            icon="chevron-down"
-            label="Move down"
-            data-move="{c.id}:1"
-            disabled={i === layout.length - 1}
-            onclick={() => move(c.id, 1)}
-          />
-        </div>
-      </li>
-    {/each}
-  </ul>
-  <button type="button" class="salo-btn-secondary pill" onclick={reset}>Reset to default</button>
+  <div class="edit">
+    <span class="salo-label" id="{uid}-cards">Cards</span>
+    <ul class="rows" aria-labelledby="{uid}-cards" bind:this={listEl}>
+      {#each layout as c, i (c.id)}
+        {@const label = cardLabel(c.id, used)}
+        <li class="row">
+          <span class="ico"><Icon name={HOME_CARD_META[c.id].icon} size={20} /></span>
+          <span class="name">{label}</span>
+          <Switch on={c.shown} label="Show {label}" onToggle={() => toggle(c.id)} />
+          <div class="moves">
+            <IconButton
+              icon="chevron-right"
+              upward
+              label="Move up"
+              data-move="{c.id}:-1"
+              disabled={i === 0}
+              onclick={() => move(c.id, -1)}
+            />
+            <IconButton
+              icon="chevron-down"
+              label="Move down"
+              data-move="{c.id}:1"
+              disabled={i === layout.length - 1}
+              onclick={() => move(c.id, 1)}
+            />
+          </div>
+        </li>
+      {/each}
+    </ul>
+    <button type="button" class="salo-btn-secondary pill" onclick={reset}>Reset to default</button>
+  </div>
 </ModalSheet>
 
 <style>
+  .edit {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-3);
+  }
+
   .rows {
     margin: 0;
     padding: 0;
@@ -122,8 +130,8 @@
   }
 
   .pill {
+    align-self: flex-start;
     min-height: 44px;
-    margin-top: var(--s-3);
     padding: 0 var(--s-4);
     white-space: nowrap;
   }
