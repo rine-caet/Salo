@@ -2,6 +2,7 @@
   // The water sheet: today's total against the goal, three quick sizes, any other amount, and
   // today's entries with Remove. Rules and sizes live in lib/water.ts; writes go through the
   // water store and the outbox.
+  import { untrack } from 'svelte';
   import { currentDay } from '../../lib/currentDay.svelte';
   import { salo } from '../../lib/state.svelte';
   import { water } from '../../lib/stores/water.svelte';
@@ -31,8 +32,11 @@
   let other = $state<number | null>(null);
   const otherValid = $derived(other !== null && validEntryMl(other));
 
+  // Loads when the sheet opens or the day turns; the reply itself must not re-run this.
   $effect(() => {
-    if (open) void water.load(today);
+    if (!open) return;
+    const day = today;
+    untrack(() => void water.load(day));
   });
 
   function add(ml: number) {

@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { waterApi } from '../api/water';
 import { currentDay } from '../currentDay.svelte';
 import { getKvCache, hasQueuedOp, saveKvCache } from '../offline';
@@ -51,11 +52,15 @@ class WaterStore {
     return totalMl(this.days[date] ?? []);
   }
 
-  /** Shows this device's copy of the day first, then the server's. */
+  /**
+   * Shows this device's copy of the day first, then the server's. Nothing here is read
+   * reactively: an effect that calls `load` must not re-run when the reply lands, or it would
+   * fetch the day again and again.
+   */
   async load(date: string): Promise<void> {
     const live = salo.captureSession();
     const before = this.edits;
-    if (this.days[date] === undefined) {
+    if (untrack(() => this.days[date]) === undefined) {
       const cached = await getKvCache<WaterEntryDto[]>(dayKey(date)).catch(() => undefined);
       if (live() && this.edits === before && Array.isArray(cached)) this.log.setDay(date, cached);
     }
