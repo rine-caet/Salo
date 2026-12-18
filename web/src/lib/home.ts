@@ -10,6 +10,20 @@ export interface HomeCardSetting {
   shown: boolean;
 }
 
+/** Each card's name and `Icon` name, for Home and Edit Home. */
+export const HOME_CARD_META: Record<
+  HomeCardId,
+  { label: string; icon: 'water' | 'diet' | 'plan' | 'weight' | 'hero' | 'journal' | 'workout' }
+> = {
+  water: { label: 'Water', icon: 'water' },
+  food: { label: 'Food', icon: 'diet' },
+  quests: { label: 'Quests', icon: 'plan' },
+  weight: { label: 'Weight', icon: 'weight' },
+  boss: { label: 'Weekly boss', icon: 'hero' },
+  journal: { label: 'Journal', icon: 'journal' },
+  training: { label: 'Training', icon: 'workout' },
+};
+
 export const DEFAULT_LAYOUT: readonly HomeCardSetting[] = [
   { id: 'water', shown: true },
   { id: 'food', shown: true },
@@ -199,4 +213,18 @@ export function questsToday(day: { dailies: readonly DueQuest[]; todos: readonly
     due: all.length,
     open: all.filter((t) => !t.completed_on_date).map((t) => ({ id: t.id, title: t.title })),
   };
+}
+
+/**
+ * The whole saved layout after a change made to the cards this mode offers (`visible`): those
+ * take their new order and switches, and the cards it does not offer (nutrition-only drops
+ * three) keep their places for when the mode changes back.
+ */
+export function withVisibleOrder(
+  full: readonly HomeCardSetting[],
+  visible: readonly HomeCardSetting[],
+): HomeCardSetting[] {
+  const ids = new Set(visible.map((c) => c.id));
+  let next = 0;
+  return full.map((c) => (ids.has(c.id) ? { ...visible[next++] } : { ...c }));
 }

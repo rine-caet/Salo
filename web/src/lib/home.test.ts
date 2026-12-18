@@ -11,6 +11,8 @@ import {
   monthsFor,
   moveCard,
   newlySeen,
+  withVisibleOrder,
+  HOME_CARD_META,
   questsToday,
   stripDayLabel,
   recapState,
@@ -192,4 +194,32 @@ test('quests today counts dailies and to-dos and lists the open ones in order', 
     { id: 'd2', title: 'Walk' },
     { id: 't1', title: 'Call mum' },
   ]);
+});
+
+test('with visible order keeps the cards this mode does not offer in their places', () => {
+  const full = [
+    { id: 'water', shown: true },
+    { id: 'quests', shown: true },
+    { id: 'food', shown: true },
+    { id: 'boss', shown: false },
+    { id: 'weight', shown: true },
+  ] as const;
+  const visible = [
+    { id: 'food', shown: false },
+    { id: 'water', shown: true },
+    { id: 'weight', shown: true },
+  ] as const;
+  assert.deepEqual(withVisibleOrder(full, visible), [
+    { id: 'food', shown: false },
+    { id: 'quests', shown: true },
+    { id: 'water', shown: true },
+    { id: 'boss', shown: false },
+    { id: 'weight', shown: true },
+  ]);
+});
+
+test('every home card has a name and an icon', () => {
+  assert.equal(HOME_CARD_META.boss.label, 'Weekly boss');
+  assert.equal(HOME_CARD_META.water.icon, 'water');
+  assert.equal(Object.keys(HOME_CARD_META).length, 7);
 });

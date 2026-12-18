@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import AddSheet from './components/AddSheet.svelte';
   import AddButton from './components/ui/AddButton.svelte';
+  import EditHomeSheet from './components/home/EditHomeSheet.svelte';
   import HomeTab from './components/home/HomeTab.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import DietTab from './components/diet/DietTab.svelte';
@@ -117,7 +118,6 @@
   }
 
   let waterOpen = $state(false);
-  /** Task 11 puts the Edit Home sheet behind this. */
   let editHomeOpen = $state(false);
   /** The bar hides while typing; the round (+) hides with it. */
   let barHidden = $state(false);
@@ -251,6 +251,7 @@
     />
     <AddButton open={addSheetOpen} hidden={barHidden} onClick={() => (addSheetOpen = !addSheetOpen)} />
 
+    <EditHomeSheet open={editHomeOpen} onClose={() => (editHomeOpen = false)} />
     <AddSheet open={addSheetOpen} nutritionOnly={salo.nutritionOnly} onClose={() => (addSheetOpen = false)} onOpen={openAdd} />
     <FoodLogger open={foodModalOpen} date={salo.activeDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />
     <ExerciseModal open={exerciseModalOpen} onClose={() => (exerciseModalOpen = false)} />

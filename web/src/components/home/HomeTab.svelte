@@ -11,6 +11,7 @@
     availableCards,
     cardTeaches,
     greeting,
+    HOME_CARD_META,
     isDayOne,
     mergeLayout,
     newlySeen,
@@ -235,8 +236,8 @@
 
   const cards = $derived.by((): Record<HomeCardId, CardView> => ({
     water: {
-      title: 'Water',
-      icon: 'water',
+      title: HOME_CARD_META.water.label,
+      icon: HOME_CARD_META.water.icon,
       tone: 'teal',
       value: `${litres(waterMl)} / ${litres(prefs.water_goal_ml)} L`,
       sub: waterProgressText(waterMl, prefs.water_goal_ml, prefs.glass_ml),
@@ -244,8 +245,8 @@
       teach: { line: 'Count glasses towards a daily goal.', action: 'Add a glass', onAction: addGlass },
     },
     food: {
-      title: 'Food',
-      icon: 'diet',
+      title: HOME_CARD_META.food.label,
+      icon: HOME_CARD_META.food.icon,
       tone: 'sage',
       value: summary ? kcalLeftLabel(eaten, target) : '—',
       sub: summary ? `${fmt(eaten)} of ${fmt(target)} kcal eaten` : '',
@@ -256,8 +257,8 @@
       teach: { line: 'Log meals and see what is left today.', action: 'Log a meal', onAction: onLogFood },
     },
     quests: {
-      title: 'Quests',
-      icon: 'plan',
+      title: HOME_CARD_META.quests.label,
+      icon: HOME_CARD_META.quests.icon,
       tone: 'amber',
       value: todayQuests.due === 0 ? 'Nothing due' : `${todayQuests.done} of ${todayQuests.due} done`,
       sub: todayQuests.open[0] ? `${todayQuests.open[0].title} is next` : '',
@@ -269,8 +270,8 @@
       },
     },
     weight: {
-      title: 'Weight',
-      icon: 'weight',
+      title: HOME_CARD_META.weight.label,
+      icon: HOME_CARD_META.weight.icon,
       tone: 'sage',
       value: latestKg === null ? '—' : formatWeight(latestKg, imperial),
       sub: weekChangeText(weekChange),
@@ -278,8 +279,8 @@
       teach: { line: 'Weigh in now and then for a trend.', action: 'Weigh in', onAction: openWeight },
     },
     boss: {
-      title: cardTeaches('boss', used) ? 'Your hero' : 'Weekly boss',
-      icon: 'hero',
+      title: cardTeaches('boss', used) ? 'Your hero' : HOME_CARD_META.boss.label,
+      icon: HOME_CARD_META.boss.icon,
       tone: 'terra',
       value: !boss ? '—' : boss.defeated_at ? 'Defeated' : `${fmt(boss.hp_remaining)} HP left`,
       sub: boss?.name ?? '',
@@ -291,8 +292,8 @@
       },
     },
     journal: {
-      title: 'Journal',
-      icon: 'journal',
+      title: HOME_CARD_META.journal.label,
+      icon: HOME_CARD_META.journal.icon,
       tone: 'amber',
       value: journalWritten ? 'Written' : 'Not yet',
       sub: journalWritten ? '' : 'One line about today',
@@ -304,8 +305,8 @@
       },
     },
     training: {
-      title: 'Training',
-      icon: 'workout',
+      title: HOME_CARD_META.training.label,
+      icon: HOME_CARD_META.training.icon,
       tone: 'teal',
       value: workoutDay?.plan.kind === 'routine' ? (workoutDay.plan.routine_name ?? 'Workout') : 'Rest day',
       sub:

@@ -1,0 +1,116 @@
+<script lang="ts">
+  // Edit Home: which cards Home shows, and in what order. Every change saves at once (a queued
+  // `put_preferences`); "Reset to default" saves no layout, so the default applies. Up next,
+  // This week and the evening recap are fixed parts of Home and are not listed.
+  import {
+    availableCards,
+    HOME_CARD_META,
+    mergeLayout,
+    moveCard,
+    withVisibleOrder,
+    type HomeCardId,
+    type HomeCardSetting,
+  } from '../../lib/home';
+  import { salo } from '../../lib/state.svelte';
+  import ModalSheet from '../ModalSheet.svelte';
+  import Switch from '../settings/Switch.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import IconButton from '../workout/IconButton.svelte';
+
+  let { open, onClose }: { open: boolean; onClose: () => void } = $props();
+
+  const saved = $derived(salo.preferences.home_layout ?? null);
+  const layout = $derived(mergeLayout(saved, availableCards(salo.nutritionOnly)));
+
+  function save(visible: HomeCardSetting[]) {
+    const full = mergeLayout(saved, availableCards(false));
+    salo.savePreferences({ home_layout: withVisibleOrder(full, visible) });
+  }
+
+  function toggle(id: HomeCardId) {
+    save(layout.map((c) => (c.id === id ? { ...c, shown: !c.shown } : c)));
+  }
+
+  function move(id: HomeCardId, dir: -1 | 1) {
+    save(moveCard(layout, id, dir));
+  }
+
+  function reset() {
+    salo.savePreferences({ home_layout: null });
+    salo.toast('Home is back to the default');
+  }
+</script>
+
+<ModalSheet {open} title="Edit Home" {onClose}>
+  <ul class="rows">
+    {#each layout as c, i (c.id)}
+      {@const meta = HOME_CARD_META[c.id]}
+      <li class="row">
+        <span class="ico"><Icon name={meta.icon} size={20} /></span>
+        <span class="name">{meta.label}</span>
+        <Switch on={c.shown} label="Show {meta.label}" onToggle={() => toggle(c.id)} />
+        <div class="moves">
+          <IconButton
+            icon="chevron-right"
+            upward
+            label="Move up"
+            disabled={i === 0}
+            onclick={() => move(c.id, -1)}
+          />
+          <IconButton
+            icon="chevron-down"
+            label="Move down"
+            disabled={i === layout.length - 1}
+            onclick={() => move(c.id, 1)}
+          />
+        </div>
+      </li>
+    {/each}
+  </ul>
+  <button type="button" class="salo-btn-secondary pill" onclick={reset}>Reset to default</button>
+</ModalSheet>
+
+<style>
+  .rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    min-height: 56px;
+    padding: var(--s-2) var(--s-1);
+  }
+
+  .row + .row {
+    border-top: 1px solid var(--hair);
+  }
+
+  .ico {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--t-md);
+    font-weight: 700;
+  }
+
+  .moves {
+    display: flex;
+    gap: var(--s-2);
+  }
+
+  .pill {
+    min-height: 44px;
+    margin-top: var(--s-3);
+    padding: 0 var(--s-4);
+    white-space: nowrap;
+  }
+</style>
