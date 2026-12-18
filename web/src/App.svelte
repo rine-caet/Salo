@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import AddSheet from './components/AddSheet.svelte';
+  import HomeTab from './components/home/HomeTab.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import DietTab from './components/diet/DietTab.svelte';
   import FoodLogger from './components/diet/FoodLogger.svelte';
@@ -115,6 +116,8 @@
   }
 
   let waterOpen = $state(false);
+  /** Task 11 puts the Edit Home sheet behind this. */
+  let editHomeOpen = $state(false);
 
   /** The water sheet, from Home's Water card and the (+) sheet's Water tile. */
   function openWater() {
@@ -207,7 +210,16 @@
         </div>
       {/if}
 
-      {#if salo.activeTab === 'workout'}
+      {#if salo.activeTab === 'home'}
+        <HomeTab
+          onOpenWater={openWater}
+          onLogFood={() => {
+            focusToday();
+            openFoodPicker('lunch');
+          }}
+          onEditHome={() => (editHomeOpen = true)}
+        />
+      {:else if salo.activeTab === 'workout'}
         <WorkoutView />
       {:else if salo.activeTab === 'diet'}
         <DietTab onLogFood={openFoodPicker} />

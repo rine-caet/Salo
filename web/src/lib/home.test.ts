@@ -11,6 +11,8 @@ import {
   monthsFor,
   moveCard,
   newlySeen,
+  questsToday,
+  stripDayLabel,
   recapState,
   upNext,
   weekDays,
@@ -164,4 +166,30 @@ test('newly seen', () => {
   assert.equal(isDayOne(['food']), false);
   assert.equal(cardTeaches('water', ['food']), true);
   assert.equal(cardTeaches('food', ['food']), false);
+});
+
+test('strip day label names the day and its dots', () => {
+  assert.equal(
+    stripDayLabel('2026-12-18', { food: true, water: true, quest: false }, false),
+    'Friday 18, food logged, water goal met',
+  );
+  assert.equal(
+    stripDayLabel('2026-12-14', { food: false, water: false, quest: true }, true),
+    'Monday 14, today, quest done',
+  );
+  assert.equal(stripDayLabel('2026-12-20', { food: false, water: false, quest: false }, false), 'Sunday 20');
+});
+
+test('quests today counts dailies and to-dos and lists the open ones in order', () => {
+  const q = (id: string, title: string, done: boolean) => ({ id, title, completed_on_date: done });
+  const r = questsToday({
+    dailies: [q('d1', 'Stretch', true), q('d2', 'Walk', false)],
+    todos: [q('t1', 'Call mum', false)],
+  });
+  assert.equal(r.done, 1);
+  assert.equal(r.due, 3);
+  assert.deepEqual(r.open, [
+    { id: 'd2', title: 'Walk' },
+    { id: 't1', title: 'Call mum' },
+  ]);
 });

@@ -16,6 +16,7 @@
   } = $props();
 
   const LABELS: Partial<Record<TabId, string>> = {
+    home: 'Home',
     workout: 'Train',
     diet: 'Food',
     plan: 'Plan',
@@ -23,6 +24,7 @@
     settings: 'Settings',
   };
   const ICONS: Partial<Record<TabId, IconName>> = {
+    home: 'home',
     workout: 'workout',
     diet: 'diet',
     plan: 'plan',

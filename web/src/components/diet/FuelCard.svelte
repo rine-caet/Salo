@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Diet tab's one card: calories against the target on a 10-segment meter, and the three
   // macro tracks. Pressing it opens the day's details.
-  import { fuelMeter, macroTrack } from '../../lib/diet';
+  import { fuelMeter, kcalLeftLabel, macroTrack } from '../../lib/diet';
   import type { DiarySummaryDto } from '../../lib/types';
   import Icon from '../ui/Icon.svelte';
 
@@ -20,9 +20,7 @@
   const eaten = $derived(summary?.food_kcal ?? 0);
   const target = $derived(summary?.effective_goal_kcal ?? 0);
   const meter = $derived(fuelMeter(eaten, target));
-  const left = $derived(
-    eaten > target ? `${fmt(eaten - target)} over` : `${fmt(target - eaten)} left`,
-  );
+  const left = $derived(kcalLeftLabel(eaten, target));
   const exercise = $derived(
     summary?.include_exercise_in_budget ? Math.round(summary.exercise_kcal) : 0,
   );

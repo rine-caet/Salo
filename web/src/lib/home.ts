@@ -163,3 +163,40 @@ export function upNext(i: UpNextInput): UpNext {
   }
   return { kind: 'done' };
 }
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** What a screen reader says for a week-strip day: "Friday 18, today, food logged, water goal met". */
+export function stripDayLabel(
+  iso: string,
+  dots: { food: boolean; water: boolean; quest: boolean },
+  isToday: boolean,
+): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const parts = [`${DAY_NAMES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}`];
+  if (isToday) parts.push('today');
+  if (dots.food) parts.push('food logged');
+  if (dots.water) parts.push('water goal met');
+  if (dots.quest) parts.push('quest done');
+  return parts.join(', ');
+}
+
+interface DueQuest {
+  id: string;
+  title: string;
+  completed_on_date: boolean;
+}
+
+/** Today's dailies and to-dos (as `localDay` gives them): done of due, and the open ones in order. */
+export function questsToday(day: { dailies: readonly DueQuest[]; todos: readonly DueQuest[] }): {
+  done: number;
+  due: number;
+  open: { id: string; title: string }[];
+} {
+  const all = [...day.dailies, ...day.todos];
+  return {
+    done: all.filter((t) => t.completed_on_date).length,
+    due: all.length,
+    open: all.filter((t) => !t.completed_on_date).map((t) => ({ id: t.id, title: t.title })),
+  };
+}

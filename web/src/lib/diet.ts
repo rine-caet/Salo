@@ -36,6 +36,12 @@ const SAME_AMOUNT = 1e-9;
 // --- Fuel card ---------------------------------------------------------------------------
 
 /** The 10-segment meter: amber while filling, sage from 90% to 105% of the target, terra past it. */
+/** What is left of the day's calories, or how far over: "860 left", "250 over". */
+export function kcalLeftLabel(eaten: number, target: number): string {
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+  return eaten > target ? `${fmt(eaten - target)} over` : `${fmt(target - eaten)} left`;
+}
+
 export function fuelMeter(
   eatenKcal: number,
   targetKcal: number,

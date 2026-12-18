@@ -10,6 +10,7 @@ import {
   defaultMeal,
   entryMeta,
   fuelMeter,
+  kcalLeftLabel,
   initialEntryForm,
   isApproximate,
   macroTrack,
@@ -502,4 +503,11 @@ test('hand_edited_row_survives_unit_round_trip', () => {
     amount: amountForUnit(bowlAnchor, 'serv', inGrams.serving),
   };
   assert.deepEqual(buildEntryPatch(bowl, inServ), {});
+});
+
+test('kcal left label', () => {
+  assert.equal(kcalLeftLabel(1240, 2100), '860 left');
+  assert.equal(kcalLeftLabel(2350, 2100), '250 over');
+  assert.equal(kcalLeftLabel(2100, 2100), '0 left');
+  assert.equal(kcalLeftLabel(0, 12345.4), '12,345 left');
 });
