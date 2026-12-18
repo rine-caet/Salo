@@ -214,6 +214,10 @@ pub struct CalendarDaySummaryDto {
     pub level: Option<u8>,
     /// The day has a journal entry.
     pub has_journal: bool,
+    /// Live water logged that day, in millilitres.
+    pub water_ml: i64,
+    /// Live food entries logged that day.
+    pub food_entries: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -234,6 +238,8 @@ pub struct CalendarDayResponse {
     pub workout: WorkoutDayResponse,
     /// Same value the month view shows for this date.
     pub workout_status: Option<String>,
+    /// Live water logged that day, in millilitres.
+    pub water_ml: i64,
 }
 
 pub(crate) fn today_iso() -> String {
@@ -1779,11 +1785,19 @@ pub async fn get_calendar_month(
         .await?;
 
     let lookups = load_task_lookups(&state.pool, &user.user_id, None).await?;
-    let journal = crate::routes::journal::journal_dates(
+    let month_from = format!("{year:04}-{month:02}-01");
+    let month_to = format!("{year:04}-{month:02}-{total_days:02}");
+    let journal =
+        crate::routes::journal::journal_dates(&state.pool, &user.user_id, &month_from, &month_to)
+            .await?;
+    let water =
+        crate::routes::water::water_by_date(&state.pool, &user.user_id, &month_from, &month_to)
+            .await?;
+    let food = crate::routes::water::food_entries_by_date(
         &state.pool,
         &user.user_id,
-        &format!("{year:04}-{month:02}-01"),
-        &format!("{year:04}-{month:02}-{total_days:02}"),
+        &month_from,
+        &month_to,
     )
     .await?;
     // Built once per task: date-independent fields plus the history to test each day against.
@@ -1849,6 +1863,8 @@ pub async fn get_calendar_month(
         }
 
         let has_journal = journal.contains(&date);
+        let water_ml = water.get(&date).copied().unwrap_or(0);
+        let food_entries = food.get(&date).copied().unwrap_or(0);
         days.push(CalendarDaySummaryDto {
             date,
             todo_due_count,
@@ -1861,6 +1877,8 @@ pub async fn get_calendar_month(
             workout_status: facts[day as usize - 1].workout_status.clone(),
             level: facts[day as usize - 1].level,
             has_journal,
+            water_ml,
+            food_entries,
         });
     }
 
@@ -1923,6 +1941,7 @@ pub async fn get_calendar_day(
         &date,
         &today,
     );
+    let water_ml = crate::routes::water::day_total_ml(&state.pool, &user.user_id, &date).await?;
     Ok(Json(CalendarDayResponse {
         date,
         todos_due,
@@ -1931,6 +1950,7 @@ pub async fn get_calendar_day(
         habit_logs_count,
         workout,
         workout_status,
+        water_ml,
     }))
 }
 

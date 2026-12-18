@@ -52,6 +52,8 @@ pub struct RecapDto {
     pub xp_earned: i64,
     pub note: Option<String>,
     pub hearth_claimed: bool,
+    pub water_ml: i64,
+    pub water_goal_ml: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -209,6 +211,11 @@ async fn build_recap(
     .fetch_one(pool)
     .await?;
 
+    let water_ml = crate::routes::water::day_total_ml(pool, user_id, date).await?;
+    let water_goal_ml = crate::routes::preferences::get_preferences_internal(pool, user_id)
+        .await?
+        .water_goal_ml;
+
     Ok(RecapDto {
         date: date.to_string(),
         kcal,
@@ -219,6 +226,8 @@ async fn build_recap(
         xp_earned,
         note,
         hearth_claimed: hearth_claimed > 0,
+        water_ml,
+        water_goal_ml,
     })
 }
 

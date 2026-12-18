@@ -163,3 +163,59 @@ async fn export_includes_water_entries() {
     assert_eq!(rows[0]["date"], DATE);
     assert_eq!(rows[0]["ml"], 250);
 }
+
+async fn quick_food(srv: &TestServer, tok: &str, date: &str) {
+    srv.json(
+        Method::POST,
+        "/api/v1/diary/quick-add",
+        Some(tok),
+        Some(json!({"logged_date": date, "meal_slot": "lunch", "label": "Soup", "kcal": 300.0})),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn calendar_month_has_water_and_food_counts() {
+    let (srv, tok) = setup().await;
+    quick_food(&srv, &tok, "2026-12-03").await;
+    quick_food(&srv, &tok, "2026-12-03").await;
+    add(&srv, &tok, json!({"date": "2026-12-03", "ml": 250})).await;
+    add(&srv, &tok, json!({"date": "2026-12-03", "ml": 500})).await;
+    let (_, gone) = add(&srv, &tok, json!({"date": "2026-12-03", "ml": 900})).await;
+    let id = gone["entry"]["id"].as_str().unwrap();
+    srv.req(Method::DELETE, &format!("/api/v1/water/{id}"), Some(&tok), None)
+        .await;
+    let month = srv
+        .json(Method::GET, "/api/v1/calendar/2026/12", Some(&tok), None)
+        .await;
+    assert_eq!(month["days"][2]["food_entries"], 2);
+    assert_eq!(month["days"][2]["water_ml"], 750);
+    assert_eq!(month["days"][3]["food_entries"], 0);
+    assert_eq!(month["days"][3]["water_ml"], 0);
+}
+
+#[tokio::test]
+async fn calendar_day_has_water_total() {
+    let (srv, tok) = setup().await;
+    add(&srv, &tok, json!({"date": DATE, "ml": 400})).await;
+    let d = srv
+        .json(Method::GET, &format!("/api/v1/calendar/day/{DATE}"), Some(&tok), None)
+        .await;
+    assert_eq!(d["water_ml"], 400);
+}
+
+#[tokio::test]
+async fn recap_reports_water() {
+    let (srv, tok) = setup().await;
+    add(&srv, &tok, json!({"date": DATE, "ml": 600})).await;
+    let r = srv
+        .json(
+            Method::GET,
+            &format!("/api/v1/hero/recap/{DATE}?today={DATE}"),
+            Some(&tok),
+            None,
+        )
+        .await;
+    assert_eq!(r["water_ml"], 600);
+    assert_eq!(r["water_goal_ml"], 2000);
+}

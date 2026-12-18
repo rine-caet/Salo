@@ -1,6 +1,8 @@
 //! Drinking water: entries per local day, the day's total against the person's goal, and the
 //! once-a-day water-goal reward.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -125,6 +127,46 @@ pub(crate) async fn day_total_ml(pool: &SqlitePool, user_id: &str, date: &str) -
     .bind(date)
     .fetch_one(pool)
     .await?)
+}
+
+/// Live water totals per date from `from` to `to` (inclusive); days without water are absent.
+pub(crate) async fn water_by_date(
+    pool: &SqlitePool,
+    user_id: &str,
+    from: &str,
+    to: &str,
+) -> AppResult<HashMap<String, i64>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT entry_date, SUM(ml) FROM water_entries \
+         WHERE user_id = ? AND entry_date BETWEEN ? AND ? AND deleted_at IS NULL \
+         GROUP BY entry_date",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Live food entries per date from `from` to `to` (inclusive); days without food are absent.
+pub(crate) async fn food_entries_by_date(
+    pool: &SqlitePool,
+    user_id: &str,
+    from: &str,
+    to: &str,
+) -> AppResult<HashMap<String, i64>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT logged_date, COUNT(*) FROM diary_entries \
+         WHERE user_id = ? AND logged_date BETWEEN ? AND ? AND deleted_at IS NULL \
+         GROUP BY logged_date",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Stores one entry, idempotent on `client_uuid` (a repeat returns the stored entry, even a
