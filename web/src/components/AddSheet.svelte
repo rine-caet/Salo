@@ -34,10 +34,12 @@
 </ModalSheet>
 
 <style>
+  /* The bottom space keeps the last row clear of the round × that sits over the sheet. */
   .tiles {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--s-3);
+    padding-bottom: calc(var(--add-btn) + var(--s-2));
   }
 
   /* An odd last tile (nutrition-only: three tiles) spans both columns. */

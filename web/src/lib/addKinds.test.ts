@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { ADD_KIND_META, addKinds, shouldShowAddHint } from './addKinds.ts';
 
 test('add_kinds', () => {
-  assert.deepEqual(addKinds(false), ['food', 'quest', 'weight', 'workout', 'journal']);
+  assert.deepEqual(addKinds(false), ['food', 'water', 'quest', 'weight', 'workout', 'journal']);
   // Nutrition-only hides Plan, so the + sheet is the way into the journal there.
-  assert.deepEqual(addKinds(true), ['food', 'weight', 'workout', 'journal']);
+  assert.deepEqual(addKinds(true), ['food', 'water', 'weight', 'workout', 'journal']);
 });
 
 test('add_kinds_labels', () => {
@@ -13,6 +13,7 @@ test('add_kinds_labels', () => {
   assert.equal(ADD_KIND_META.quest.icon, 'plan');
   assert.deepEqual(ADD_KIND_META, {
     food: { label: 'Food', hint: 'Meal or snack', icon: 'diet' },
+    water: { label: 'Water', hint: 'Glass, cup or bottle', icon: 'water' },
     quest: { label: 'Quest', hint: 'Habit, daily or to-do', icon: 'plan' },
     weight: { label: 'Weight', hint: "Today's weigh-in", icon: 'weight' },
     workout: { label: 'Workout', hint: 'Session, cardio or rest', icon: 'workout' },

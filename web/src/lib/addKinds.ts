@@ -1,9 +1,9 @@
 // The (+) sheet's kinds, in order. Nutrition-only mode has no quests, but keeps the journal
 // (Plan is hidden there, so this tile is its way in).
 
-export type AddKind = 'food' | 'quest' | 'weight' | 'workout' | 'journal';
+export type AddKind = 'food' | 'water' | 'quest' | 'weight' | 'workout' | 'journal';
 
-const ALL_KINDS: readonly AddKind[] = ['food', 'quest', 'weight', 'workout', 'journal'];
+const ALL_KINDS: readonly AddKind[] = ['food', 'water', 'quest', 'weight', 'workout', 'journal'];
 
 export function addKinds(nutritionOnly: boolean): AddKind[] {
   return ALL_KINDS.filter((k) => !(nutritionOnly && k === 'quest'));
@@ -12,9 +12,10 @@ export function addKinds(nutritionOnly: boolean): AddKind[] {
 /** What each (+) tile shows. Icon names are `Icon` names. */
 export const ADD_KIND_META: Record<
   AddKind,
-  { label: string; hint: string; icon: 'diet' | 'plan' | 'weight' | 'workout' | 'journal' }
+  { label: string; hint: string; icon: 'diet' | 'water' | 'plan' | 'weight' | 'workout' | 'journal' }
 > = {
   food: { label: 'Food', hint: 'Meal or snack', icon: 'diet' },
+  water: { label: 'Water', hint: 'Glass, cup or bottle', icon: 'water' },
   quest: { label: 'Quest', hint: 'Habit, daily or to-do', icon: 'plan' },
   weight: { label: 'Weight', hint: "Today's weigh-in", icon: 'weight' },
   workout: { label: 'Workout', hint: 'Session, cardio or rest', icon: 'workout' },

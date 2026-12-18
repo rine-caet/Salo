@@ -109,6 +109,8 @@
   --ease-snappy: 100ms ease-out;
   --ease-cozy: 260ms cubic-bezier(0.22, 1, 0.36, 1);
   --nav-h: 64px;
+  /* The round (+) above the bar; main's bottom padding clears it. */
+  --add-btn: 60px;
 
   /* light variables: night defaults */
   --canvas: rgb(22, 18, 16);

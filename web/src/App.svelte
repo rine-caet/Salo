@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import AddSheet from './components/AddSheet.svelte';
+  import AddButton from './components/ui/AddButton.svelte';
   import HomeTab from './components/home/HomeTab.svelte';
   import AuthScreen from './components/AuthScreen.svelte';
   import DietTab from './components/diet/DietTab.svelte';
@@ -118,6 +119,8 @@
   let waterOpen = $state(false);
   /** Task 11 puts the Edit Home sheet behind this. */
   let editHomeOpen = $state(false);
+  /** The bar hides while typing; the round (+) hides with it. */
+  let barHidden = $state(false);
 
   /** The water sheet, from Home's Water card and the (+) sheet's Water tile. */
   function openWater() {
@@ -141,6 +144,7 @@
     else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
     else if (kind === 'weight') /* PLAN-4: weight quick log */ { dietSub.openWeight(); salo.setTab('diet'); }
     else if (kind === 'journal') openJournal(todayIsoDate());
+    else if (kind === 'water') openWater();
     else /* PLAN-5: workout actions */ logCardio();
   }
 
@@ -159,7 +163,7 @@
     } catch {
       /* private mode: skip the hint rather than repeat it */
     }
-    salo.toast('Tap + to log food, weight, quests or a workout.');
+    salo.toast('Tap + to log food, water, weight, quests or a workout.');
   });
 </script>
 
@@ -192,7 +196,7 @@
       ontouchmove={onTouchMove}
       ontouchend={onTouchEnd}
       ontouchcancel={onTouchEnd}
-      class="flex-1 overflow-y-auto overscroll-y-contain px-4 pb-8 pt-3"
+      class="flex-1 overflow-y-auto overscroll-y-contain px-4 pb-[calc(var(--add-btn)+var(--s-4)*2)] pt-3"
     >
       {#if pullDistance > 4 || salo.refreshing}
         <div
@@ -243,8 +247,9 @@
       active={salo.activeTab}
       nutritionOnly={salo.nutritionOnly}
       onSelect={(t) => salo.setTab(t)}
-      onAdd={() => (addSheetOpen = true)}
+      bind:hidden={barHidden}
     />
+    <AddButton open={addSheetOpen} hidden={barHidden} onClick={() => (addSheetOpen = !addSheetOpen)} />
 
     <AddSheet open={addSheetOpen} nutritionOnly={salo.nutritionOnly} onClose={() => (addSheetOpen = false)} onOpen={openAdd} />
     <FoodLogger open={foodModalOpen} date={salo.activeDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />

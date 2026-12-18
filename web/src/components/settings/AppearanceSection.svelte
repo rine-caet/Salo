@@ -78,13 +78,10 @@
     aria-hidden="true"
   >
     <div class="pv-nav" style="--cols: {previewTabs.length + 1}">
-      {#each previewTabs.slice(0, 3) as t (t)}
+      {#each previewTabs as t (t)}
         <span class="pv-cell" class:on={t === 'diet'}><Icon name={t} size={18} active={t === 'diet'} /></span>
       {/each}
       <span class="pv-plus"><Icon name="plus" size={12} /></span>
-      {#each previewTabs.slice(3) as t (t)}
-        <span class="pv-cell"><Icon name={t} size={18} /></span>
-      {/each}
     </div>
     <div class="pv-row">
       <div class="pv-text">
@@ -174,9 +171,11 @@
   .pv-plus {
     display: grid;
     place-items: center;
+    justify-self: end;
+    width: 24px;
     height: 24px;
     margin: 0 4px;
-    border-radius: 999px;
+    border-radius: 50%;
     background: var(--sage-btn);
     color: var(--on-sage);
   }

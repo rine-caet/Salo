@@ -7,12 +7,13 @@
     active,
     nutritionOnly,
     onSelect,
-    onAdd,
+    hidden = $bindable(false),
   }: {
     active: TabId;
     nutritionOnly: boolean;
     onSelect: (t: TabId) => void;
-    onAdd: () => void;
+    /** Out: true while the bar is hidden, so the round (+) hides with it. */
+    hidden?: boolean;
   } = $props();
 
   const LABELS: Partial<Record<TabId, string>> = {
@@ -32,17 +33,17 @@
     settings: 'gears',
   };
 
-  // Train, Food, (+), then Plan and Profile (or Settings in nutrition-only mode).
-  const cells = $derived.by(() => {
-    const tabs = navTabs(nutritionOnly);
-    return [...tabs.slice(0, 2), 'add' as const, ...tabs.slice(2)];
-  });
+  // Home, Train, Food, then Plan and Profile (or Settings in nutrition-only mode). The (+) is
+  // the round AddButton above the bar.
+  const cells = $derived(navTabs(nutritionOnly));
 
   // Hidden while the on-screen keyboard is open, so it never covers a field. Browsers shrink the
   // visual viewport; the Android WebView resizes the whole page, so a focused text field counts too.
   let keyboard = $state(false);
   let typing = $state(false);
-  const hidden = $derived(keyboard || typing);
+  $effect(() => {
+    hidden = keyboard || typing;
+  });
   $effect(() => {
     const vv = window.visualViewport;
     const update = () => {
@@ -62,23 +63,17 @@
 
 <nav class="plank" class:hidden aria-label="Primary" style="--cols: {cells.length}">
   {#each cells as cell (cell)}
-    {#if cell === 'add'}
-      <button type="button" class="add" aria-label="Add" title="Add" onclick={onAdd}>
-        <Icon name="plus" size={26} />
-      </button>
-    {:else}
-      <button
-        type="button"
-        class="cell"
-        class:on={active === cell}
-        aria-current={active === cell ? 'page' : undefined}
-        onclick={() => onSelect(cell)}
-      >
-        <Icon name={ICONS[cell] ?? 'plan'} size={22} active={active === cell} />
-        <span class="label">{LABELS[cell]}</span>
-        <span class="dot" aria-hidden="true"></span>
-      </button>
-    {/if}
+    <button
+      type="button"
+      class="cell"
+      class:on={active === cell}
+      aria-current={active === cell ? 'page' : undefined}
+      onclick={() => onSelect(cell)}
+    >
+      <Icon name={ICONS[cell] ?? 'plan'} size={22} active={active === cell} />
+      <span class="label">{LABELS[cell]}</span>
+      <span class="dot" aria-hidden="true"></span>
+    </button>
   {/each}
 </nav>
 
@@ -163,29 +158,11 @@
     background: var(--amber-ink);
   }
 
-  .cell:focus-visible,
-  .add:focus-visible {
+  .cell:focus-visible {
     outline: 2px solid var(--sage-ink);
     outline-offset: 2px;
   }
 
-  .add {
-    justify-self: center;
-    display: grid;
-    place-items: center;
-    width: 64px;
-    height: 48px;
-    padding: 0;
-    border: none;
-    border-radius: 14px;
-    background: var(--sage-btn);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--sage-btn) 70%, white);
-    color: var(--on-sage);
-    cursor: pointer;
-    transition: transform var(--ease-snappy);
-  }
-
-  .add:active,
   .cell:active {
     transform: scale(0.97);
   }
