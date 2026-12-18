@@ -11,6 +11,8 @@
   import HeroTab from './components/hero/HeroTab.svelte';
   import OnboardingWizard from './components/OnboardingWizard.svelte';
   import ServerConnectScreen from './components/ServerConnectScreen.svelte';
+  import Welcome from './components/Welcome.svelte';
+  import { authModeFor, welcomeVariant, type WelcomeChoice } from './lib/welcome';
   import ServerTooOld from './components/ServerTooOld.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import WorkoutView from './components/workout/WorkoutView.svelte';
@@ -118,6 +120,12 @@
   }
 
   let waterOpen = $state(false);
+
+  /** The welcome page's choice; back to the welcome page whenever nobody is signed in. */
+  let authChoice = $state<WelcomeChoice | null>(null);
+  $effect(() => {
+    if (!salo.user) authChoice = null;
+  });
   let editHomeOpen = $state(false);
   /** The bar hides while typing; the round (+) hides with it. */
   let barHidden = $state(false);
@@ -176,12 +184,16 @@
     <div class="grid flex-1 place-items-center text-sm text-[var(--muted)]">
       Loading Salo...
     </div>
+  {:else if salo.needsServerSetup && !salo.user && !authChoice}
+    <Welcome newServer={false} onChoose={(c) => (authChoice = c)} />
   {:else if salo.needsServerSetup}
-    <ServerConnectScreen />
+    <ServerConnectScreen onBack={salo.user ? undefined : () => (authChoice = null)} />
   {:else if salo.serverTooOld}
     <ServerTooOld />
-  {:else if !salo.user}
-    <AuthScreen />
+  {:else if !salo.user && !authChoice}
+    <Welcome newServer={welcomeVariant(salo.hasUsers) === 'new-server'} onChoose={(c) => (authChoice = c)} />
+  {:else if !salo.user && authChoice}
+    <AuthScreen initialMode={authModeFor(authChoice, salo.hasUsers)} onBack={() => (authChoice = null)} />
   {:else if !salo.profile}
     <OnboardingWizard />
   {:else}

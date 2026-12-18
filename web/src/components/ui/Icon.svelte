@@ -1,6 +1,7 @@
 <script lang="ts" module>
   export type IconName =
     | 'home'
+    | 'lock'
     | 'workout'
     | 'diet'
     | 'weight'
@@ -70,6 +71,9 @@
   {:else if name === 'journal'}
     <path class="df" d="M5 4.5h10.5a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z" />
     <path d="M5 16.5a3 3 0 0 1 3-3h10.5M9 8h6M9 10.5h4" />
+  {:else if name === 'lock'}
+    <rect class="df" x="5.5" y="10.5" width="13" height="9.5" rx="2" />
+    <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14.2v2.2" />
   {:else if name === 'home'}
     <path class="df" d="M5.5 10.2 12 4.8l6.5 5.4v8.3a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5Z" />
     <path d="M3.5 11.5 12 4.2l8.5 7.3M10 20v-4.5h4V20" />

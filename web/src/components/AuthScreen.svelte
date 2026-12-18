@@ -1,8 +1,24 @@
 <script lang="ts">
   import { api, getServerUrl, normalizeServerUrl, setServerUrl } from '../lib/api';
+  import { untrack } from 'svelte';
   import { salo } from '../lib/state.svelte';
 
-  let mode = $state<'login' | 'register'>(salo.hasUsers ? 'login' : 'register');
+  let {
+    initialMode,
+    onBack,
+  }: {
+    /** The welcome page's choice: Sign in opens login; Join and Set up open registration. */
+    initialMode: 'login' | 'register';
+    /** Back to the welcome page. */
+    onBack: () => void;
+  } = $props();
+
+  // Each welcome choice mounts this screen afresh, so its first mode is all that is needed.
+  let mode = $state<'login' | 'register'>(untrack(() => initialMode));
+  // A server with no accounts has nobody to sign in: its first account is made here.
+  $effect(() => {
+    if (!salo.hasUsers) mode = 'register';
+  });
   let username = $state('');
   let password = $state('');
   let inviteCode = $state('');
@@ -40,10 +56,15 @@
 
 <div class="entry">
   <div class="inner">
+    <button type="button" class="text-btn back" onclick={onBack}>Back</button>
     <header class="head">
-      <h1>Salo</h1>
+      <h1>{salo.hasUsers ? 'Salo' : 'Set up Salo'}</h1>
       <p class="sub">
-        {salo.hasUsers ? 'Sign in to your private diary' : 'Create your first admin account'}
+        {!salo.hasUsers
+          ? 'Create your first admin account'
+          : mode === 'register'
+            ? 'Join with your invite code'
+            : 'Sign in to your private diary'}
       </p>
     </header>
 
@@ -52,6 +73,18 @@
         <div class="error" role="alert">{error}</div>
       {/if}
 
+      {#if mode === 'register' && salo.hasUsers}
+        <div class="field">
+          <label class="salo-label" for="auth-invite">Invite code</label>
+          <input
+            id="auth-invite"
+            class="salo-input code"
+            bind:value={inviteCode}
+            required
+            placeholder="SALO-XXXX-XXXX"
+          />
+        </div>
+      {/if}
       <div class="field">
         <label class="salo-label" for="auth-user">Username</label>
         <input
@@ -79,18 +112,6 @@
         />
       </div>
 
-      {#if mode === 'register' && salo.hasUsers}
-        <div class="field">
-          <label class="salo-label" for="auth-invite">Invite code</label>
-          <input
-            id="auth-invite"
-            class="salo-input code"
-            bind:value={inviteCode}
-            required
-            placeholder="SALO-XXXX-XXXX"
-          />
-        </div>
-      {/if}
 
       <button type="submit" class="salo-btn-primary submit" disabled={busy}>
         {busy
@@ -251,6 +272,10 @@
   .switch {
     display: block;
     margin: 8px auto 0;
+  }
+
+  .back {
+    margin: 0 0 4px -8px;
   }
 
   .server {

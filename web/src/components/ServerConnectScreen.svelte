@@ -3,6 +3,9 @@
   import { ServerTooOldError } from '../lib/serverVersion';
   import { salo } from '../lib/state.svelte';
 
+  /** Back to the welcome page, when it led here. */
+  let { onBack }: { onBack?: () => void } = $props();
+
   let urlInput = $state(getServerUrl());
   let testing = $state(false);
   let error = $state<string | null>(null);
@@ -33,9 +36,12 @@
 
 <div class="entry">
   <div class="inner">
+    {#if onBack}
+      <button type="button" class="text-btn back" onclick={onBack}>Back</button>
+    {/if}
     <header class="head">
-      <h1>Connect to your Salo server</h1>
-      <p class="sub">Enter your laptop or home server address to sync your private diary.</p>
+      <h1>Your household's Salo address</h1>
+      <p class="sub">Ask the person who set it up.</p>
     </header>
 
     <form onsubmit={submit} class="salo-card form">
@@ -155,5 +161,25 @@
 
   .submit {
     width: 100%;
+  }
+
+  /* As AuthScreen's Back: a quiet text action with a 44px tall hit area. */
+  .text-btn {
+    min-height: 44px;
+    margin: 0 0 4px -8px;
+    padding: 0 8px;
+    border: none;
+    background: transparent;
+    color: var(--sage-ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .text-btn:focus-visible {
+    outline: 2px solid var(--sage-ink);
+    outline-offset: 2px;
+    border-radius: 999px;
   }
 </style>
