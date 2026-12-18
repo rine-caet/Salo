@@ -375,10 +375,30 @@ pub fn read_proc_rss(pid: u32) -> Option<u64> {
     None
 }
 
+/// Linux's id for the clock that stops while the machine sleeps.
+const CLOCK_MONOTONIC: i32 = 1;
+
+#[repr(C)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+extern "C" {
+    fn clock_gettime(clock_id: i32, tp: *mut Timespec) -> i32;
+}
+
+/// CLOCK_MONOTONIC in µs: the clock systemd's `ActiveEnterTimestampMonotonic` uses. Not
+/// `/proc/uptime`, which counts time asleep and made the running time too long after a suspend.
 fn read_monotonic_uptime_us() -> Option<u64> {
-    let raw = fs::read_to_string("/proc/uptime").ok()?;
-    let secs = raw.split_whitespace().next()?.parse::<f64>().ok()?;
-    Some((secs * 1_000_000.0) as u64)
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid, writable timespec for the call's duration.
+    if unsafe { clock_gettime(CLOCK_MONOTONIC, &mut ts) } != 0 {
+        return None;
+    }
+    let secs = u64::try_from(ts.tv_sec).ok()?;
+    let nanos = u64::try_from(ts.tv_nsec).ok()?;
+    Some(secs * 1_000_000 + nanos / 1_000)
 }
 
 /// The API level this build of salo-control expects from the server.
@@ -1145,6 +1165,36 @@ pub fn format_duration(secs: u64) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[repr(C)]
+    struct TestTimespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+
+    extern "C" {
+        #[link_name = "clock_gettime"]
+        fn test_clock_gettime(clock_id: i32, tp: *mut TestTimespec) -> i32;
+    }
+
+    fn monotonic_us_direct() -> u64 {
+        let mut ts = TestTimespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `ts` is a valid, writable timespec; CLOCK_MONOTONIC is 1 on Linux.
+        assert_eq!(unsafe { test_clock_gettime(1, &mut ts) }, 0);
+        ts.tv_sec as u64 * 1_000_000 + ts.tv_nsec as u64 / 1_000
+    }
+
+    #[test]
+    fn monotonic_uptime_matches_clock_monotonic() {
+        // systemd's ActiveEnterTimestampMonotonic is CLOCK_MONOTONIC, which stops during sleep.
+        let before = monotonic_us_direct();
+        let value = read_monotonic_uptime_us().expect("clock readable");
+        let after = monotonic_us_direct();
+        assert!(
+            before <= value && value <= after,
+            "{before} <= {value} <= {after}"
+        );
+    }
 
     #[test]
     fn tailscaled_check_looks_for_its_socket() {
