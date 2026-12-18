@@ -18,8 +18,13 @@ test('too_old', () => {
   assert.equal(isServerTooOld({ api_level: 3 }), true);
   // 0.3.1 servers refuse the six new theme names, which drops the whole preferences op.
   assert.equal(isServerTooOld({ api_level: 4 }), true);
-  assert.equal(isServerTooOld({ api_level: 5 }), false);
-  assert.equal(REQUIRED_API_LEVEL, 5);
+  assert.equal(REQUIRED_API_LEVEL, 6);
+});
+
+test('level 5 server is too old', () => {
+  // 0.3.3 servers refuse add_water and drop the new preference fields.
+  assert.equal(isServerTooOld({ api_level: 5 }), true);
+  assert.equal(isServerTooOld({ api_level: 6 }), false);
 });
 
 test('message_exact', () => {

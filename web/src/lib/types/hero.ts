@@ -33,6 +33,8 @@ export interface RecapDto {
   xp_earned: number;
   note: string | null;
   hearth_claimed: boolean;
+  water_ml: number;
+  water_goal_ml: number;
 }
 
 /** Local recap changes still waiting in the sync queue; they win over server reads. */

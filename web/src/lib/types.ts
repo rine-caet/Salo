@@ -42,6 +42,13 @@ export interface PreferencesDto {
   window_light: boolean;
   default_rest_sec: number;
   goal_weight_kg: number | null;
+  water_goal_ml: number;
+  /** The size of one glass, in ml. */
+  glass_ml: number;
+  /** Home's cards in the chosen order; null is the default layout. */
+  home_layout: { id: string; shown: boolean }[] | null;
+  /** Areas the person has used; Home stops teaching them. Only ever grows. */
+  home_used: string[];
   updated_at: string;
 }
 

@@ -61,6 +61,8 @@ export type SyncOpType =
   | 'toggle_task'
   | 'save_recap_note'
   | 'save_journal'
+  | 'add_water'
+  | 'delete_water'
   | 'claim_hearth'
   | 'update_tapestry'
   | 'update_hero_avatar'

@@ -72,6 +72,8 @@ function day(date: string, over: Partial<PlanMonthDay> = {}): PlanMonthDay {
     workout_status: null,
     level: null,
     has_journal: false,
+    water_ml: 0,
+    food_entries: 0,
     ...over,
   };
 }
@@ -371,6 +373,7 @@ function dayResponse(
     todos_due: [],
     dailies_due: [],
     undated_todos: [],
+    water_ml: 0,
     habit_logs_count: 0,
     workout: {
       plan: {

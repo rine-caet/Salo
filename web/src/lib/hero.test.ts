@@ -43,6 +43,8 @@ function recap(over: Partial<RecapDto> = {}): RecapDto {
     kcal: 1800,
     target_kcal: 2100,
     workout_status: 'done',
+    water_ml: 0,
+    water_goal_ml: 2000,
     quests_completed: 3,
     boss_damage: 12,
     xp_earned: 30,

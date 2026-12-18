@@ -53,8 +53,25 @@ export const DEFAULT_PREFERENCES: Readonly<PreferencesDto> = {
   window_light: true,
   default_rest_sec: 90,
   goal_weight_kg: null,
+  water_goal_ml: 2000,
+  glass_ml: 250,
+  home_layout: null,
+  home_used: [],
   updated_at: '1970-01-01T00:00:00+00:00',
 };
+
+const HOME_ID = /^[a-z_]{1,24}$/;
+const isHomeId = (v: unknown): v is string => typeof v === 'string' && HOME_ID.test(v);
+const wholeIn = (v: unknown, min: number, max: number): v is number =>
+  Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+
+/** A saved layout, keeping only well-formed cards; anything but a list is the default (null). */
+function restoreLayout(v: unknown): PreferencesDto['home_layout'] {
+  if (!Array.isArray(v)) return null;
+  return v
+    .filter((c) => typeof c === 'object' && c !== null && isHomeId(c.id) && typeof c.shown === 'boolean')
+    .map((c) => ({ id: c.id as string, shown: c.shown as boolean }));
+}
 
 /**
  * The preferences to start with: the device's saved copy (`salo_prefs`), field by field, or
@@ -82,6 +99,10 @@ export function restorePreferences(saved: string | null, legacyTheme: string | n
     window_light: typeof r.window_light === 'boolean' ? r.window_light : d.window_light,
     default_rest_sec: Number.isFinite(r.default_rest_sec) ? (r.default_rest_sec as number) : d.default_rest_sec,
     goal_weight_kg: Number.isFinite(r.goal_weight_kg) ? (r.goal_weight_kg as number) : d.goal_weight_kg,
+    water_goal_ml: wholeIn(r.water_goal_ml, 500, 6000) ? r.water_goal_ml : d.water_goal_ml,
+    glass_ml: wholeIn(r.glass_ml, 50, 1000) ? r.glass_ml : d.glass_ml,
+    home_layout: restoreLayout(r.home_layout),
+    home_used: Array.isArray(r.home_used) ? r.home_used.filter(isHomeId) : [],
     updated_at: typeof r.updated_at === 'string' ? r.updated_at : d.updated_at,
   };
 }

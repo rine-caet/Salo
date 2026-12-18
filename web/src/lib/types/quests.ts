@@ -31,6 +31,10 @@ export interface PlanMonthDay extends CalendarDaySummaryDto {
   level: number | null;
   /** The day has a journal entry (server copy; `journalStore.hasEntry` overlays local saves). */
   has_journal: boolean;
+  /** Live water that day, in ml (0 in a month built on this device). */
+  water_ml: number;
+  /** Live food entries that day (0 in a month built on this device). */
+  food_entries: number;
 }
 
 export interface PlanMonthResponse {
@@ -43,6 +47,8 @@ export interface PlanMonthResponse {
 export interface PlanDayResponse extends CalendarDayResponse {
   workout: CalendarWorkoutDto;
   workout_status: WorkoutStatus | null;
+  /** Live water that day, in ml. */
+  water_ml: number;
 }
 
 export interface PlanYearResponse {

@@ -39,6 +39,10 @@ test('stored_preferences', () => {
     window_light: true,
     default_rest_sec: 90,
     goal_weight_kg: null,
+    water_goal_ml: 2000,
+    glass_ml: 250,
+    home_layout: null,
+    home_used: [],
     updated_at: '1970-01-01T00:00:00+00:00',
   };
   // Fresh install, and a 0.1.x device on its first start after the update.
@@ -76,4 +80,35 @@ test('phase_labels', () => {
   assert.equal(phaseLabel('midday'), 'Midday 11:00–13:59');
   assert.equal(phaseLabel('golden'), 'Golden hour 17:30–18:59');
   assert.equal(phaseLabel('night'), 'Night 21:00–04:59');
+});
+
+test('restore keeps water and Home fields and drops bad ones', () => {
+  const good = restorePreferences(
+    JSON.stringify({
+      water_goal_ml: 2500,
+      glass_ml: 300,
+      home_layout: [{ id: 'food', shown: true }, { id: 'water', shown: false }],
+      home_used: ['food'],
+    }),
+    null,
+  );
+  assert.equal(good.water_goal_ml, 2500);
+  assert.equal(good.glass_ml, 300);
+  assert.deepEqual(good.home_layout, [{ id: 'food', shown: true }, { id: 'water', shown: false }]);
+  assert.deepEqual(good.home_used, ['food']);
+
+  const bad = restorePreferences(
+    JSON.stringify({
+      water_goal_ml: 'lots',
+      glass_ml: 9999,
+      home_layout: [{ id: 3 }, { id: 'quests', shown: 'yes' }, { id: 'boss', shown: true }],
+      home_used: ['food', 7],
+    }),
+    null,
+  );
+  assert.equal(bad.water_goal_ml, 2000);
+  assert.equal(bad.glass_ml, 250);
+  assert.deepEqual(bad.home_layout, [{ id: 'boss', shown: true }]);
+  assert.deepEqual(bad.home_used, ['food']);
+  assert.equal(restorePreferences(JSON.stringify({ home_layout: 'x' }), null).home_layout, null);
 });

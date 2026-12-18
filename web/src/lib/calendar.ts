@@ -90,6 +90,9 @@ export function localMonth(
       level: date <= today ? consistencyLevel(dailyDue, dailyDone) : null,
       // Local quests know nothing of the journal; `journalStore.hasEntry` marks it.
       has_journal: false,
+      // Nor of water and food: the water store and the diet store know today's.
+      water_ml: 0,
+      food_entries: 0,
     };
   });
 }
