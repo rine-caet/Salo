@@ -13,7 +13,6 @@
     class="add"
     class:open
     aria-label={open ? 'Close' : 'Add'}
-    aria-expanded={open}
     onclick={onClick}
   >
     <span class="glyph" aria-hidden="true">
@@ -23,10 +22,11 @@
 {/if}
 
 <style>
+  /* Placed in the shell (the app's frame, which pads by the safe area), above the bar. */
   .add {
-    position: fixed;
+    position: absolute;
     right: var(--s-4);
-    bottom: calc(var(--nav-h) + var(--s-4));
+    bottom: calc(var(--nav-h) + var(--s-4) + env(safe-area-inset-bottom, 0px));
     z-index: 30;
     display: grid;
     place-items: center;
@@ -42,15 +42,24 @@
     transition: transform var(--ease-snappy);
   }
 
-  /* Over the (+) sheet, which covers the bar: above its backdrop, below the toast. */
+  /* Over the (+) sheet, which covers the bar and sits at the foot of the window, 430px at
+     most: above its backdrop, below the toast. */
   .add.open {
-    bottom: var(--s-5);
+    position: fixed;
+    right: calc(max(0px, (100% - 430px) / 2) + var(--s-4));
+    bottom: calc(var(--s-5) + env(safe-area-inset-bottom, 0px));
     z-index: 55;
   }
 
+  /* Wide screens: the bar is phone-width and centred in the frame; the sheet is a centred
+     dialog with its own Close, so the × steps aside. */
   @media (min-width: 900px) {
     .add {
       right: calc((100% - 480px) / 2 + var(--s-4));
+    }
+
+    .add.open {
+      display: none;
     }
   }
 
