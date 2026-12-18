@@ -4,6 +4,7 @@ import {
   BOTTLE_ML,
   CUP_ML,
   createWaterLog,
+  entryTime,
   glassesToGo,
   litres,
   MAX_ENTRY_ML,
@@ -114,4 +115,37 @@ test('a server copy replaces the day', () => {
   ]);
   assert.equal(log.totalFor('2026-12-18'), 650);
   assert.deepEqual(log.entriesFor('2026-12-18').map((e) => e.id), ['s2', 's1']);
+});
+
+test('a hidden entry is left out until undone or removed', () => {
+  const { log, ops } = fakeLog();
+  const day = '2026-12-18';
+  const a = log.add(250, day);
+  log.add(500, day);
+  log.hide(a, day);
+  assert.equal(log.totalFor(day), 500);
+  assert.equal(log.entriesFor(day).length, 1);
+  log.unhide(a, day);
+  assert.equal(log.totalFor(day), 750);
+  log.hide(a, day);
+  log.remove(a, day);
+  assert.equal(log.totalFor(day), 500);
+  assert.deepEqual(ops.map((o) => o.op), ['add_water', 'add_water', 'delete_water']);
+});
+
+test('a hidden entry stays hidden when the server copy arrives', () => {
+  const { log } = fakeLog();
+  const day = '2026-12-18';
+  const a = log.add(250, day);
+  log.hide(a, day);
+  log.setDay(day, [{ id: 's1', client_uuid: a, date: day, ml: 250, created_at: '2026-12-18T08:00:00Z' }]);
+  assert.equal(log.totalFor(day), 0);
+  log.unhide('s1', day);
+  assert.equal(log.totalFor(day), 250);
+});
+
+test('entry time is the local clock', () => {
+  assert.equal(entryTime(new Date(2026, 11, 18, 8, 5).toISOString()), '08:05');
+  assert.equal(entryTime(new Date(2026, 11, 18, 21, 40).toISOString()), '21:40');
+  assert.equal(entryTime('not a time'), '');
 });

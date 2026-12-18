@@ -5,6 +5,7 @@
     | 'weight'
     | 'plan'
     | 'journal'
+    | 'water'
     | 'hero'
     | 'profile'
     | 'gears'
@@ -68,6 +69,9 @@
   {:else if name === 'journal'}
     <path class="df" d="M5 4.5h10.5a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z" />
     <path d="M5 16.5a3 3 0 0 1 3-3h10.5M9 8h6M9 10.5h4" />
+  {:else if name === 'water'}
+    <path class="df" d="M12 3.5c3.2 3.8 6 7.3 6 10.6a6 6 0 0 1-12 0c0-3.3 2.8-6.8 6-10.6Z" />
+    <path d="M9.4 14.6a2.6 2.6 0 0 0 2.6 2.6" />
   {:else if name === 'profile'}
     <circle class="df" cx="12" cy="8.5" r="4" />
     <path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6" />

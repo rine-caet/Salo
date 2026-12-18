@@ -34,6 +34,13 @@ export function validEntryMl(n: number): boolean {
   return Number.isInteger(n) && n >= 1 && n <= MAX_ENTRY_ML;
 }
 
+/** The local clock time an entry was logged, as HH:MM; '' when the time cannot be read. */
+export function entryTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export type WaterOp = 'add_water' | 'delete_water';
 
 export interface WaterLogDeps {
@@ -45,6 +52,7 @@ export interface WaterLogDeps {
 }
 
 export interface WaterLog {
+  /** Each day's entries, oldest first, without hidden ones. */
   readonly days: Record<string, WaterEntryDto[]>;
   /** Newest first. */
   entriesFor(date: string): WaterEntryDto[];
@@ -53,6 +61,9 @@ export interface WaterLog {
   add(ml: number, date: string): string;
   /** Hides the entry now and queues the delete. Unknown ids change nothing. */
   remove(idOrUuid: string, date: string): void;
+  /** Leaves the entry out of the day while its delete waits for the Undo window. */
+  hide(idOrUuid: string, date: string): void;
+  unhide(idOrUuid: string, date: string): void;
   /** Replaces the day with a server or cached copy. */
   setDay(date: string, entries: readonly WaterEntryDto[]): void;
   reset(): void;
@@ -64,16 +75,28 @@ export function createWaterLog(deps: WaterLogDeps): WaterLog {
   const newId = deps.newId ?? (() => crypto.randomUUID());
   const now = deps.now ?? (() => new Date().toISOString());
   let days: Record<string, WaterEntryDto[]> = {};
+  /** Ids and client ids, so an entry stays hidden when the server copy replaces the local one. */
+  let hidden = new Set<string>();
+  const keys = (e: WaterEntryDto) => (e.client_uuid ? [e.id, e.client_uuid] : [e.id]);
+  const isHidden = (e: WaterEntryDto) => keys(e).some((k) => hidden.has(k));
+  let visible: Record<string, WaterEntryDto[]> = {};
+  const emit = () => {
+    visible = Object.fromEntries(
+      Object.entries(days).map(([d, list]) => [d, list.filter((e) => !isHidden(e))]),
+    );
+    deps.onChange?.(visible);
+  };
   const commit = (date: string, entries: WaterEntryDto[]) => {
     days = { ...days, [date]: entries };
-    deps.onChange?.(days);
+    emit();
   };
+  const find = (idOrUuid: string, date: string) => (days[date] ?? []).find((e) => matches(e, idOrUuid));
   return {
     get days() {
-      return days;
+      return visible;
     },
-    entriesFor: (date) => [...(days[date] ?? [])].reverse(),
-    totalFor: (date) => totalMl(days[date] ?? []),
+    entriesFor: (date) => [...(visible[date] ?? [])].reverse(),
+    totalFor: (date) => totalMl(visible[date] ?? []),
     add(ml, date) {
       if (!validEntryMl(ml)) throw new RangeError(`water entry must be 1 to ${MAX_ENTRY_ML} ml`);
       const id = newId();
@@ -82,11 +105,23 @@ export function createWaterLog(deps: WaterLogDeps): WaterLog {
       return id;
     },
     remove(idOrUuid, date) {
-      const entries = days[date] ?? [];
-      const target = entries.find((e) => matches(e, idOrUuid));
+      const target = find(idOrUuid, date);
       if (!target) return;
-      commit(date, entries.filter((e) => e !== target));
+      hidden = new Set([...hidden].filter((k) => !keys(target).includes(k)));
+      commit(date, (days[date] ?? []).filter((e) => e !== target));
       void deps.enqueue('delete_water', { id: target.client_uuid ?? target.id });
+    },
+    hide(idOrUuid, date) {
+      const target = find(idOrUuid, date);
+      if (!target || isHidden(target)) return;
+      hidden = new Set([...hidden, ...keys(target)]);
+      emit();
+    },
+    unhide(idOrUuid, date) {
+      const target = find(idOrUuid, date);
+      if (!target || !isHidden(target)) return;
+      hidden = new Set([...hidden].filter((k) => !keys(target).includes(k)));
+      emit();
     },
     setDay(date, entries) {
       const sorted = [...entries].sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -94,7 +129,8 @@ export function createWaterLog(deps: WaterLogDeps): WaterLog {
     },
     reset() {
       days = {};
-      deps.onChange?.(days);
+      hidden = new Set();
+      emit();
     },
   };
 }

@@ -7,6 +7,7 @@
   import SegmentedChoice from '../ui/SegmentedChoice.svelte';
   import MilestoneRows from '../weight/MilestoneRows.svelte';
   import { save, setNumber } from './profileSave';
+  import { GLASS_RANGE, WATER_GOAL_RANGE } from '../../lib/water';
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
 
@@ -130,6 +131,20 @@
     void salo.savePreferences({ goal_weight_kg: Math.round(kg * 100) / 100 });
   }
 
+  // Water (0.4.0): the daily goal and the size of one glass, in ml.
+  function setWaterMl(el: HTMLInputElement, field: 'water_goal_ml' | 'glass_ml') {
+    const range = field === 'water_goal_ml' ? WATER_GOAL_RANGE : GLASS_RANGE;
+    const current = salo.preferences[field];
+    const v = Number(el.value.trim());
+    if (!Number.isInteger(v) || v < range.min || v > range.max) {
+      const what = field === 'water_goal_ml' ? 'Daily water goal' : 'Glass size';
+      salo.toast(`${what} must be between ${range.min} and ${range.max} ml`);
+      el.value = String(current);
+      return;
+    }
+    if (v !== current) void salo.savePreferences({ [field]: v });
+  }
+
   function toggleNutritionOnly() {
     const next = !salo.nutritionOnly;
     salo.updateHeroSettingsLocal({ nutrition_only_mode: next });
@@ -206,6 +221,34 @@
     {#if targets.safety_warning}
       <p class="warning">{targets.safety_warning}</p>
     {/if}
+    <SettingRow label="Daily water goal" forId="set-water-goal">
+      <input
+        id="set-water-goal"
+        class="salo-input salo-num num"
+        type="number"
+        inputmode="numeric"
+        min={WATER_GOAL_RANGE.min}
+        max={WATER_GOAL_RANGE.max}
+        step="50"
+        value={salo.preferences.water_goal_ml}
+        onchange={(e) => setWaterMl(e.currentTarget, 'water_goal_ml')}
+      />
+      <span class="unit">ml</span>
+    </SettingRow>
+    <SettingRow label="Glass size" forId="set-glass">
+      <input
+        id="set-glass"
+        class="salo-input salo-num num"
+        type="number"
+        inputmode="numeric"
+        min={GLASS_RANGE.min}
+        max={GLASS_RANGE.max}
+        step="10"
+        value={salo.preferences.glass_ml}
+        onchange={(e) => setWaterMl(e.currentTarget, 'glass_ml')}
+      />
+      <span class="unit">ml</span>
+    </SettingRow>
 
     <SettingRow label="Macro split" forId="set-preset">
       <select id="set-preset" class="salo-select pick" value={profile.macro_preset} onchange={(e) => setPreset(e.currentTarget)}>

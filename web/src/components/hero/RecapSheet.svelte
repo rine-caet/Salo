@@ -16,6 +16,7 @@
   import ModalSheet from '../ModalSheet.svelte';
   import DateSwitcher from '../ui/DateSwitcher.svelte';
   import Icon from '../ui/Icon.svelte';
+  import { litres } from '../../lib/water';
 
   let { open, onClose }: { open: boolean; onClose: () => void } = $props();
 
@@ -92,7 +93,13 @@
           {recap ? `−${recap.boss_damage} HP` : EMPTY}
         </div>
       </div>
-      <div class="tile wide">
+      <div class="tile">
+        <div class="tile-label">Water</div>
+        <div class="tile-value tabular">
+          {recap && recap.water_ml !== undefined ? `${litres(recap.water_ml)} L` : EMPTY}
+        </div>
+      </div>
+      <div class="tile">
         <div class="tile-label">XP earned</div>
         <div class="tile-value tabular">{recap ? formatXpEarned(recap.xp_earned) : EMPTY}</div>
       </div>
@@ -138,9 +145,6 @@
     background: var(--well);
   }
 
-  .tile.wide {
-    grid-column: 1 / -1;
-  }
 
   .tile-label {
     font-size: 11px;

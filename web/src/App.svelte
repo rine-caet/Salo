@@ -16,6 +16,7 @@
   import PlanTab from './components/plan/PlanTab.svelte';
   import QuestSheet from './components/plan/QuestSheet.svelte';
   import JournalSheet from './components/plan/JournalSheet.svelte';
+  import WaterSheet from './components/water/WaterSheet.svelte';
   import SyncBanner from './components/ui/SyncBanner.svelte';
   import SegmentedChoice from './components/ui/SegmentedChoice.svelte';
   import Toast from './components/ui/Toast.svelte';
@@ -111,6 +112,13 @@
   function focusToday() {
     const today = todayIsoDate();
     if (salo.activeDate !== today) void salo.loadDiary(today);
+  }
+
+  let waterOpen = $state(false);
+
+  /** The water sheet, from Home's Water card and the (+) sheet's Water tile. */
+  function openWater() {
+    waterOpen = true;
   }
 
   function logCardio() {
@@ -236,6 +244,7 @@
       onClose={closeJournal}
       onDateChange={openJournal}
     />
+    <WaterSheet open={waterOpen} onClose={() => (waterOpen = false)} />
   {/if}
 
   <Toast />

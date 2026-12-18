@@ -14,6 +14,8 @@
   import { currentDay } from '../../lib/currentDay.svelte';
   import { salo } from '../../lib/state.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
+  import { water } from '../../lib/stores/water.svelte';
+  import { litres } from '../../lib/water';
   import type { PlanDayResponse } from '../../lib/types/quests';
   import Icon from '../ui/Icon.svelte';
   import JournalCard from './JournalCard.svelte';
@@ -47,6 +49,10 @@
     agendaRows(server, localDay(date, salo.tasks, salo.dailyCompletions), local),
   );
   const workout = $derived(workoutLine(server, today));
+  // This device's copy wins once loaded: it holds water still waiting to sync.
+  const waterMl = $derived(
+    water.days[date] !== undefined ? water.totalFor(date) : (server?.water_ml ?? null),
+  );
   const empty = $derived(rows.dailies.length + rows.todos.length === 0);
 </script>
 
@@ -88,6 +94,15 @@
       <span>Swap</span>
     </button>
   </div>
+
+  {#if waterMl !== null}
+    <div class="workout border-b border-[var(--hair)]">
+      <span class="label">Water</span>
+      <span class="status">
+        <span class="status-text tabular">{litres(waterMl)} L</span>
+      </span>
+    </div>
+  {/if}
 
   {#if empty}
     <PixelEmpty

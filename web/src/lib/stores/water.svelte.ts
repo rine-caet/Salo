@@ -2,6 +2,7 @@ import { waterApi } from '../api/water';
 import { currentDay } from '../currentDay.svelte';
 import { getKvCache, hasQueuedOp, saveKvCache } from '../offline';
 import { salo } from '../state.svelte';
+import { undoQueue } from './undo';
 import type { WaterEntryDto } from '../types/water';
 import { createWaterLog, totalMl } from '../water';
 
@@ -82,6 +83,18 @@ class WaterStore {
     this.edits += 1;
     this.log.remove(idOrUuid, date);
     this.persist(date);
+  }
+
+  /**
+   * Hides the entry now; the delete queues when the Undo window closes, never if undone.
+   * Returns the Undo for the toast.
+   */
+  removeLater(idOrUuid: string, date: string): () => void {
+    this.log.hide(idOrUuid, date);
+    return undoQueue.schedule(
+      () => this.remove(idOrUuid, date),
+      () => this.log.unhide(idOrUuid, date),
+    );
   }
 
   private persist(date: string): void {
