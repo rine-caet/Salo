@@ -248,6 +248,8 @@ pub enum SyncOperation {
         client_uuid: String,
         date: String,
         ml: i64,
+        #[serde(default)]
+        created_at: Option<String>,
     },
     DeleteWater {
         id: String,
@@ -570,6 +572,7 @@ pub async fn sync_batch(
                 client_uuid,
                 date,
                 ml,
+                created_at,
             } => add_water_internal(
                 &state.pool,
                 &auth.user_id,
@@ -577,6 +580,7 @@ pub async fn sync_batch(
                     client_uuid: Some(client_uuid),
                     date,
                     ml,
+                    created_at,
                 },
             )
             .await

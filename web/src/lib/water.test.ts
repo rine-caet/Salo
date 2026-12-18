@@ -74,7 +74,7 @@ test('water totals are kept per date', () => {
   assert.equal(log.totalFor('2026-12-20'), 0);
   assert.deepEqual(ops[1], {
     op: 'add_water',
-    payload: { client_uuid: 'u2', date: '2026-12-19', ml: 500 },
+    payload: { client_uuid: 'u2', date: '2026-12-19', ml: 500, created_at: '2026-12-18T08:00:00.000Z' },
   });
   // Newest first.
   assert.deepEqual(log.entriesFor('2026-12-18').map((e) => e.client_uuid), ['u3', 'u1']);
@@ -148,4 +148,12 @@ test('entry time is the local clock', () => {
   assert.equal(entryTime(new Date(2026, 11, 18, 8, 5).toISOString()), '08:05');
   assert.equal(entryTime(new Date(2026, 11, 18, 21, 40).toISOString()), '21:40');
   assert.equal(entryTime('not a time'), '');
+});
+
+test('an added glass carries the time it was logged, for a later sync', () => {
+  const { log, ops } = fakeLog();
+  log.add(250, '2026-12-18');
+  const entry = log.entriesFor('2026-12-18')[0];
+  assert.equal((ops[0].payload as { created_at?: string }).created_at, entry.created_at);
+  assert.ok(entry.created_at);
 });

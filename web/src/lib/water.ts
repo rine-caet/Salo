@@ -100,8 +100,10 @@ export function createWaterLog(deps: WaterLogDeps): WaterLog {
     add(ml, date) {
       if (!validEntryMl(ml)) throw new RangeError(`water entry must be 1 to ${MAX_ENTRY_ML} ml`);
       const id = newId();
-      commit(date, [...(days[date] ?? []), { id, client_uuid: id, date, ml, created_at: now() }]);
-      void deps.enqueue('add_water', { client_uuid: id, date, ml });
+      const created_at = now();
+      commit(date, [...(days[date] ?? []), { id, client_uuid: id, date, ml, created_at }]);
+      // The logged time travels with it: one synced later still shows when it was drunk.
+      void deps.enqueue('add_water', { client_uuid: id, date, ml, created_at });
       return id;
     },
     remove(idOrUuid, date) {

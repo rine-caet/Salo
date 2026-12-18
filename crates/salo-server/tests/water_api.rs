@@ -219,3 +219,34 @@ async fn recap_reports_water() {
     assert_eq!(r["water_ml"], 600);
     assert_eq!(r["water_goal_ml"], 2000);
 }
+
+/// A glass logged offline keeps the time it was logged, not the time it synced.
+#[tokio::test]
+async fn water_keeps_the_time_it_was_logged() {
+    let (srv, tok) = setup().await;
+    let batch = json!({ "operations": [
+        {"op": "add_water", "client_uuid": "t1", "date": DATE, "ml": 250,
+         "created_at": "2026-12-15T08:00:00+11:00"},
+    ]});
+    let r = srv
+        .json(Method::POST, "/api/v1/sync/batch", Some(&tok), Some(batch))
+        .await;
+    assert_eq!(r["errors"], json!([]), "{r}");
+    let d = day(&srv, &tok, DATE).await;
+    assert_eq!(d["entries"][0]["created_at"], "2026-12-14T21:00:00+00:00");
+
+    // Without one, the server's time is used, as before.
+    let (s, b) = add(&srv, &tok, json!({"client_uuid": "t2", "date": DATE, "ml": 100})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+
+    // Not a time, or a day and more ahead of the server's clock: refused.
+    for bad in ["yesterday", "2999-01-01T00:00:00Z"] {
+        let (s, b) = add(
+            &srv,
+            &tok,
+            json!({"client_uuid": format!("bad-{bad}"), "date": DATE, "ml": 100, "created_at": bad}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
+    }
+}

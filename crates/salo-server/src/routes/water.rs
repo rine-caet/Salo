@@ -45,6 +45,26 @@ pub struct AddWaterRequest {
     pub client_uuid: Option<String>,
     pub date: String,
     pub ml: i64,
+    /// When the glass was logged on the phone (RFC 3339), so one logged offline keeps its
+    /// time. Without it, the server's clock is used.
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+/// The logged time, in UTC: the phone's when given (not more than a day ahead of the server's
+/// clock), else now.
+fn logged_at(given: Option<&str>) -> AppResult<String> {
+    let now = Utc::now();
+    let Some(raw) = given else {
+        return Ok(now.to_rfc3339());
+    };
+    let at = chrono::DateTime::parse_from_rfc3339(raw)
+        .map_err(|_| AppError::BadRequest("created_at must be an RFC 3339 time".into()))?
+        .with_timezone(&Utc);
+    if at > now + chrono::Duration::days(1) {
+        return Err(AppError::BadRequest("created_at is in the future".into()));
+    }
+    Ok(at.to_rfc3339())
 }
 
 #[derive(Debug, Serialize)]
@@ -177,6 +197,7 @@ pub(crate) async fn add_water_internal(
     req: AddWaterRequest,
 ) -> AppResult<AddWaterResponse> {
     validate_iso_date(&req.date)?;
+    let logged = logged_at(req.created_at.as_deref())?;
     if !(1..=MAX_ENTRY_ML).contains(&req.ml) {
         return Err(AppError::BadRequest(format!(
             "ml must be between 1 and {MAX_ENTRY_ML}"
@@ -207,7 +228,7 @@ pub(crate) async fn add_water_internal(
         client_uuid: req.client_uuid,
         date: req.date,
         ml: req.ml,
-        created_at: now.clone(),
+        created_at: logged,
     };
     sqlx::query(
         "INSERT INTO water_entries (id, client_uuid, user_id, entry_date, ml, created_at, updated_at) \
@@ -218,7 +239,7 @@ pub(crate) async fn add_water_internal(
     .bind(user_id)
     .bind(&entry.date)
     .bind(entry.ml)
-    .bind(&now)
+    .bind(&entry.created_at)
     .bind(&now)
     .execute(pool)
     .await?;
