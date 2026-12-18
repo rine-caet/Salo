@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  changeOverDays,
   applyNudge,
   chartModel,
   dayLabel,
@@ -267,4 +268,17 @@ test('stepWeight steps 0.1, or 0.5 when held, floored at 0', () => {
   assert.equal(stepWeight(76.0, false, 1), 76.1);
   assert.equal(stepWeight(76.0, true, -1), 75.5);
   assert.equal(stepWeight(0.05, false, -1), 0);
+});
+
+test('change over days compares with the last weigh-in a week back', () => {
+  const pts = [
+    { date: '2026-12-01', kg: 80 },
+    { date: '2026-12-10', kg: 79.4 },
+    { date: '2026-12-15', kg: 79 },
+    { date: '2026-12-18', kg: 78.6 },
+  ];
+  // 7 days before the 18th is the 11th: the last weigh-in on or before it is the 10th.
+  assert.equal(changeOverDays(pts, '2026-12-18', 7), -0.8);
+  assert.equal(changeOverDays(pts.slice(2), '2026-12-18', 7), null, 'nothing a week back');
+  assert.equal(changeOverDays([], '2026-12-18', 7), null);
 });

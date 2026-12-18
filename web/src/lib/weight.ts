@@ -85,6 +85,23 @@ export function weightStats(
   };
 }
 
+/**
+ * The latest weight on or before `today`, less the last one on or before `days` earlier
+ * (0.1 kg); null without a weigh-in that far back.
+ */
+export function changeOverDays(
+  points: readonly { date: string; kg: number }[],
+  today: string,
+  days: number,
+): number | null {
+  const upTo = points.filter((p) => p.date <= today);
+  if (upTo.length === 0) return null;
+  const cutoff = isoFromDayNumber(dayNumber(today) - days);
+  const before = upTo.filter((p) => p.date <= cutoff);
+  if (before.length === 0) return null;
+  return round1(upTo[upTo.length - 1].kg - before[before.length - 1].kg);
+}
+
 /** How far the goal is (0.1 kg), and whether it counts as reached for the user's goal type. */
 export function toGoal(currentKg: number, goalKg: number, goalType: GoalType): { kg: number; reached: boolean } {
   const kg = round1(Math.abs(currentKg - goalKg));
