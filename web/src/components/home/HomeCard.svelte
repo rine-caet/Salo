@@ -28,30 +28,36 @@
   } = $props();
 </script>
 
-<div class="salo-card card" class:has-plus={quickAdd !== null && teach === null}>
-  {#if teach}
-    <div class="top">
-      <span class="ico {tone}"><Icon name={icon} size={18} /></span>
-      <h3 class="title">{title}</h3>
-    </div>
+{#snippet head()}
+  <span class="top">
+    <span class="ico {tone}"><Icon name={icon} size={18} /></span>
+    <span class="title">{title}</span>
+  </span>
+{/snippet}
+
+{#snippet figures()}
+  {@render head()}
+  <span class="value tabular">{value}</span>
+  {#if sub}<span class="sub">{sub}</span>{/if}
+{/snippet}
+
+{#if teach}
+  <div class="salo-card card">
+    {@render head()}
     <p class="line">{teach.line}</p>
     <button type="button" class="text-btn" onclick={teach.onAction}>{teach.action}</button>
-  {:else}
-    <button type="button" class="open" onclick={onOpen}>
-      <span class="top">
-        <span class="ico {tone}"><Icon name={icon} size={18} /></span>
-        <span class="title">{title}</span>
-      </span>
-      <span class="value tabular">{value}</span>
-      {#if sub}<span class="sub">{sub}</span>{/if}
+  </div>
+{:else if quickAdd}
+  <!-- The round + sits beside the card's own button, never inside it. -->
+  <div class="salo-card card has-plus">
+    <button type="button" class="open" onclick={onOpen}>{@render figures()}</button>
+    <button type="button" class="plus" aria-label={quickAdd.label} onclick={quickAdd.onClick}>
+      <Icon name="plus" size={18} />
     </button>
-    {#if quickAdd}
-      <button type="button" class="plus" aria-label={quickAdd.label} onclick={quickAdd.onClick}>
-        <Icon name="plus" size={18} />
-      </button>
-    {/if}
-  {/if}
-</div>
+  </div>
+{:else}
+  <button type="button" class="salo-card card pressable" onclick={onOpen}>{@render figures()}</button>
+{/if}
 
 <style>
   .card {
@@ -62,6 +68,15 @@
     min-width: 0;
     margin-bottom: 0;
     padding: var(--s-3);
+  }
+
+  .pressable {
+    min-height: 88px;
+    width: 100%;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
   .open {

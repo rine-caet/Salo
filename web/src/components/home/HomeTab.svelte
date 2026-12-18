@@ -175,7 +175,10 @@
   function markQuestDone(id: string) {
     const day = localDay(today, salo.tasks, salo.dailyCompletions);
     const task = [...day.dailies, ...day.todos].find((t) => t.id === id);
-    if (task) quests.toggleTask(task, today);
+    if (!task) return;
+    const date = today;
+    quests.toggleTask(task, date);
+    salo.toast(`${task.title} done`, { undo: () => quests.toggleTask(task, date) });
   }
 
   function openWeight() {
@@ -483,7 +486,6 @@
 
   .act {
     flex-shrink: 0;
-    min-height: 44px;
   }
 
   .recap {

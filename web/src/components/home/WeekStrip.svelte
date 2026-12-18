@@ -2,6 +2,7 @@
   // Home's week: Monday to Sunday with today in amber and up to three dots a day (food logged,
   // water goal met, a quest done), from the calendar's month data. Swipe, or ArrowLeft and
   // ArrowRight on a day, to move between weeks; a week across two months reads both.
+  import { tick } from 'svelte';
   import { questsApi } from '../../lib/api/quests';
   import { MONTH_SHORT } from '../../lib/calendar';
   import { dayDots, monthsFor, stripDayLabel, weekDays, type DayFigures } from '../../lib/home';
@@ -76,11 +77,15 @@
     return `${label(a)} – ${label(b)}`;
   });
 
-  function onKey(e: KeyboardEvent) {
+  // The day buttons are keyed by date, so a new week makes new ones: focus moves to the same
+  // weekday in it, and the arrow keys keep working.
+  const dayEls: HTMLButtonElement[] = [];
+  function onKey(e: KeyboardEvent, i: number) {
     if (e.key === 'ArrowLeft') offset -= 1;
     else if (e.key === 'ArrowRight') offset += 1;
     else return;
     e.preventDefault();
+    void tick().then(() => dayEls[i]?.focus());
   }
 
   let startX: number | null = null;
@@ -117,7 +122,8 @@
         aria-label={stripDayLabel(date, dots, date === today)}
         aria-current={date === today ? 'date' : undefined}
         onclick={() => onPick(date)}
-        onkeydown={onKey}
+        bind:this={dayEls[i]}
+        onkeydown={(e) => onKey(e, i)}
       >
         <span class="letter" aria-hidden="true">{LETTERS[i]}</span>
         <span class="num tabular" aria-hidden="true">{Number(date.slice(8, 10))}</span>
