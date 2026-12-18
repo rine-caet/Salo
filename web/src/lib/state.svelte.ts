@@ -8,7 +8,7 @@ import {
   setServerUrl,
 } from './api';
 import { coerceTab, DEFAULT_PREFERENCES, restorePreferences, type TabId } from './appearance';
-import { isServerTooOld, ServerTooOldError } from './serverVersion';
+import { isServerTooOld, ServerTooOldError, syncGate } from './serverVersion';
 import { computeLocalUpcomingReminders } from './localRpg';
 import { syncLocalQuestNotifications } from './notifications';
 import { createProfileSaver } from './profileSaver';
@@ -684,10 +684,16 @@ class SaloStore {
    * never resent.
    */
   async syncNow(quiet = false) {
-    if (!this.user || this.serverTooOld) return;
+    if (!this.user || syncGate(this.serverApiLevel, this.serverTooOld) === 'stop') return;
     const live = this.session.capture();
     this.syncing = true;
     try {
+      // Started offline, so the server's level is unknown: ask first, so no op (add_water
+      // above all) reaches a server too old for it. Unreachable counts as a failed sync.
+      if (syncGate(this.serverApiLevel, this.serverTooOld) === 'check') {
+        if (!(await this.checkHealth())) throw new Error('Salo server unreachable');
+        if (!live() || this.serverTooOld) return;
+      }
       const { synced, remaining, rejected } = await this.flushOutbox();
       if (!live()) return;
       this.online = true;

@@ -9,6 +9,15 @@ export function isServerTooOld(h: { api_level?: number | null }): boolean {
   return typeof h.api_level !== 'number' || h.api_level < REQUIRED_API_LEVEL;
 }
 
+/**
+ * Whether a sync may send ops: not to a server too old for this app, and not before its level
+ * is known (an app that started offline asks the server's health first).
+ */
+export function syncGate(apiLevel: number | null, tooOld: boolean): 'go' | 'check' | 'stop' {
+  if (tooOld) return 'stop';
+  return apiLevel === null ? 'check' : 'go';
+}
+
 /** Thrown when connecting to a server that is too old; carries the version it reported. */
 export class ServerTooOldError extends Error {
   readonly version: string;

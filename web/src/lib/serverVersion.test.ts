@@ -1,11 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  isServerTooOld,
-  REQUIRED_API_LEVEL,
-  SERVER_TOO_OLD_MESSAGE,
-  ServerTooOldError,
-} from './serverVersion.ts';
+import { REQUIRED_API_LEVEL, SERVER_TOO_OLD_MESSAGE, ServerTooOldError, isServerTooOld, syncGate } from './serverVersion.ts';
 
 test('too_old', () => {
   // A 0.1.x server sends no api_level at all.
@@ -39,4 +34,13 @@ test('too_old_error_carries_message_and_version', () => {
   assert.ok(err instanceof Error);
   assert.equal(err.message, SERVER_TOO_OLD_MESSAGE);
   assert.equal(err.version, '0.1.1');
+});
+
+// An app that started offline does not know its server's level yet: it asks before sending any
+// op, so a queued add_water never reaches a 0.3.3 server.
+test('sync asks the server level first when it is unknown', () => {
+  assert.equal(syncGate(null, false), 'check');
+  assert.equal(syncGate(6, false), 'go');
+  assert.equal(syncGate(5, true), 'stop');
+  assert.equal(syncGate(null, true), 'stop');
 });
