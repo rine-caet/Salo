@@ -20,6 +20,8 @@ pub const MAX_EXERCISE_REWARDS_PER_DAY: i64 = 2;
 
 pub const FUEL_GOAL_XP: i64 = 15;
 pub const FUEL_GOAL_COINS: i64 = 5;
+pub const WATER_GOAL_XP: i64 = 10;
+pub const WATER_GOAL_COINS: i64 = 3;
 pub const SET_XP: i64 = 3;
 pub const SET_COINS: i64 = 1;
 pub const SESSION_XP: i64 = 40;
@@ -33,6 +35,7 @@ pub const HABIT_BOSS_DAMAGE: i64 = 10;
 pub const DAILY_BOSS_DAMAGE: i64 = 12;
 pub const TODO_BOSS_DAMAGE: i64 = 15;
 pub const FUEL_GOAL_BOSS_DAMAGE: i64 = 10;
+pub const WATER_GOAL_BOSS_DAMAGE: i64 = 5;
 pub const SET_BOSS_DAMAGE: i64 = 8;
 pub const SESSION_BOSS_DAMAGE: i64 = 25;
 pub const CARDIO_BOSS_DAMAGE: i64 = 10;

@@ -152,6 +152,18 @@ pub async fn export_json(
         ],
     )
     .await?;
+    let water_entries = export_rows(
+        &state.pool,
+        "SELECT entry_date AS date, ml, created_at FROM water_entries \
+         WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date ASC, created_at ASC",
+        &auth.user_id,
+        &[
+            ("date", Col::Text),
+            ("ml", Col::Int),
+            ("created_at", Col::Text),
+        ],
+    )
+    .await?;
     let preferences = get_preferences_internal(&state.pool, &auth.user_id).await?;
 
     let mut headers = HeaderMap::new();
@@ -176,6 +188,7 @@ pub async fn export_json(
             "pantry_items": pantry_items,
             "daily_recaps": daily_recaps,
             "journal_entries": journal_entries,
+            "water_entries": water_entries,
             "preferences": preferences,
         })),
     ))

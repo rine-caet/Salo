@@ -159,6 +159,11 @@ pub fn build_app(state: AppState) -> Router {
             "/journal/{date}",
             get(routes::journal::get_journal).put(routes::journal::put_journal),
         )
+        .route("/water", post(routes::water::add_water))
+        .route(
+            "/water/{id}",
+            get(routes::water::get_water_day).delete(routes::water::delete_water),
+        )
         .route(
             "/hero/recap/{date}",
             get(routes::recap::get_recap).put(routes::recap::put_recap),

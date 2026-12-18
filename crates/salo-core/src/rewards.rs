@@ -9,7 +9,8 @@ use crate::rpg::{
     FUEL_GOAL_COINS, FUEL_GOAL_XP, HABIT_BOSS_DAMAGE, HABIT_COINS, HABIT_XP, HEARTH_HP, HEARTH_XP,
     MAX_EXERCISE_REWARDS_PER_DAY, MAX_MEAL_REWARDS_PER_DAY, MEAL_COINS, MEAL_XP,
     NEGATIVE_HP_DAMAGE, SESSION_BOSS_DAMAGE, SESSION_COINS, SESSION_XP, SET_BOSS_DAMAGE, SET_COINS,
-    SET_XP, TODO_BOSS_DAMAGE, TODO_COINS, TODO_XP, WEIGH_IN_COINS, WEIGH_IN_XP,
+    SET_XP, TODO_BOSS_DAMAGE, TODO_COINS, TODO_XP, WATER_GOAL_BOSS_DAMAGE, WATER_GOAL_COINS,
+    WATER_GOAL_XP, WEIGH_IN_COINS, WEIGH_IN_XP,
 };
 pub use crate::rpg::{BOSS_MAX_HP, BOSS_REWARD_COINS};
 use crate::schedule::days_from_civil;
@@ -23,6 +24,8 @@ pub enum RewardKind {
     Todo,
     Meal,
     FuelGoal,
+    /// The day's water reached the goal; granted once per day and never taken back.
+    WaterGoal,
     WorkoutSet,
     SessionDone,
     Cardio,
@@ -58,6 +61,7 @@ pub fn reward_values(kind: RewardKind, hp_penalty_enabled: bool) -> RewardValues
         RewardKind::Todo => (TODO_XP, TODO_COINS, 0, TODO_BOSS_DAMAGE),
         RewardKind::Meal => (MEAL_XP, MEAL_COINS, 0, 0),
         RewardKind::FuelGoal => (FUEL_GOAL_XP, FUEL_GOAL_COINS, 0, FUEL_GOAL_BOSS_DAMAGE),
+        RewardKind::WaterGoal => (WATER_GOAL_XP, WATER_GOAL_COINS, 0, WATER_GOAL_BOSS_DAMAGE),
         RewardKind::WorkoutSet => (SET_XP, SET_COINS, 0, SET_BOSS_DAMAGE),
         RewardKind::SessionDone => (SESSION_XP, SESSION_COINS, 0, SESSION_BOSS_DAMAGE),
         RewardKind::Cardio => (EXERCISE_XP, EXERCISE_COINS, 0, CARDIO_BOSS_DAMAGE),
@@ -214,6 +218,7 @@ mod tests {
         assert_eq!(t(RewardKind::Todo, true), (20, 8, 15, 0));
         assert_eq!(t(RewardKind::Meal, true), (5, 2, 0, 0));
         assert_eq!(t(RewardKind::FuelGoal, true), (15, 5, 10, 0));
+        assert_eq!(t(RewardKind::WaterGoal, true), (10, 3, 5, 0));
         assert_eq!(t(RewardKind::WorkoutSet, true), (3, 1, 8, 0));
         assert_eq!(t(RewardKind::Cardio, true), (15, 6, 10, 0));
         assert_eq!(t(RewardKind::WeighIn, true), (5, 2, 0, 0));

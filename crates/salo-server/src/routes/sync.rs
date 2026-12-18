@@ -24,6 +24,7 @@ use crate::routes::hero::{
     UpdateTapestryRequest,
 };
 use crate::routes::journal::put_journal_internal;
+use crate::routes::water::{add_water_internal, delete_water_internal, AddWaterRequest};
 use crate::routes::milestones::{
     create_milestone_internal, delete_milestone_internal, update_milestone_internal,
     CreateMilestoneRequest, UpdateMilestoneRequest,
@@ -242,6 +243,14 @@ pub enum SyncOperation {
     SaveJournal {
         date: String,
         body: String,
+    },
+    AddWater {
+        client_uuid: String,
+        date: String,
+        ml: i64,
+    },
+    DeleteWater {
+        id: String,
     },
     /// `today` is the client's date when it claimed, so a claim synced days later still counts.
     ClaimHearth {
@@ -556,6 +565,24 @@ pub async fn sync_batch(
             ),
             SyncOperation::SaveJournal { date, body } => ignore_not_found(
                 put_journal_internal(&state.pool, &auth.user_id, &date, &body).await,
+            ),
+            SyncOperation::AddWater {
+                client_uuid,
+                date,
+                ml,
+            } => add_water_internal(
+                &state.pool,
+                &auth.user_id,
+                AddWaterRequest {
+                    client_uuid: Some(client_uuid),
+                    date,
+                    ml,
+                },
+            )
+            .await
+            .map(|r| r.duplicate),
+            SyncOperation::DeleteWater { id } => ignore_not_found(
+                delete_water_internal(&state.pool, &auth.user_id, &id).await,
             ),
             SyncOperation::ClaimHearth { date, req } => match resolve_today(req.today.as_deref()) {
                 Ok(today) => ignore_not_found(

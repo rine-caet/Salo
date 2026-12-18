@@ -20,5 +20,6 @@ pub mod recipes;
 pub mod sessions;
 pub mod settings;
 pub mod sync;
+pub mod water;
 pub mod weight;
 pub mod workouts;
