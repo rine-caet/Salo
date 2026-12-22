@@ -150,10 +150,14 @@ export function journalView(s: {
 export type JournalMode = 'read' | 'write' | 'preview';
 
 /**
- * How the sheet opens a day: a written day reads formatted first; an empty day, or one this
- * device cannot read yet (locked, as before), opens the field. Null while the day is loading.
+ * How the sheet opens a day: a written day reads formatted first; an empty day, one this device
+ * cannot read yet (locked, as before), or a draft over a limit (never saved) opens the field.
+ * Null while the day is loading.
  */
-export function initialJournalMode(view: 'card' | 'empty' | 'locked' | 'loading'): 'read' | 'write' | null {
+export function initialJournalMode(
+  view: 'card' | 'empty' | 'locked' | 'loading',
+  over = false,
+): 'read' | 'write' | null {
   if (view === 'loading') return null;
-  return view === 'card' ? 'read' : 'write';
+  return view === 'card' && !over ? 'read' : 'write';
 }

@@ -11,6 +11,8 @@ const TASK = /^\[([ xX])\][ \t]/;
 
 function build(links: boolean): Md {
   const md = new MarkdownIt({ html: false, breaks: true, linkify: true, typographer: false });
+  // Only addresses with a scheme become links: "main.rs" or "notes.md" stay words.
+  md.linkify.set({ fuzzyLink: false });
 
   md.core.ruler.push('salo_journal', (state) => {
     const tokens = state.tokens;

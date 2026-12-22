@@ -216,4 +216,7 @@ test('initial_mode_reads_a_written_day', () => {
   assert.equal(initialJournalMode('empty'), 'write');
   assert.equal(initialJournalMode('locked'), 'write');
   assert.equal(initialJournalMode('loading'), null);
+  // A draft over a limit is never saved: it opens in the field, red, not as a finished entry.
+  assert.equal(initialJournalMode('card', true), 'write');
+  assert.equal(initialJournalMode('loading', true), null);
 });

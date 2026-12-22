@@ -97,7 +97,7 @@
     if (!open) return;
     const v = view;
     if (mode !== null && !(modeFrom === 'locked' && v !== 'locked')) return;
-    const m = initialJournalMode(v);
+    const m = initialJournalMode(v, untrack(() => journalStatus(value).over !== null));
     if (m) {
       untrack(() => {
         mode = m;
@@ -180,6 +180,8 @@
         <JournalText body={value} />
       </div>
       <div class="foot">
+        <!-- A draft not yet on the server says so here too (an over-limit one opens in Write). -->
+        <span class="state" aria-live="polite">{saveState === 'saved' ? '' : line}</span>
         <span class="count tabular muted">{status.words} {status.words === 1 ? 'word' : 'words'}</span>
       </div>
       <button type="button" class="salo-btn-primary done" onclick={edit}>Edit</button>

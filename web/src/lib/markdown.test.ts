@@ -60,3 +60,8 @@ test('links_open_outside', () => {
 test('strikethrough', () => {
   assert.match(renderJournal('~~x~~'), /<s>x<\/s>/);
 });
+
+test('file_names_are_not_links', () => {
+  assert.doesNotMatch(renderJournal('Fixed main.rs and notes.md, then app.py'), /<a/);
+  assert.match(renderJournal('see https://f.com'), /<a href="https:\/\/f\.com"/);
+});
