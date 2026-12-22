@@ -85,10 +85,22 @@
     margin-left: calc(var(--s-5) * -1 + var(--s-1));
   }
 
+  /* Display-only checkboxes, drawn so a disabled box is not greyed out: a ticked one is filled. */
   .md :global(input[type='checkbox']) {
-    margin: 0 var(--s-1) 0 0;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin: 0 var(--s-2) 0 0;
     vertical-align: -2px;
-    accent-color: var(--sage-ink);
+    border: 1.5px solid var(--muted);
+    border-radius: 4px;
+    background: transparent;
+  }
+
+  .md :global(input[type='checkbox']:checked) {
+    border-color: var(--sage-ink);
+    background: var(--sage-ink);
+    box-shadow: inset 0 0 0 2px var(--card);
   }
 
   .md :global(strong) {
@@ -146,8 +158,10 @@
     border-radius: var(--r-control);
   }
 
+  /* Cells keep to one line (as on GitHub); the box scrolls instead of the rows growing tall. */
   .md :global(table) {
     border-collapse: collapse;
+    width: max-content;
     min-width: 100%;
     font-size: 0.95em;
   }
