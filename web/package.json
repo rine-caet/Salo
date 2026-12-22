@@ -12,12 +12,14 @@
   "dependencies": {
     "@tauri-apps/plugin-notification": "^2.8.1",
     "html5-qrcode": "^2.3.8",
-    "idb": "^8.0.0"
+    "idb": "^8.0.0",
+    "markdown-it": "^14.3.4"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tailwindcss/vite": "^4.0.0",
     "@tauri-apps/cli": "^2.13.0",
+    "@types/markdown-it": "^14.2.0",
     "svelte": "^5.0.0",
     "svelte-check": "^4.1.0",
     "tailwindcss": "^4.0.0",
