@@ -145,3 +145,15 @@ export function journalView(s: {
   if (s.known || !s.remoteMark) return 'empty';
   return s.failed ? 'locked' : 'loading';
 }
+
+/** How the journal sheet shows a day: formatted, or the field with Write / Preview tabs. */
+export type JournalMode = 'read' | 'write' | 'preview';
+
+/**
+ * How the sheet opens a day: a written day reads formatted first; an empty day, or one this
+ * device cannot read yet (locked, as before), opens the field. Null while the day is loading.
+ */
+export function initialJournalMode(view: 'card' | 'empty' | 'locked' | 'loading'): 'read' | 'write' | null {
+  if (view === 'loading') return null;
+  return view === 'card' ? 'read' : 'write';
+}

@@ -8,6 +8,7 @@ import {
   blocksTyping,
   countChars,
   countWords,
+  initialJournalMode,
   journalSaveState,
   journalStatus,
   journalStatusLine,
@@ -208,4 +209,11 @@ test('journal_view_never_invites_writing_over_an_unread_entry', () => {
   // Only the server's whitespace counts as empty (U+FEFF is a word there).
   assert.equal(v({ text: '\ufeff' }), 'card');
   assert.equal(v({ text: ' \u0085 ' }), 'empty');
+});
+
+test('initial_mode_reads_a_written_day', () => {
+  assert.equal(initialJournalMode('card'), 'read');
+  assert.equal(initialJournalMode('empty'), 'write');
+  assert.equal(initialJournalMode('locked'), 'write');
+  assert.equal(initialJournalMode('loading'), null);
 });
