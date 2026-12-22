@@ -1,4 +1,9 @@
-# Salo
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/salo-lockup-dark.svg" />
+    <img src="docs/brand/salo-lockup-light.svg" alt="Salo" height="64" />
+  </picture>
+</h1>
 
 **Salo** is a privacy-first, self-hosted calorie, macro, and nutrition tracker inspired by Cronometer and MyFitnessPal—zero paywalls, zero third-party data harvesting, and complete data ownership.
 

@@ -17,32 +17,10 @@
 <div class="entry">
   <div class="inner">
     <header class="head">
-      <svg class="art" viewBox="0 0 240 230" aria-hidden="true">
-        <defs>
-          <clipPath id="welcome-glass">
-            <path d="M37 214V98a83 83 0 0 1 166 0v116z" />
-          </clipPath>
-          <linearGradient id="welcome-sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="var(--amber-soft)" />
-            <stop offset="1" stop-color="var(--sage-soft)" />
-          </linearGradient>
-        </defs>
-        <g clip-path="url(#welcome-glass)">
-          <rect x="32" y="10" width="176" height="210" fill="url(#welcome-sky)" />
-          <circle cx="160" cy="70" r="19" fill="var(--amber)" />
-          <path d="M32 214v-30c40-22 136-22 176 0v30z" fill="var(--sage)" opacity="0.7" />
-        </g>
-        <path class="wood" d="M37 214V98a83 83 0 0 1 166 0v116z" fill="none" stroke-width="10" />
-        <path class="wood" d="M120 15v199M37 106h166" stroke-width="8" />
-        <rect class="sill" x="8" y="212" width="224" height="14" rx="6" />
-        <g transform="translate(172 154)">
-          <path d="M27 34c-2-10 2-20 12-24-1 10-5 18-12 24z" fill="var(--sage)" />
-          <path d="M27 34c1-9-3-17-12-21 0 9 4 16 12 21z" fill="var(--sage-ink)" />
-          <path d="M13 34h28l-4 24H17z" fill="var(--terra)" />
-          <rect x="11" y="31" width="32" height="6" rx="3" fill="var(--terra-ink)" />
-        </g>
-      </svg>
-      <h1>Salo</h1>
+      <div class="brand">
+        <img class="logo" src="/icon.svg" alt="" width="52" height="52" />
+        <h1>Salo</h1>
+      </div>
       <p class="sub">A cozy corner for your food, training and small daily habits.</p>
     </header>
 
@@ -95,20 +73,20 @@
     text-align: center;
   }
 
-  .art {
+  /* The logo beside the name, as in docs/brand's lockup. */
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s-3);
+  }
+
+  /* The tile's corner (24/108 of its width), edged with the theme's hairline. */
+  .logo {
     display: block;
-    width: 168px;
-    height: auto;
-    margin: 0 auto var(--s-3);
-  }
-
-  .wood {
-    stroke: var(--terra-ink);
-    stroke-linecap: round;
-  }
-
-  .sill {
-    fill: var(--terra-ink);
+    flex-shrink: 0;
+    border-radius: 11.5px;
+    box-shadow: 0 0 0 1px var(--hair);
   }
 
   h1 {
