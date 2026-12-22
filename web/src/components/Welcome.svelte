@@ -81,7 +81,7 @@
     gap: var(--s-3);
   }
 
-  /* The tile's corner (24/108 of its width) with the theme's hairline, so it holds on dark themes. */
+  /* The tile's corner (24/108 of its width), edged with the theme's hairline. */
   .logo {
     display: block;
     flex-shrink: 0;
