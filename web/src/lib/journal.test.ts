@@ -35,6 +35,16 @@ test('word_fixtures_shared_with_server', () => {
   assert.equal(countWords('今日はいい天気'), 1);
   assert.equal(countWords(' \n\t '), 0);
   assert.equal(countWords('one  two　three'), 3);
+  // Markdown marks are not words.
+  assert.equal(countWords('| Mon | 5 km |'), 3);
+  assert.equal(countWords('|---|:---:|'), 0);
+  assert.equal(countWords('# Title'), 1);
+  assert.equal(countWords('- item'), 1);
+  assert.equal(countWords('> quote'), 1);
+  assert.equal(countWords('**bold** _it_'), 2);
+  assert.equal(countWords('- [ ] todo'), 1);
+  assert.equal(countWords('- [x] done'), 2);
+  assert.equal(countWords('a - b'), 2);
 });
 
 test('chars_count_code_points', () => {
