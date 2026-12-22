@@ -2,7 +2,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::TestServer;
-use salo_server::routes::journal::count_words;
+use salo_server::routes::journal::{count_words, refresh_journal_word_counts};
 use serde_json::{json, Value};
 
 async fn setup() -> (TestServer, String) {
@@ -90,6 +90,32 @@ fn journal_word_fixtures() {
     assert_eq!(count_words("今日はいい天気"), 1);
     assert_eq!(count_words(" \n\t "), 0);
     assert_eq!(count_words("one  two\u{3000}three"), 3);
+    // Markdown marks are not words.
+    assert_eq!(count_words("| Mon | 5 km |"), 3);
+    assert_eq!(count_words("|---|:---:|"), 0);
+    assert_eq!(count_words("# Title"), 1);
+    assert_eq!(count_words("- item"), 1);
+    assert_eq!(count_words("> quote"), 1);
+    assert_eq!(count_words("**bold** _it_"), 2);
+    assert_eq!(count_words("- [ ] todo"), 1);
+    assert_eq!(count_words("- [x] done"), 2);
+    assert_eq!(count_words("a - b"), 2);
+}
+
+#[tokio::test]
+async fn old_word_counts_are_refreshed() {
+    let (srv, tok) = setup().await;
+    put(&srv, &tok, "2026-12-05", "| a | b |").await;
+    sqlx::query("UPDATE journal_entries SET word_count = 99")
+        .execute(&srv.pool)
+        .await
+        .unwrap();
+    assert_eq!(refresh_journal_word_counts(&srv.pool).await.unwrap(), 1);
+    assert_eq!(
+        srv.sql_i64("SELECT word_count FROM journal_entries").await,
+        2
+    );
+    assert_eq!(refresh_journal_word_counts(&srv.pool).await.unwrap(), 0);
 }
 
 async fn month_has_journal(srv: &TestServer, tok: &str, day: usize) -> Value {

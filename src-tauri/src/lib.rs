@@ -9,6 +9,7 @@ fn core_activity_count() -> usize {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![core_activity_count]);
 
     #[cfg(mobile)]

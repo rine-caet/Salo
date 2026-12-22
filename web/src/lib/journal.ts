@@ -12,8 +12,11 @@ const WS = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\
 const SPLIT = new RegExp(`[${WS}]+`, 'u');
 const TRIM = new RegExp(`^[${WS}]+|[${WS}]+$`, 'gu');
 
+/** Markdown marks; a run made only of them is not a word (so `| a | b |` is 2 words). */
+const MARKS = new Set('#*_~`|-+=:>.![]()');
+
 export function countWords(s: string): number {
-  return s.split(SPLIT).filter((w) => w.length > 0).length;
+  return s.split(SPLIT).filter((w) => w.length > 0 && ![...w].every((c) => MARKS.has(c))).length;
 }
 
 /** Unicode scalar values, as the server counts them (not UTF-16 units). */
@@ -141,4 +144,20 @@ export function journalView(s: {
   if (trimJournal(s.text) !== '') return 'card';
   if (s.known || !s.remoteMark) return 'empty';
   return s.failed ? 'locked' : 'loading';
+}
+
+/** How the journal sheet shows a day: formatted, or the field with Write / Preview tabs. */
+export type JournalMode = 'read' | 'write' | 'preview';
+
+/**
+ * How the sheet opens a day: a written day reads formatted first; an empty day, one this device
+ * cannot read yet (locked, as before), or a draft over a limit (never saved) opens the field.
+ * Null while the day is loading.
+ */
+export function initialJournalMode(
+  view: 'card' | 'empty' | 'locked' | 'loading',
+  over = false,
+): 'read' | 'write' | null {
+  if (view === 'loading') return null;
+  return view === 'card' && !over ? 'read' : 'write';
 }

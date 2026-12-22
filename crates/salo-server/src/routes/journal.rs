@@ -1,4 +1,4 @@
-//! The daily journal: one plain-text entry per day, at most 700 words.
+//! The daily journal: one markdown entry per day, at most 700 words.
 
 use axum::extract::{Path, State};
 use axum::Json;
@@ -14,11 +14,39 @@ use crate::AppState;
 pub const JOURNAL_MAX_WORDS: usize = 700;
 pub const JOURNAL_MAX_CHARS: usize = 10_000;
 
-/// Words are runs of non-whitespace (`char::is_whitespace`); the web app counts the same way.
+/// Characters that are markdown marks; a run made only of them is not a word.
+const MARKS: &str = "#*_~`|-+=:>.![]()";
+
+/// Words are runs of non-whitespace (`char::is_whitespace`) with at least one character that is
+/// not a markdown mark, so `| a | b |` is 2 words. The web app counts the same way.
 pub fn count_words(s: &str) -> usize {
     s.split(char::is_whitespace)
-        .filter(|w| !w.is_empty())
+        .filter(|w| !w.is_empty() && !w.chars().all(|c| MARKS.contains(c)))
         .count()
+}
+
+/// Brings every stored `word_count` up to the current rule (entries saved before markdown
+/// counted marks as words). Returns the number of rows changed.
+pub async fn refresh_journal_word_counts(pool: &SqlitePool) -> sqlx::Result<u64> {
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query("SELECT user_id, date, body, word_count FROM journal_entries")
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut changed = 0;
+    for r in rows {
+        let words = count_words(r.get::<&str, _>("body")) as i64;
+        if words != r.get::<i64, _>("word_count") {
+            sqlx::query("UPDATE journal_entries SET word_count = ? WHERE user_id = ? AND date = ?")
+                .bind(words)
+                .bind(r.get::<&str, _>("user_id"))
+                .bind(r.get::<&str, _>("date"))
+                .execute(&mut *tx)
+                .await?;
+            changed += 1;
+        }
+    }
+    tx.commit().await?;
+    Ok(changed)
 }
 
 #[derive(Debug, Serialize)]

@@ -55,6 +55,7 @@ pub async fn init_db(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
 
     MIGRATOR.run(&pool).await?;
     backfill_short_names(&pool).await?;
+    crate::routes::journal::refresh_journal_word_counts(&pool).await?;
     seed_common_dishes(&pool).await?;
 
     Ok(pool)
