@@ -53,7 +53,10 @@
           <div class="titles">
             <h3 class="wname">{routineName}</h3>
             <p class="wmeta tabular">
-              {#if minutes !== null}{minutes} min · {/if}{doneCount} of {exercises.length} done
+              <!-- One string: a space at the end of an {#if} block is dropped. -->
+              {[minutes !== null ? `${minutes} min` : null, `${doneCount} of ${exercises.length} done`]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           </div>
           {#if completion === 'mark_done'}

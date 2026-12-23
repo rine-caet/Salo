@@ -29,7 +29,7 @@
   async function syncNow() {
     const hadQueued = salo.queuedCount > 0;
     await salo.syncNow();
-    if (!salo.online) salo.toast('Syncing requires server connection');
+    if (!salo.online) salo.toast('Syncing needs your Salo server, and it can’t be reached');
     else if (!hadQueued) salo.toast('Everything is synced');
   }
 
@@ -37,7 +37,7 @@
     try {
       await api.downloadExport(format);
     } catch (err) {
-      salo.toast(err instanceof ApiError ? 'Export failed' : 'Export requires server connection');
+      salo.toast(err instanceof ApiError ? 'Export failed. Try again.' : 'Export needs your Salo server, and it can’t be reached');
     }
   }
 </script>

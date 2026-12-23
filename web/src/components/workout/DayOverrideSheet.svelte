@@ -109,6 +109,13 @@
     void run({ kind: 'swap', other: swapWith }, `Swapped ${shortDate(date)} ⇄ ${shortDate(swapWith)}`);
   }
 
+  /** To the Routines sub-tab with a new routine's editor open; from Plan too. */
+  function newRoutine() {
+    onClose();
+    workouts.openNewRoutine();
+    salo.setTab('workout');
+  }
+
   function reset() {
     void run({ kind: 'reset' }, 'Back to the weekly plan');
   }
@@ -141,11 +148,14 @@
       {/each}
     </div>
     {#if workouts.routines.length === 0}
-      <p class="muted">No routines yet. Make one under Routines.</p>
+      <p class="muted">No routines yet: make one, then give it this weekday.</p>
     {/if}
 
     <button type="button" class="salo-btn-primary apply" disabled={!canApply} onclick={apply}>
       Apply
+    </button>
+    <button type="button" class="salo-btn-secondary ghost wide new-routine" onclick={newRoutine}>
+      + New routine
     </button>
 
     <div class="swap">

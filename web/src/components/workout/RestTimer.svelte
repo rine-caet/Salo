@@ -48,7 +48,7 @@
 
 {#if rest && remaining > 0}
   <section class="salo-card rest" aria-label="Rest timer">
-    <svg class="ring" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+    <svg class="dial" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
       <circle cx="22" cy="22" r={RADIUS} fill="none" stroke="var(--hair-strong)" stroke-width="4" />
       <circle
         cx="22"
@@ -89,7 +89,8 @@
     min-width: 0;
   }
 
-  .ring {
+  /* Not "ring": Tailwind's ring utility would draw a square box-shadow around it. */
+  .dial {
     flex-shrink: 0;
   }
 

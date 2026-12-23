@@ -98,6 +98,7 @@
       value={draft.hair_style}
       onChange={(v) => set('hair_style', v as HeroDraft['hair_style'])}
       ariaLabel="Hair style"
+      perRow={3}
     />
   </div>
   {@render swatches(swatchRows[1])}
