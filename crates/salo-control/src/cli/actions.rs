@@ -18,6 +18,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 pub const SALO_ADMIN: &str = "/usr/local/bin/salo-admin";
+/// A server older than 0.4.0-pre5 doesn't know `reset-password` and would start serving
+/// instead. It can never listen on this host name, so it stops with an error. salo-admin
+/// sets the same one for a Dedicated install.
+pub const NO_LISTEN_HOST: &str = "reset-password.invalid";
+/// The first server API level with `reset-password`.
+const RESET_API_LEVEL: u32 = 7;
 const START_WAIT: Duration = Duration::from_secs(15);
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
@@ -60,6 +66,7 @@ pub fn admin_args(a: &Action) -> Option<Vec<String>> {
         Action::Check => vec!["db-check".into()],
         Action::Update { bundle } => vec!["update".into(), bundle.to_string_lossy().into_owned()],
         Action::Reset => vec!["factory-reset".into()],
+        Action::ResetPassword { username } => vec!["reset-password".into(), username.clone()],
         Action::Logs { lines, follow: false } => vec!["logs".into(), lines.to_string()],
         _ => return None,
     };
@@ -155,7 +162,7 @@ fn run_admin(argv: Vec<String>) -> i32 {
 
 /// salo-admin with its output captured (sudo still asks on the terminal).
 fn admin_output(argv: Vec<String>) -> Result<String, i32> {
-    match admin_command(argv).stdout(Stdio::piped()).output() {
+    match admin_command(argv).stdout(Stdio::piped()).stderr(Stdio::inherit()).output() {
         Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => Err(out.status.code().unwrap_or(1)),
         Err(err) => {
@@ -653,6 +660,69 @@ fn confirmed(word: &str, yes: bool) -> bool {
     }
 }
 
+/// `salo-server reset-password` for a Portable or user-service install, run as this user
+/// with that install's data settings.
+pub fn reset_password_command(i: &Install, username: &str) -> Command {
+    let mut cmd = Command::new(&i.server_bin);
+    cmd.args(["reset-password", username])
+        .envs(i.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .env("SALO_DB_PATH", &i.db_path)
+        .env("SALO_HOST", NO_LISTEN_HOST);
+    cmd
+}
+
+/// Runs a reset-password command and returns the password, which is all a current server
+/// prints. The server's own error messages (unknown user) go straight to the terminal.
+pub fn temporary_password(cmd: &mut Command) -> Result<String, String> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let out = cmd
+        .output()
+        .map_err(|e| format!("couldn't run {}: {e}", cmd.get_program().to_string_lossy()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    match (out.status.success(), lines.next(), lines.next()) {
+        (true, Some(password), None) => Ok(password.to_string()),
+        _ => Err("the password wasn't reset. If the server is older than 0.4.0-pre5, update it first."
+            .into()),
+    }
+}
+
+fn reset_password(i: &Install, username: &str, yes: bool) -> i32 {
+    if i.kind != InstallKind::Dedicated && !i.db_path.is_file() {
+        eprintln!("salo: there's no database at {} yet.", i.db_path.display());
+        return 1;
+    }
+    // Without the settings file the port is a guess, and could be another server's.
+    if i.settings_readable
+        && is_running(i)
+        && probe_health(i.port).api_level.is_some_and(|level| level < RESET_API_LEVEL)
+    {
+        eprintln!("salo: this server is too old to reset passwords. Update it to 0.4.0-pre5 or later.");
+        return 1;
+    }
+    println!("This gives {username} a new temporary password and signs them out on their devices.");
+    if !confirmed(username, yes) {
+        return 1;
+    }
+    let mut cmd = match i.kind {
+        InstallKind::Dedicated => admin_command(
+            admin_args(&Action::ResetPassword { username: username.to_string() }).unwrap_or_default(),
+        ),
+        _ => reset_password_command(i, username),
+    };
+    match temporary_password(&mut cmd) {
+        Ok(password) => {
+            println!("Temporary password for {username}:\n\n  {password}\n");
+            println!("They sign in with it, then choose their own under Profile > Settings.");
+            0
+        }
+        Err(err) => {
+            eprintln!("salo: {err}");
+            1
+        }
+    }
+}
+
 /// Carries out `cli.action` on `i`. Help, version, status and the menu are handled by the
 /// caller.
 pub fn run(i: &Install, found: &[Install], cli: &Cli) -> i32 {
@@ -668,6 +738,7 @@ pub fn run(i: &Install, found: &[Install], cli: &Cli) -> i32 {
         Action::Boot(on) => boot(i, *on),
         Action::Tailscale(mode) => tailscale(i, *mode),
         Action::Update { bundle } => update(i, bundle),
+        Action::ResetPassword { username } => reset_password(i, username, cli.yes),
         Action::Backups => match list_backups(i) {
             Ok(list) => {
                 print_backups(&list);
@@ -773,6 +844,10 @@ mod tests {
             v(&["update", "/tmp/b.tar.gz"])
         );
         assert_eq!(admin_args(&Action::Reset), v(&["factory-reset"]));
+        assert_eq!(
+            admin_args(&Action::ResetPassword { username: "al ice".into() }),
+            v(&["reset-password", "al ice"])
+        );
         assert_eq!(admin_args(&Action::Logs { lines: 80, follow: false }), v(&["logs", "80"]));
         assert_eq!(admin_args(&Action::Logs { lines: 80, follow: true }), None);
         assert_eq!(admin_args(&Action::Status), None);
@@ -865,6 +940,57 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
         fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A Portable-like install whose "server" is a shell script named reset-password, so
+    /// that `sh reset-password <username>` runs it.
+    fn stub_install(tag: &str, script: &str) -> (PathBuf, Install) {
+        let base = crate::cli::testutil::temp_dir(tag);
+        crate::cli::testutil::write(&base.join("reset-password"), script);
+        let install = Install {
+            kind: InstallKind::Portable,
+            port: 1,
+            host: "0.0.0.0".into(),
+            db_path: base.join("data/salo.db"),
+            server_bin: "sh".into(),
+            root: Some(base.clone()),
+            env: vec![
+                ("SALO_HOST".into(), "0.0.0.0".into()),
+                ("SALO_DB_PATH".into(), "./data/salo.db".into()),
+                ("SALO_EXTERNAL_LOOKUPS".into(), "false".into()),
+            ],
+            settings_readable: true,
+        };
+        (base, install)
+    }
+
+    fn run_stub(tag: &str, script: &str) -> (PathBuf, Result<String, String>) {
+        let (base, install) = stub_install(tag, script);
+        let mut cmd = reset_password_command(&install, "al ice");
+        cmd.current_dir(&base);
+        let result = temporary_password(&mut cmd);
+        fs::remove_dir_all(&base).unwrap();
+        (base, result)
+    }
+
+    #[test]
+    fn reset_password_uses_the_installs_data_settings() {
+        let (base, got) = run_stub(
+            "reset-pw-ok",
+            "echo \"$1|$SALO_DB_PATH|$SALO_HOST|$SALO_EXTERNAL_LOOKUPS\"\n",
+        );
+        // The absolute database path, the unbindable host, and the other settings as they are.
+        assert_eq!(
+            got,
+            Ok(format!("al ice|{}|{NO_LISTEN_HOST}|false", base.join("data/salo.db").display()))
+        );
+    }
+
+    #[test]
+    fn reset_password_fails_unless_the_server_prints_just_a_password() {
+        assert!(run_stub("reset-pw-fail", "echo secret; exit 1\n").1.is_err());
+        assert!(run_stub("reset-pw-empty", "exit 0\n").1.is_err());
+        assert!(run_stub("reset-pw-log", "echo starting; echo listening\n").1.is_err());
     }
 
     #[test]

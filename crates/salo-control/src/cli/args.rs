@@ -54,6 +54,7 @@ pub enum Action {
     Boot(bool),
     Tailscale(TsMode),
     Reset,
+    ResetPassword { username: String },
     Control,
     Version,
     Help,
@@ -100,13 +101,14 @@ fn allowed(flag: &str) -> &'static str {
         "--install" => "dedicated, portable or user",
         "--logs" => "a number of lines from 1 to 2000",
         "--update" => "the path to a Salo bundle (.tar.gz)",
+        "--reset-password" => "a username",
         _ => "a value",
     }
 }
 
 const ACTION_WORDS: &[&str] = &[
     "start", "stop", "restart", "status", "logs", "follow", "backup", "backups", "restore",
-    "check", "update", "boot", "tailscale", "reset", "control", "version", "help",
+    "check", "update", "boot", "tailscale", "reset", "reset-password", "control", "version", "help",
 ];
 
 /// Parses the arguments after the program name.
@@ -175,6 +177,12 @@ pub fn parse_args(args: &[String]) -> Result<Cli, ArgError> {
                 }))
             }
             "--reset" => Some(Action::Reset),
+            "--reset-password" => {
+                let name = value.map(str::trim).filter(|v| !v.is_empty());
+                let username = name.ok_or(ArgError::MissingValue("--reset-password"))?.to_string();
+                consumed = true;
+                Some(Action::ResetPassword { username })
+            }
             "--control" => Some(Action::Control),
             "-V" | "--version" => Some(Action::Version),
             "-h" | "--help" => Some(Action::Help),
@@ -260,6 +268,10 @@ mod tests {
         assert_eq!(action("--tailscale private"), Action::Tailscale(TsMode::Private));
         assert_eq!(action("--tailscale public"), Action::Tailscale(TsMode::Public));
         assert_eq!(action("--reset"), Action::Reset);
+        assert_eq!(
+            action("--reset-password alice"),
+            Action::ResetPassword { username: "alice".into() }
+        );
         assert_eq!(action("--control"), Action::Control);
         assert_eq!(action("--version"), Action::Version);
         assert_eq!(action("-V"), Action::Version);
@@ -311,6 +323,11 @@ mod tests {
             Err(ArgError::BadValue { flag: "--install", value: "docker".into() })
         );
         assert_eq!(parse("--update"), Err(ArgError::MissingValue("--update")));
+        assert_eq!(parse("--reset-password"), Err(ArgError::MissingValue("--reset-password")));
+        assert_eq!(
+            parse("--reset-password --yes"),
+            Err(ArgError::MissingValue("--reset-password"))
+        );
         assert_eq!(parse("--update --yes"), Err(ArgError::MissingValue("--update")));
     }
 
