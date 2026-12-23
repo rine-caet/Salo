@@ -671,17 +671,21 @@ pub fn reset_password_command(i: &Install, username: &str) -> Command {
     cmd
 }
 
-/// Runs a reset-password command and returns the password, which is all a current server
-/// prints. The server's own error messages (unknown user) go straight to the terminal.
+/// Runs a reset-password command and returns the password: a current server prints nothing
+/// else on stdout. Its error messages (unknown user) are passed on to the terminal.
 pub fn temporary_password(cmd: &mut Command) -> Result<String, String> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    cmd.stdin(Stdio::null());
     let out = cmd
         .output()
         .map_err(|e| format!("couldn't run {}: {e}", cmd.get_program().to_string_lossy()))?;
+    let errors = String::from_utf8_lossy(&out.stderr);
+    eprint!("{errors}");
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    match (out.status.success(), lines.next(), lines.next()) {
-        (true, Some(password), None) => Ok(password.to_string()),
+    // The last line, in case sudo printed a notice of its own first.
+    match text.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+        Some(password) if out.status.success() => Ok(password.to_string()),
+        // The server said why itself.
+        _ if errors.contains("reset-password: ") => Err("the password wasn't reset.".into()),
         _ => Err("the password wasn't reset. If the server is older than 0.4.0-pre5, update it first."
             .into()),
     }
@@ -987,10 +991,14 @@ mod tests {
     }
 
     #[test]
-    fn reset_password_fails_unless_the_server_prints_just_a_password() {
-        assert!(run_stub("reset-pw-fail", "echo secret; exit 1\n").1.is_err());
+    fn reset_password_needs_success_and_a_password() {
+        // An old server that started up instead, then failed to listen.
+        let err = run_stub("reset-pw-old", "echo starting; echo 'Error: lookup' >&2; exit 1\n").1;
+        assert!(err.unwrap_err().contains("older"));
+        let err = run_stub("reset-pw-user", "echo \"reset-password: no user\" >&2; exit 1\n").1;
+        assert_eq!(err, Err("the password wasn't reset.".into()));
         assert!(run_stub("reset-pw-empty", "exit 0\n").1.is_err());
-        assert!(run_stub("reset-pw-log", "echo starting; echo listening\n").1.is_err());
+        assert_eq!(run_stub("reset-pw-notice", "echo notice; echo pw\n").1, Ok("pw".into()));
     }
 
     #[test]
