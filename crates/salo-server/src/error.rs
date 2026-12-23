@@ -73,17 +73,22 @@ impl IntoResponse for AppError {
 }
 
 impl AppError {
-    /// Database and internal failures, which say nothing about the request itself: retrying
-    /// later may well work. A constraint the data breaks, or a missing row, is not one.
+    /// A passing database fault (busy, locked, disk full, I/O, no free connection): the same
+    /// request may work later. Anything that would fail the same way every time is not one, or
+    /// a single bad change would hold a client's whole sync queue.
     pub fn is_server_fault(&self) -> bool {
-        match self {
-            Self::Sqlx(sqlx::Error::RowNotFound) => false,
-            Self::Sqlx(sqlx::Error::Database(db)) => {
-                !(db.is_unique_violation()
-                    || db.is_foreign_key_violation()
-                    || db.is_check_violation())
-            }
-            Self::Sqlx(_) | Self::Internal(_) => true,
+        let Self::Sqlx(err) = self else {
+            return false;
+        };
+        match err {
+            sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_) => true,
+            sqlx::Error::WorkerCrashed => true,
+            sqlx::Error::Database(db) => db
+                .code()
+                .and_then(|c| c.parse::<u32>().ok())
+                // SQLite's primary code: BUSY, LOCKED, NOMEM, READONLY, IOERR, FULL,
+                // CANTOPEN, PROTOCOL.
+                .is_some_and(|c| matches!(c & 0xff, 5 | 6 | 7 | 8 | 10 | 13 | 14 | 15)),
             _ => false,
         }
     }

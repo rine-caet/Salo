@@ -189,7 +189,8 @@
       {:else}
         <p class="body">
           Salo makes a temporary password for {resetFor.username} and signs them out on every
-          device. Changes their devices haven’t synced yet stay there until they sign in again.
+          device within an hour. Changes their devices haven’t synced yet stay there until they sign
+          in again.
         </p>
         {#if !salo.online}
           <p class="note">This needs your Salo server, and this device is offline right now.</p>

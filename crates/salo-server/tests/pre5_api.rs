@@ -430,15 +430,26 @@ async fn sync_batch_answers_503_on_a_database_error() {
         .await;
     assert_eq!(r["errors"].as_array().unwrap().len(), 1, "{r}");
 
-    srv.sql_exec("DROP TABLE water_entries").await;
+    // An error the same op hits every time is reported for that op, so it can't hold the queue.
+    srv.sql_exec(
+        "CREATE TRIGGER no_water BEFORE INSERT ON water_entries BEGIN SELECT RAISE(ABORT, 'nope'); END",
+    )
+    .await;
+    let add = json!({ "operations": [{ "op": "add_water", "client_uuid": "w1", "date": "2026-12-20", "ml": 250 }] });
     let (st, body) = srv
-        .req(
-            Method::POST,
-            "/api/v1/sync/batch",
-            Some(&tok),
-            Some(json!({ "operations": [{ "op": "add_water", "client_uuid": "w1", "date": "2026-12-20", "ml": 250 }] })),
-        )
+        .req(Method::POST, "/api/v1/sync/batch", Some(&tok), Some(add.clone()))
         .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["errors"].as_array().unwrap().len(), 1, "{body}");
+    srv.sql_exec("DROP TRIGGER no_water").await;
+
+    // A passing fault (another writer holds the database) keeps the whole queue for a retry.
+    let mut writer = srv.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *writer).await.unwrap();
+    let (st, body) = srv
+        .req(Method::POST, "/api/v1/sync/batch", Some(&tok), Some(add))
+        .await;
+    sqlx::query("ROLLBACK").execute(&mut *writer).await.unwrap();
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{body}");
 }
 

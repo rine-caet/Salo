@@ -46,7 +46,7 @@
     try {
       await api.changePassword(current, next);
       onClose();
-      salo.toast('Password changed. Your other devices will ask you to sign in again.');
+      salo.toast('Password changed. Your other devices will ask you to sign in again within an hour.');
     } catch (err) {
       error = friendlyError(err, 'Couldn’t change the password. Try again.');
     } finally {

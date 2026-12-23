@@ -96,7 +96,7 @@
       </SettingRow>
       <SettingRow
         label="Password"
-        hint={salo.online ? 'Your other devices will need to sign in again' : 'Needs your Salo server: you’re offline'}
+        hint={salo.online ? 'Your other devices will need to sign in again within an hour' : 'Needs your Salo server: you’re offline'}
       >
         <button type="button" class="salo-btn-secondary act" disabled={!salo.online} onclick={() => (passwordOpen = true)}>
           Change
