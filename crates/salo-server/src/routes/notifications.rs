@@ -264,7 +264,7 @@ pub async fn put_notification_settings(
         Some(tags) => tags
             .into_iter()
             .map(|t| t.trim().to_lowercase())
-            .filter(|t| !t.is_empty() && t.len() <= 32)
+            .filter(|t| !t.is_empty() && t.chars().count() <= 32)
             .collect::<Vec<_>>(),
         None => current.remind_tags,
     };
@@ -317,20 +317,39 @@ pub async fn get_upcoming_reminders(
     }))
 }
 
+/// Admins may point ntfy at their own network; members go through the public-only client.
+fn ntfy_client(state: &AppState, is_admin: bool) -> &reqwest::Client {
+    if is_admin {
+        &state.http
+    } else {
+        &state.public_http
+    }
+}
+
+/// Posts to ntfy. A title that is not plain ASCII can't be an HTTP header, so it goes in the
+/// `title` query parameter, which ntfy reads the same way.
 async fn post_ntfy_message(
     http: &reqwest::Client,
     url: &str,
     title: &str,
     body: &str,
 ) -> AppResult<()> {
-    let resp = http
-        .post(url)
-        .header("Title", title)
-        .header("Priority", "default")
-        .body(body.to_string())
-        .send()
-        .await
-        .map_err(|e| AppError::BadRequest(format!("ntfy request failed: {e}")))?;
+    let mut target = reqwest::Url::parse(url)
+        .map_err(|_| AppError::BadRequest("invalid ntfy_url".to_string()))?;
+    let plain = title.bytes().all(|b| (0x20..0x7f).contains(&b));
+    if !plain {
+        target.query_pairs_mut().append_pair("title", title);
+    }
+    let mut req = http.post(target).header("Priority", "default");
+    if plain {
+        req = req.header("Title", title);
+    }
+    let resp = req.body(body.to_string()).send().await.map_err(|e| {
+        AppError::BadRequest(format!(
+            "ntfy request failed: {}",
+            crate::providers::web_import::error_chain(&e)
+        ))
+    })?;
     if !resp.status().is_success() {
         return Err(AppError::BadRequest(format!(
             "ntfy returned HTTP {}",
@@ -364,7 +383,13 @@ pub async fn send_test_notification(
                 upcoming[0].due_date
             )
         };
-        post_ntfy_message(&state.http, url, "Salo Quests Reminder Test", &body).await?;
+        post_ntfy_message(
+            ntfy_client(&state, user.is_admin),
+            url,
+            "Salo Quests Reminder Test",
+            &body,
+        )
+        .await?;
         Ok(Json(serde_json::json!({
             "ok": true,
             "delivered_via": "ntfy",
@@ -386,9 +411,10 @@ async fn run_notification_tick(state: &AppState) -> AppResult<()> {
 
     let rows = sqlx::query(
         r#"
-        SELECT user_id
-        FROM notification_settings
-        WHERE enabled = 1 AND ntfy_url IS NOT NULL AND TRIM(ntfy_url) != ''
+        SELECT ns.user_id, u.is_admin
+        FROM notification_settings ns
+        JOIN users u ON u.id = ns.user_id
+        WHERE ns.enabled = 1 AND ns.ntfy_url IS NOT NULL AND TRIM(ns.ntfy_url) != ''
         "#,
     )
     .fetch_all(&state.pool)
@@ -396,6 +422,7 @@ async fn run_notification_tick(state: &AppState) -> AppResult<()> {
 
     for row in rows {
         let user_id: String = row.get("user_id");
+        let http = ntfy_client(state, row.get::<i64, _>("is_admin") != 0);
         let settings = load_notification_settings(&state.pool, &user_id).await?;
         if current_hour < settings.notify_hour {
             continue;
@@ -437,7 +464,7 @@ async fn run_notification_tick(state: &AppState) -> AppResult<()> {
                 rem.title, when_text, rem.due_date, label
             );
 
-            if let Err(err) = post_ntfy_message(&state.http, ntfy_url, &title, &body).await {
+            if let Err(err) = post_ntfy_message(http, ntfy_url, &title, &body).await {
                 tracing::warn!(user_id = %user_id, error = %err, "failed to deliver ntfy notification");
                 continue;
             }
@@ -474,4 +501,64 @@ pub fn spawn_notification_scheduler(state: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Serves one request and returns its head (request line and headers).
+    async fn capture_one() -> (String, tokio::task::JoinHandle<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/salo-topic", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let mut head = Vec::new();
+            loop {
+                let n = sock.read(&mut buf).await.unwrap();
+                head.extend_from_slice(&buf[..n]);
+                if n == 0 || head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&head).to_string()
+        });
+        (url, handle)
+    }
+
+    #[tokio::test]
+    async fn non_ascii_titles_are_delivered() {
+        let (url, server) = capture_one().await;
+        post_ntfy_message(
+            &reqwest::Client::new(),
+            &url,
+            "Salo Quest Due: 買い物",
+            "買い物 is due today",
+        )
+        .await
+        .expect("delivered");
+        let head = server.await.unwrap();
+        let line = head.lines().next().unwrap();
+        let target =
+            reqwest::Url::parse(&format!("http://x{}", line.split(' ').nth(1).unwrap())).unwrap();
+        let title: Vec<_> = target.query_pairs().filter(|(k, _)| k == "title").collect();
+        assert_eq!(title.len(), 1, "{head}");
+        assert_eq!(title[0].1, "Salo Quest Due: 買い物");
+    }
+
+    #[tokio::test]
+    async fn ascii_titles_stay_in_the_header() {
+        let (url, server) = capture_one().await;
+        post_ntfy_message(&reqwest::Client::new(), &url, "Salo Quest Due: Seeds", "x")
+            .await
+            .expect("delivered");
+        let head = server.await.unwrap().to_ascii_lowercase();
+        assert!(head.contains("title: salo quest due: seeds"), "{head}");
+        assert!(head.starts_with("post /salo-topic http/1.1"), "{head}");
+    }
 }

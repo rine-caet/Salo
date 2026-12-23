@@ -24,9 +24,7 @@ impl Config {
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8080);
-        let db_path = PathBuf::from(
-            std::env::var("SALO_DB_PATH").unwrap_or_else(|_| "./data/salo.db".to_string()),
-        );
+        let db_path = Self::db_path_from_env();
 
         let jwt_secret = match std::env::var("SALO_JWT_SECRET") {
             Ok(secret) if secret.trim().len() >= 16 => secret,
@@ -47,6 +45,13 @@ impl Config {
             usda_api_key,
             external_lookups,
         })
+    }
+
+    /// The database file: `SALO_DB_PATH`, or `./data/salo.db`.
+    pub fn db_path_from_env() -> PathBuf {
+        PathBuf::from(
+            std::env::var("SALO_DB_PATH").unwrap_or_else(|_| "./data/salo.db".to_string()),
+        )
     }
 }
 

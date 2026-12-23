@@ -35,13 +35,18 @@ Maintenance
   --boot on|off      Start the server when the computer starts
   --reset            Factory reset: removes every account and entry
                      (a safety copy is made first)
+  --reset-password NAME
+                     Give an account a new temporary password, e.g. when the
+                     admin has forgotten theirs. Members can ask the admin,
+                     who resets it in the app.
   --version          Show the version
   --help             Show this guide
 
 Options
   --install KIND     Which install to act on, when there is more than one:
                      dedicated, portable or user
-  --yes              Don't ask before --restore or --reset (for scripts)
+  --yes              Don't ask before --restore, --reset or --reset-password
+                     (for scripts)
 
 Where things live
   Dedicated  data in /var/lib/salo, settings in /etc/salo/salo.env.
@@ -75,7 +80,7 @@ mod tests {
         for flag in [
             "--start", "--stop", "--restart", "--status", "--logs", "--follow", "--backup",
             "--backups", "--restore", "--check", "--update", "--boot", "--tailscale", "--reset",
-            "--control", "--version", "--help", "--install", "--yes",
+            "--reset-password", "--control", "--version", "--help", "--install", "--yes",
         ] {
             assert!(text.contains(flag), "guide is missing {flag}");
         }

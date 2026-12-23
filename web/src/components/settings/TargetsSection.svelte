@@ -19,9 +19,10 @@
     { value: 'custom', label: 'Custom' },
   ];
   const GOALS: { value: GoalType; label: string }[] = [
-    { value: 'lose', label: 'Lose weight' },
+    // Short, so all three fit beside the row label on a phone.
+    { value: 'lose', label: 'Lose' },
     { value: 'maintain', label: 'Maintain' },
-    { value: 'gain', label: 'Gain weight' },
+    { value: 'gain', label: 'Gain' },
   ];
   type MacroField = 'kcal' | 'protein_g' | 'carbs_g' | 'fat_g';
   const MACRO_FIELDS: { field: MacroField; label: string; unit: string; max: number; hint?: string }[] = [

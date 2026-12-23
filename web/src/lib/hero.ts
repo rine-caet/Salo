@@ -97,6 +97,18 @@ export function hearthOffered(
 }
 
 /** HP is capped at the maximum, so the toast names the HP actually restored (none at full HP). */
+/**
+ * The toast after XP, coins or HP change, or null for none. Nutrition-only mode hides the hero,
+ * so it gets none.
+ */
+export function rpgToast(delta: RpgDeltaResult, nutritionOnly: boolean): string | null {
+  if (nutritionOnly) return null;
+  if (delta.leveled_up) return `Level up! Lv ${delta.level} · +25 bonus coins`;
+  if (delta.xp_delta > 0 || delta.coins_delta > 0) return `+${delta.xp_delta} XP · +${delta.coins_delta} coins`;
+  if (delta.hp_delta < 0) return `−${Math.abs(delta.hp_delta)} HP`;
+  return null;
+}
+
 export function hearthToast(delta: RpgDeltaResult): string {
   if (delta.leveled_up) return `Level up! Lv ${delta.level}`;
   const hp = delta.hp_delta > 0 ? ` · +${delta.hp_delta} HP` : '';

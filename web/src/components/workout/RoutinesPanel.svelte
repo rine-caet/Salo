@@ -30,6 +30,13 @@
   let editor = $state<{ id: string | null } | null>(null);
   let listEl: HTMLUListElement | undefined = $state();
 
+  // A day's "Change" sheet asked for a new routine.
+  $effect(() => {
+    if (!workouts.newRoutineRequest) return;
+    workouts.newRoutineRequest = false;
+    editor = { id: null };
+  });
+
   /** The strip's selected weekday (0 = Sunday); today until a cell is tapped. */
   let picked = $state<number | null>(null);
   const selected = $derived(picked ?? new Date().getDay());

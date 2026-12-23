@@ -179,17 +179,17 @@
           <button
             type="button"
             onclick={() => void launchCamera()}
-            class="rounded-lg border border-[var(--amber)]/40 bg-[var(--bg-card)] px-2.5 py-1 text-xs font-semibold text-[var(--text)]"
+            class="min-h-[44px] rounded-lg border border-[var(--amber)]/40 bg-[var(--bg-card)] px-3 py-1 text-xs font-semibold text-[var(--text)]"
           >
-            Retry Camera
+            Try again
           </button>
           {#if needsSettings}
             <button
               type="button"
               onclick={() => void openScannerAppSettings()}
-              class="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--on-accent)]"
+              class="min-h-[44px] rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--on-accent)]"
             >
-              Open App Settings
+              Open settings
             </button>
           {/if}
         </div>

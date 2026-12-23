@@ -493,7 +493,8 @@
 
     <div class="footer">
       {#if editing}
-        <button type="button" class="delete" onclick={remove}>Delete</button>
+        <!-- It archives: the quest leaves the board and stays in Archive, where it can come back. -->
+        <button type="button" class="delete" onclick={remove}>Archive</button>
       {/if}
       <button type="submit" class="salo-btn-primary submit" disabled={submitting || !valid}>
         {submitLabel}

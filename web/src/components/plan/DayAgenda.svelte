@@ -13,6 +13,7 @@
   } from '../../lib/calendar';
   import { currentDay } from '../../lib/currentDay.svelte';
   import { salo } from '../../lib/state.svelte';
+  import { openQuestSheet } from '../../lib/stores/planUi.svelte';
   import { liveRead } from '../../lib/stores/quests.svelte';
   import { water } from '../../lib/stores/water.svelte';
   import { litres } from '../../lib/water';
@@ -108,8 +109,19 @@
     <PixelEmpty
       art="planner"
       title="Nothing planned for this day"
-      body="A free day by the fire. Add a quest or a workout with the + button."
+      body={date >= today
+        ? 'A free day by the fire. Add a to-do for this day, or change its workout with Swap.'
+        : 'A free day by the fire.'}
     />
+    {#if date >= today}
+      <button
+        type="button"
+        class="salo-btn-secondary add-todo"
+        onclick={() => openQuestSheet({ mode: 'new', kind: 'todo', date })}
+      >
+        Add a to-do for this day
+      </button>
+    {/if}
   {:else}
     {#each rows.dailies as r (r.task.id)}
       <TaskRow task={r.task} {date} done={r.done} locked={r.locked} />
@@ -121,6 +133,11 @@
 </section>
 
 <style>
+  .add-todo {
+    display: flex;
+    margin: 0 auto var(--s-3);
+  }
+
   .head {
     display: flex;
     align-items: center;

@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { api } from './api';
 import {
   appendRejected,
+  createFlushRunner,
   ownedBy,
   sortBatchOutcome,
   supersededIds,
@@ -122,7 +123,6 @@ interface SaloOfflineSchema extends DBSchema {
 }
 
 let dbPromise: Promise<IDBPDatabase<SaloOfflineSchema>> | null = null;
-let flushInFlight: { userId: string; promise: Promise<FlushResult> } | null = null;
 let outboxUser: string | null = null;
 // Ops handed to enqueueSyncOp and not yet written: counted as queued, so a load that checks
 // the queue right after a tap still sees the tap's op.
@@ -318,22 +318,16 @@ export async function clearLocalCaches(): Promise<void> {
  * session's token: call it only for the user that token belongs to. Unstamped ops are stamped
  * with the user first. After a 2xx answer every sent op leaves the queue; the ones the server
  * refused go to the `sync_rejected` record in the same transaction. Rejects when the batch
- * fails as a whole (offline, 5xx), leaving the queue as it was.
+ * fails as a whole (offline, 5xx), leaving the queue as it was. A call made while this user's
+ * flush runs waits for it and then sends the ops queued meanwhile (`createFlushRunner`).
  */
 export async function flushSyncQueue(userId: string | null = outboxUser): Promise<FlushResult> {
   if (!userId) return { synced: 0, remaining: await getQueueCount(userId), rejected: 0 };
-  while (flushInFlight) {
-    if (flushInFlight.userId === userId) return flushInFlight.promise;
-    await flushInFlight.promise.catch(() => undefined);
-  }
-  const promise = flushFor(userId);
-  flushInFlight = { userId, promise };
-  try {
-    return await promise;
-  } finally {
-    if (flushInFlight?.promise === promise) flushInFlight = null;
-  }
+  return runFlush(userId);
 }
+
+// One flush at a time; a flush that joins a running one also sends what was queued meanwhile.
+const runFlush = createFlushRunner((userId: string) => flushFor(userId));
 
 async function flushFor(userId: string): Promise<FlushResult> {
   const db = await getDb();

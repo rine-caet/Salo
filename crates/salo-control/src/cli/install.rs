@@ -120,7 +120,7 @@ fn unit_words(value: &str) -> Vec<String> {
     words
 }
 
-fn unit_lines<'a>(texts: &'a [String]) -> impl Iterator<Item = (&'a str, &'a str)> {
+fn unit_lines(texts: &[String]) -> impl Iterator<Item = (&str, &str)> {
     texts.iter().flat_map(|t| t.lines()).filter_map(|l| {
         let l = l.trim();
         if l.starts_with('#') || l.starts_with(';') {
@@ -152,7 +152,7 @@ pub fn parse_unit(texts: &[String]) -> (Vec<(String, String)>, Option<PathBuf>) 
             }
             "ExecStart" => {
                 exec = unit_words(value).into_iter().next().map(|w| {
-                    PathBuf::from(w.trim_start_matches(|c| matches!(c, '-' | '@' | ':' | '+' | '!')))
+                    PathBuf::from(w.trim_start_matches(['-', '@', ':', '+', '!']))
                 });
             }
             _ => {}

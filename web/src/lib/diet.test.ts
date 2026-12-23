@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  diaryReplyAction,
   amountForUnit,
   anchorForServing,
   applyEntryPatch,
@@ -510,4 +511,13 @@ test('kcal left label', () => {
   assert.equal(kcalLeftLabel(2350, 2100), '250 over');
   assert.equal(kcalLeftLabel(2100, 2100), '0 left');
   assert.equal(kcalLeftLabel(0, 12345.4), '12,345 left');
+});
+
+// A slow reply for a day the user has left must not replace the day on screen.
+test('diary_reply_for_another_day_is_dropped', () => {
+  assert.equal(diaryReplyAction({ requested: '2026-12-22', active: '2026-12-22', queued: 0 }), 'apply');
+  assert.equal(diaryReplyAction({ requested: '2026-12-22', active: '2026-12-23', queued: 0 }), 'drop');
+  assert.equal(diaryReplyAction({ requested: '2026-12-22', active: '2026-12-23', queued: 2 }), 'drop');
+  // Changes still queued are newer than the reply: the local copy stays.
+  assert.equal(diaryReplyAction({ requested: '2026-12-22', active: '2026-12-22', queued: 1 }), 'keep-local');
 });

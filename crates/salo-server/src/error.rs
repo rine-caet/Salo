@@ -27,6 +27,10 @@ pub enum AppError {
     #[error("{0}")]
     TooManyRequests(String),
 
+    /// A temporary failure: the client should keep its request and try again later.
+    #[error("{0}")]
+    ServiceUnavailable(String),
+
     #[error("validation error: {0}")]
     Validation(#[from] ValidationError),
 
@@ -47,6 +51,7 @@ impl IntoResponse for AppError {
             Self::NotFound(m) => (StatusCode::NOT_FOUND, m.clone()),
             Self::Conflict(m) => (StatusCode::CONFLICT, m.clone()),
             Self::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, m.clone()),
+            Self::ServiceUnavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.clone()),
             Self::Sqlx(err) => {
                 tracing::error!(error = %err, "database error");
                 (
@@ -64,6 +69,28 @@ impl IntoResponse for AppError {
         };
 
         (status, Json(json!({ "error": msg }))).into_response()
+    }
+}
+
+impl AppError {
+    /// A passing database fault (busy, locked, disk full, I/O, no free connection): the same
+    /// request may work later. Anything that would fail the same way every time is not one, or
+    /// a single bad change would hold a client's whole sync queue.
+    pub fn is_server_fault(&self) -> bool {
+        let Self::Sqlx(err) = self else {
+            return false;
+        };
+        match err {
+            sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_) => true,
+            sqlx::Error::WorkerCrashed => true,
+            sqlx::Error::Database(db) => db
+                .code()
+                .and_then(|c| c.parse::<u32>().ok())
+                // SQLite's primary code: BUSY, LOCKED, NOMEM, READONLY, IOERR, FULL,
+                // CANTOPEN, PROTOCOL.
+                .is_some_and(|c| matches!(c & 0xff, 5 | 6 | 7 | 8 | 10 | 13 | 14 | 15)),
+            _ => false,
+        }
     }
 }
 

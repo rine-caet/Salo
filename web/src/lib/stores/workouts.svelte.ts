@@ -93,6 +93,8 @@ class WorkoutStore {
   historyLoading = $state(false);
   /** A date whose override sheet should open once its day shows (from the Plan tab). */
   overrideRequest = $state<string | null>(null);
+  /** The Routines sub-tab should open a new routine's editor (from a day with none to pick). */
+  newRoutineRequest = $state(false);
 
   /** Every day loaded or changed this session, by date: what the reducers read. */
   private days = new Map<string, WorkoutDayResponse>();
@@ -211,6 +213,7 @@ class WorkoutStore {
     this.historyFrom = null;
     this.historyLoading = false;
     this.overrideRequest = null;
+    this.newRoutineRequest = false;
     this.serverHistory = null;
     this.historyFetched = false;
     this.dirtyDates.clear();
@@ -221,6 +224,12 @@ class WorkoutStore {
 
   setDate(iso: string): Promise<void> {
     return this.load(iso);
+  }
+
+  /** Shows the Routines sub-tab with a new routine's editor open. */
+  openNewRoutine(): void {
+    this.subTab = 'routines';
+    this.newRoutineRequest = true;
   }
 
   /** Shows `date` on the Session sub-tab with its override sheet open. */

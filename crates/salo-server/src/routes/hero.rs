@@ -379,7 +379,7 @@ pub(crate) async fn update_avatar_internal(
     let hair_style = match req.hair_style {
         Some(style) => {
             let trimmed = style.trim();
-            if trimmed.is_empty() || trimmed.len() > 32 {
+            if trimmed.is_empty() || trimmed.chars().count() > 32 {
                 return Err(AppError::BadRequest(
                     "hair_style must be 1..=32 characters".to_string(),
                 ));

@@ -24,8 +24,8 @@
     position: fixed;
     left: 16px;
     right: 16px;
-    /* Above the bottom bar. */
-    bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom, 0px));
+    /* Above the bottom bar and the round (+) that sits on it. */
+    bottom: calc(var(--nav-h) + var(--s-4) + var(--add-btn) + var(--s-3) + env(safe-area-inset-bottom, 0px));
     z-index: 60;
     display: flex;
     justify-content: center;

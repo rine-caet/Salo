@@ -1,9 +1,8 @@
 name: Release
 
+# Runs by hand only; releases are made by hand. Before using it to publish (run on a v* tag),
+# set the ANDROID_KEYSTORE_* secrets: without them the APK is signed with a throwaway key.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:

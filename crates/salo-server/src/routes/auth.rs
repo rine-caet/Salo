@@ -1,11 +1,11 @@
 //! Authentication, token rotation, and admin invite-code routes.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::Json;
 use chrono::{Duration, Utc};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::{
@@ -30,6 +30,25 @@ pub struct LoginRequest {
 #[derive(Debug, Deserialize)]
 pub struct RefreshRequest {
     pub refresh_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MemberDto {
+    pub id: String,
+    pub username: String,
+    pub is_admin: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TemporaryPasswordDto {
+    pub temporary_password: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,16 +79,13 @@ pub async fn register(
     Json(req): Json<RegisterRequest>,
 ) -> AppResult<Json<AuthResponse>> {
     let username = req.username.trim().to_string();
-    if username.len() < 3 || username.len() > 32 {
+    let n = username.chars().count();
+    if !(3..=32).contains(&n) {
         return Err(AppError::BadRequest(
             "username must be between 3 and 32 characters".to_string(),
         ));
     }
-    if req.password.len() < 8 {
-        return Err(AppError::BadRequest(
-            "password must be at least 8 characters".to_string(),
-        ));
-    }
+    validate_new_password(&req.password)?;
 
     state.login_limiter.check_and_record_with_limit(
         "register:__global__",
@@ -270,6 +286,140 @@ pub async fn logout(
     .await?;
 
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// The password rule shared by registration, password change and reset: at least 8 characters.
+pub fn validate_new_password(password: &str) -> AppResult<()> {
+    if password.chars().count() < 8 {
+        return Err(AppError::BadRequest(
+            "password must be at least 8 characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Sets a user's password and revokes every refresh token they hold, in one transaction.
+pub async fn set_password_and_revoke(
+    pool: &SqlitePool,
+    user_id: &str,
+    new_password: &str,
+) -> AppResult<()> {
+    let hash = hash_password(new_password)?;
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&hash)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        return Err(AppError::NotFound("user not found".to_string()));
+    }
+    sqlx::query(
+        "UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A random temporary password such as `k7mq-x2pw-9hzt` (no look-alike characters).
+pub fn generate_temporary_password() -> String {
+    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    let mut rng = rand::thread_rng();
+    let chars: Vec<char> = (0..12)
+        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .collect();
+    chars
+        .chunks(4)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Gives a user a fresh temporary password and signs them out everywhere; returns the password.
+pub async fn reset_password_internal(pool: &SqlitePool, user_id: &str) -> AppResult<String> {
+    let temporary = generate_temporary_password();
+    set_password_and_revoke(pool, user_id, &temporary).await?;
+    Ok(temporary)
+}
+
+/// `POST /auth/password`: changes the signed-in user's password. Every other session's refresh
+/// token is revoked; the reply carries a fresh pair for this one.
+pub async fn change_password(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<ChangePasswordRequest>,
+) -> AppResult<Json<AuthResponse>> {
+    let limit_key = format!("password:{}", auth.user_id);
+    state.login_limiter.check_and_record(&limit_key)?;
+
+    let row = sqlx::query("SELECT username, password_hash, is_admin FROM users WHERE id = ?")
+        .bind(&auth.user_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("account not found".to_string()))?;
+    let stored_hash: String = row.get("password_hash");
+    // 400, not 401: the session is fine, only the typed password is wrong.
+    if !verify_password(&req.current_password, &stored_hash) {
+        return Err(AppError::BadRequest(
+            "current password is incorrect".to_string(),
+        ));
+    }
+    validate_new_password(&req.new_password)?;
+
+    set_password_and_revoke(&state.pool, &auth.user_id, &req.new_password).await?;
+    state.login_limiter.reset(&limit_key);
+
+    let username: String = row.get("username");
+    let is_admin: i64 = row.get("is_admin");
+    issue_auth_tokens(&state, &auth.user_id, &username, is_admin != 0).await
+}
+
+/// `GET /admin/users`: every account on the server (Admin only).
+pub async fn list_users(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<MemberDto>>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("admin access required".to_string()));
+    }
+    let rows = sqlx::query(
+        "SELECT id, username, is_admin, created_at FROM users ORDER BY created_at ASC, username ASC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| MemberDto {
+                id: r.get("id"),
+                username: r.get("username"),
+                is_admin: r.get::<i64, _>("is_admin") != 0,
+                created_at: r.get("created_at"),
+            })
+            .collect(),
+    ))
+}
+
+/// `POST /admin/users/{id}/reset-password`: a temporary password for another member (Admin only).
+pub async fn admin_reset_password(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(user_id): Path<String>,
+) -> AppResult<Json<TemporaryPasswordDto>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("admin access required".to_string()));
+    }
+    if user_id == auth.user_id {
+        return Err(AppError::BadRequest(
+            "use Change password for your own account".to_string(),
+        ));
+    }
+    let temporary_password = reset_password_internal(&state.pool, &user_id).await?;
+    Ok(Json(TemporaryPasswordDto { temporary_password }))
 }
 
 /// Generates a 7-day invite code (Admin only).

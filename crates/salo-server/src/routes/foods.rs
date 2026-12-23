@@ -149,7 +149,7 @@ pub async fn import_food_url(
     State(state): State<AppState>,
     Json(req): Json<ImportUrlRequest>,
 ) -> AppResult<Json<ImportedNutritionPreview>> {
-    let preview = web_import::fetch_and_extract(&state.http, &req.url).await?;
+    let preview = web_import::fetch_and_extract(&state.public_http, &req.url).await?;
     Ok(Json(preview))
 }
 

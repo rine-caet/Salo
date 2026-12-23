@@ -27,6 +27,7 @@ import {
   refusedRecapChanges,
   restoreArt,
   restorePending,
+  rpgToast,
   syncStudio,
   weekStartIso,
   withHearth,
@@ -515,4 +516,17 @@ test('save_appearance_sends_the_name_only_when_it_changed', () => {
   assert.equal(appearancePatch({ ...draft, hero_name: '   ' }, 'Rine').hero_name, DEFAULT_HERO_NAME);
   assert.equal('hero_name' in appearancePatch({ ...draft, hero_name: ' ' }, DEFAULT_HERO_NAME), false);
   assert.equal(appearancePatch(draft, 'Rine').outfit, draft.outfit);
+});
+
+test('rpg_toast_is_quiet_in_nutrition_only_mode', () => {
+  const delta = {
+    level: 3, xp: 40, xp_to_next: 100, coins: 30, hp: 50, max_hp: 50,
+    xp_delta: 10, coins_delta: 5, hp_delta: 0, leveled_up: false, levels_gained: 0,
+  };
+  assert.equal(rpgToast(delta, false), '+10 XP · +5 coins');
+  assert.equal(rpgToast(delta, true), null);
+  assert.equal(rpgToast({ ...delta, leveled_up: true, level: 4 }, false), 'Level up! Lv 4 · +25 bonus coins');
+  assert.equal(rpgToast({ ...delta, leveled_up: true }, true), null);
+  assert.equal(rpgToast({ ...delta, xp_delta: 0, coins_delta: 0, hp_delta: -5 }, false), '−5 HP');
+  assert.equal(rpgToast({ ...delta, xp_delta: 0, coins_delta: 0 }, false), null);
 });

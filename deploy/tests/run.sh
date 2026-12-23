@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for deploy/backup.sh and deploy/salo-admin.sh, against temp directories only.
+# Tests for deploy/backup.sh, deploy/salo-admin.sh and functions cut out of install.sh and
+# uninstall.sh, against temp directories only.
 #
 # salo-admin.sh runs as a sed-patched temp copy inside `unshare -r` (fake root), with
 # stub systemctl, chown and runuser first on PATH. The real service, /etc/salo,
@@ -749,6 +750,335 @@ case_install_safety_backup_swapped() {
   [[ ${#left[@]} -eq 0 ]] || die "written through the symlink: ${left[*]}"
 }
 
+# --- install.sh and uninstall.sh ---------------------------------------------
+
+# Prints the named functions of a script that cannot be sourced.
+functions_of() { # <script> <name...>
+  local script="$1" name body
+  shift
+  for name in "$@"; do
+    body="$(sed -n "/^$name() {/,/^}/p" "$script")"
+    [[ -n "$body" ]] || die "$script has no $name function"
+    printf '%s\n' "$body"
+  done
+}
+
+# Stand-ins for the installer's output helpers.
+INSTALL_UI='ok() { echo "ok: $*"; }; info() { :; }; warn() { echo "warn: $*"; }; fail() { echo "fail: $*" >&2; }
+run_with_spinner() { shift; "$@"; }'
+
+# A source checkout with an old build left behind, and stubs for cargo, node and pnpm that
+# log their arguments. The cargo stub writes "new" binaries into --target-dir.
+make_checkout() { # <case dir>
+  local d="$1" bin
+  mkdir -p "$d/src/target/release" "$d/src/web/dist" "$d/src/crates/salo-control/target/release" "$d/bin"
+  touch "$d/src/Cargo.toml" "$d/src/crates/salo-control/Cargo.toml" "$d/src/web/dist/index.html"
+  for bin in target/release/salo-server crates/salo-control/target/release/salo; do
+    printf 'old\n' >"$d/src/$bin"
+    chmod +x "$d/src/$bin"
+  done
+  cat >"$d/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+printf 'cargo %s\n' "$*" >>"$STUB_LOG_DIR/build.log"
+out="" name=salo-server
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target-dir) out="$2"; shift ;;
+    --bin) name="$2"; shift ;;
+  esac
+  shift
+done
+mkdir -p "$out/release"
+printf 'new\n' >"$out/release/$name"
+chmod +x "$out/release/$name"
+EOF
+  printf '#!/usr/bin/env bash\nprintf "pnpm %%s\\n" "$*" >>"$STUB_LOG_DIR/build.log"\n' >"$d/bin/pnpm"
+  printf '#!/usr/bin/env bash\n' >"$d/bin/node"
+  chmod +x "$d/bin"/*
+}
+
+# Runs <script> after install.sh's build functions, in the checkout of <case dir>.
+in_checkout() { # <case dir> <script>
+  local d="$1" fns prebuilt
+  fns="$(functions_of install.sh build_owner build_as build_web_ui prepare_binary install_salo_cli)"
+  prebuilt="$(sed -n '/^# Only the binary a bundle ships/,/^fi$/p' install.sh)"
+  [[ -n "$prebuilt" ]] || die "install.sh has no PREBUILT_BIN block"
+  env PATH="$d/bin:$PATH" STUB_LOG_DIR="$d" SCRIPT_DIR="$d/src" HOST_ARCH="$(uname -m)" \
+    CARGO_BIN="$d/bin/cargo" bash -c "set -euo pipefail
+$INSTALL_UI
+binary_matches_arch() { [[ -f \"\$1\" ]]; }
+prompt_yn() { return 0; }
+$fns
+$prebuilt
+$2"
+}
+
+case_install_source_rebuilds_binary() {
+  local d out
+  d="$(new_case_dir install_source_rebuilds_binary)"
+  make_checkout "$d"
+  out="$(in_checkout "$d" 'prepare_binary 1; echo "source=$SOURCE_BINARY"')" || die "prepare_binary failed: $out"
+  grep -qxF "source=$d/src/target/release/salo-server" <<<"$out" || die "unexpected: $out"
+  [[ "$(cat "$d/src/target/release/salo-server")" == new ]] || die "the old binary was kept"
+  grep -q '^cargo build --release -p salo-server ' "$d/build.log" || die "cargo did not run"
+}
+
+case_install_bundle_uses_its_binary() {
+  local d out
+  d="$(new_case_dir install_bundle_uses_its_binary)"
+  make_checkout "$d"
+  printf 'bundled\n' >"$d/src/salo-server"
+  out="$(in_checkout "$d" 'prepare_binary 1; echo "source=$SOURCE_BINARY"')" || die "prepare_binary failed: $out"
+  grep -qxF "source=$d/src/salo-server" <<<"$out" || die "unexpected: $out"
+  [[ ! -e "$d/build.log" ]] || die "something was built: $(cat "$d/build.log")"
+}
+
+# A checkout with web sources rebuilds its UI even though web/dist exists.
+case_install_source_rebuilds_web() {
+  local d out
+  d="$(new_case_dir install_source_rebuilds_web)"
+  make_checkout "$d"
+  touch "$d/src/web/package.json"
+  out="$(in_checkout "$d" 'build_web_ui')" || die "build_web_ui failed: $out"
+  grep -qxF "pnpm --dir $d/src/web run build" "$d/build.log" || die "web UI not rebuilt: $(cat "$d/build.log" 2>&1)"
+}
+
+case_install_source_rebuilds_cli() {
+  local d out
+  d="$(new_case_dir install_source_rebuilds_cli)"
+  make_checkout "$d"
+  out="$(TARGET_HOME="$d/home" in_checkout "$d" 'MODE=local; install_salo_cli')" || die "install_salo_cli failed: $out"
+  [[ "$(cat "$d/home/.local/bin/salo")" == new ]] || die "the old salo command was installed: $out"
+}
+
+# Under sudo, a checkout that belongs to someone else is built as that person.
+case_install_sudo_builds_as_owner() {
+  local d out fns
+  d="$(new_case_dir install_sudo_builds_as_owner)"
+  mkdir -p "$d/bin" "$d/src"
+  printf '#!/usr/bin/env bash\necho builder\n' >"$d/bin/stat"
+  printf '#!/usr/bin/env bash\necho "builder:x:1000:1000::/home/builder:/bin/bash"\n' >"$d/bin/getent"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/runuser.log"\n' "$d" >"$d/bin/runuser"
+  chmod +x "$d/bin"/*
+  fns="$(functions_of install.sh build_owner build_as)"
+  out="$(unshare -r env PATH="$d/bin:$PATH" SCRIPT_DIR="$d/src" CARGO_BIN= \
+    bash -c "set -euo pipefail"$'\n'"$fns"$'\n''build_as cargo build')" || die "build_as failed: $out"
+  grep -q '^-u builder -- env HOME=/home/builder PATH=/home/builder/.cargo/bin:.* cargo build$' "$d/runuser.log" ||
+    die "not run as the owner: $(cat "$d/runuser.log" 2>&1)"
+}
+
+# Without sqlite3 the installer installs it, or stops. PATH holds only the stubs.
+ensure_sqlite3_case() { # <case dir> <apt-get stub body>
+  local d="$1" fns
+  mkdir -p "$d/bin"
+  printf '#!%s\n%s\n' "$BASH" "$2" >"$d/bin/apt-get"
+  printf '#!%s\n"$@"\n' "$BASH" >"$d/bin/sudo"
+  "$(command -v chmod)" +x "$d/bin"/*
+  fns="$(functions_of install.sh prompt_yn ensure_sqlite3)"
+  env PATH="$d/bin" STUB_LOG_DIR="$d" CHMOD="$(command -v chmod)" ID="$(command -v id)" "$BASH" -c "set -euo pipefail
+$INSTALL_UI
+id() { \"\$ID\" \"\$@\"; }
+CYAN= RESET= DIM=
+$fns
+ensure_sqlite3
+echo went-on" </dev/null
+}
+
+case_install_sqlite3_installed() {
+  local d out
+  d="$(new_case_dir install_sqlite3_installed)"
+  out="$(ensure_sqlite3_case "$d" 'echo "$*" >"$STUB_LOG_DIR/apt.log"; printf x >"$STUB_LOG_DIR/bin/sqlite3"; "$CHMOD" +x "$STUB_LOG_DIR/bin/sqlite3"' 2>"$d/err")" ||
+    die "ensure_sqlite3 failed: $out $(cat "$d/err")"
+  grep -qx went-on <<<"$out" || die "did not go on: $out"
+  grep -qx 'install -y sqlite3' "$d/apt.log" || die "apt-get not asked for sqlite3"
+}
+
+case_install_sqlite3_missing_stops() {
+  local d status=0
+  d="$(new_case_dir install_sqlite3_missing_stops)"
+  ensure_sqlite3_case "$d" 'exit 1' >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "exited 0"
+  ! grep -qx went-on "$d/out" || die "went on without sqlite3"
+  grep -q 'sqlite3 is still missing' "$d/err" || die "unexpected stderr: $(cat "$d/err")"
+}
+
+# A portable install's salo-reset, with a salo-start that only records that it ran.
+make_portable_reset() { # <case dir>
+  local d="$1" fns
+  mkdir -p "$d/bin" "$d/data"
+  make_good_db "$d/data/salo.db" live
+  printf 'jwt\n' >"$d/data/.jwt_secret"
+  fns="$(functions_of install.sh write_portable_helpers)"
+  INSTALL_DIR="$d" DATA_DIR="$d/data" PORT=1 bash -c "set -euo pipefail"$'\n'"$fns"$'\n''write_portable_helpers'
+  printf '#!/usr/bin/env bash\ntouch "%s/started"\n' "$d" >"$d/bin/salo-start"
+}
+
+# A cp that fails on .jwt_secret, after the database has been copied, as a full disk would.
+FAILING_CP_STUBS="$TMP/stubs-failing-cp"
+mkdir -p "$FAILING_CP_STUBS"
+cat >"$FAILING_CP_STUBS/cp" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" != *.jwt_secret* ]] || exit 1
+exec "$(command -v cp)" "\$@"
+EOF
+chmod +x "$FAILING_CP_STUBS/cp"
+
+case_portable_reset_ok() {
+  local d pre
+  d="$(new_case_dir portable_reset_ok)"
+  make_portable_reset "$d"
+  bash "$d/bin/salo-reset" >"$d/out" 2>"$d/err" || die "salo-reset failed: $(cat "$d/err")"
+  [[ ! -e "$d/data/salo.db" && ! -e "$d/data/.jwt_secret" ]] || die "data was not wiped"
+  pre=("$d"/data/backups/pre-reset-*)
+  [[ ${#pre[@]} -eq 1 ]] || die "expected one safety backup, found ${#pre[@]}"
+  [[ "$(sql "${pre[0]}/salo.db" 'SELECT v FROM marker;')" == live ]] || die "safety backup lacks the marker"
+  [[ "$(cat "${pre[0]}/.jwt_secret")" == jwt && -e "$d/started" ]] || die "no .jwt_secret copy, or not started"
+}
+
+case_portable_reset_copy_fails() {
+  local d status=0 pre
+  d="$(new_case_dir portable_reset_copy_fails)"
+  make_portable_reset "$d"
+  PATH="$FAILING_CP_STUBS:$PATH" bash "$d/bin/salo-reset" >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "salo-reset exited 0"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == live && -e "$d/data/.jwt_secret" ]] || die "data was deleted"
+  grep -q 'nothing was deleted' "$d/err" || die "unexpected stderr: $(cat "$d/err")"
+  pre=("$d"/data/backups/pre-reset-*)
+  [[ ${#pre[@]} -eq 0 && -e "$d/started" ]] || die "a partial backup remains, or the server was not restarted"
+}
+
+# uninstall.sh's factory reset deletes only after a complete copy.
+uninstall_wipe() { # <case dir>
+  local fns
+  fns="$(functions_of uninstall.sh backup_and_wipe_dir)"
+  bash -c "set -euo pipefail
+$INSTALL_UI
+$fns
+backup_and_wipe_dir \"\$1\"" _ "$1/data"
+}
+
+case_uninstall_reset_ok() {
+  local d pre
+  d="$(new_case_dir uninstall_reset_ok)"
+  make_good_db "$d/data/salo.db" live
+  printf 'jwt\n' >"$d/data/.jwt_secret"
+  uninstall_wipe "$d" >"$d/out" 2>"$d/err" || die "reset failed: $(cat "$d/err")"
+  [[ ! -e "$d/data/salo.db" && ! -e "$d/data/.jwt_secret" ]] || die "data was not wiped"
+  pre=("$d"/data/backups/pre-reset-*)
+  [[ ${#pre[@]} -eq 1 && "$(sql "${pre[0]}/salo.db" 'SELECT v FROM marker;')" == live ]] || die "no safety backup"
+}
+
+case_uninstall_reset_copy_fails() {
+  local d status=0 pre
+  d="$(new_case_dir uninstall_reset_copy_fails)"
+  make_good_db "$d/data/salo.db" live
+  printf 'jwt\n' >"$d/data/.jwt_secret"
+  PATH="$FAILING_CP_STUBS:$PATH" uninstall_wipe "$d" >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "reset exited 0"
+  [[ "$(sql "$d/data/salo.db" 'SELECT v FROM marker;')" == live && -e "$d/data/.jwt_secret" ]] || die "data was deleted"
+  pre=("$d"/data/backups/pre-reset-*)
+  [[ ${#pre[@]} -eq 0 ]] || die "a partial backup remains: ${pre[*]}"
+}
+
+# Removing a portable install removes its salo command, unless a user service still uses it.
+case_uninstall_salo_command() {
+  local d fns
+  d="$(new_case_dir uninstall_salo_command)"
+  fns="$(functions_of uninstall.sh remove_portable_cli)"
+  mkdir -p "$d/home/.local/bin" "$d/home/.config/systemd/user"
+  touch "$d/home/.local/bin/salo" "$d/home/.config/systemd/user/salo-server.service"
+  bash -c "set -euo pipefail"$'\n'"$INSTALL_UI"$'\n'"$fns"$'\n''remove_portable_cli "$1"' _ "$d/home" >"$d/out"
+  [[ -e "$d/home/.local/bin/salo" ]] || die "removed although the user service uses it"
+  rm "$d/home/.config/systemd/user/salo-server.service"
+  bash -c "set -euo pipefail"$'\n'"$INSTALL_UI"$'\n'"$fns"$'\n''remove_portable_cli "$1"' _ "$d/home" >"$d/out"
+  [[ ! -e "$d/home/.local/bin/salo" ]] || die "the salo command was left"
+}
+
+# --- salo-admin reset-password -----------------------------------------------
+
+# salo-admin with a stand-in server that prints a password and logs how it was run.
+patch_admin_reset() { # <case dir>
+  local d="$1"
+  patch_admin "$d"
+  cat >"$d/fake-server" <<EOF
+#!/usr/bin/env bash
+printf '%s|%s|%s\n' "\$*" "\$SALO_DB_PATH" "\$SALO_HOST" >>"$d/server.log"
+echo temp-password
+EOF
+  chmod +x "$d/fake-server"
+  sed -i "s|$SALO_SERVER_BIN|$d/fake-server|g" "$d/salo-admin.sh"
+}
+
+case_admin_reset_password() {
+  local d out
+  d="$(new_case_dir admin_reset_password)"
+  make_good_db "$d/data/salo.db" live
+  patch_admin_reset "$d"
+  out="$(EXTRA_STUB_PATH="$SALO_USER_STUBS" admin "$d" reset-password 'al ice' 2>"$d/err")" ||
+    die "reset-password failed: $(cat "$d/err")"
+  [[ "$out" == temp-password ]] || die "stdout is not just the password: $out"
+  grep -qxF "reset-password al ice|$d/data/salo.db|reset-password.invalid" "$d/server.log" ||
+    die "server run wrongly: $(cat "$d/server.log")"
+  grep -q '^-u salo -- ' "$d/runuser.log" || die "did not run as salo"
+}
+
+case_admin_reset_password_refused() {
+  local d status=0 args
+  d="$(new_case_dir admin_reset_password_refused)"
+  make_good_db "$d/data/salo.db" live
+  patch_admin_reset "$d"
+  for args in '' '--help'; do
+    status=0
+    admin "$d" reset-password $args >"$d/out" 2>"$d/err" || status=$?
+    [[ $status -ne 0 ]] || die "reset-password '$args' exited 0"
+  done
+  rm "$d/data/salo.db"
+  status=0
+  admin "$d" reset-password alice >"$d/out" 2>"$d/err" || status=$?
+  [[ $status -ne 0 ]] || die "exited 0 without a database"
+  [[ ! -e "$d/server.log" ]] || die "the server ran: $(cat "$d/server.log")"
+}
+
+# --- Docker entrypoint -------------------------------------------------------
+
+# Runs deploy/docker-entrypoint.sh as fake root with stubs: the data directory is owned by
+# <owner uid>, and <host uid> is what root in the container maps to (0 = rootful Docker).
+entrypoint() { # <case dir> <owner uid> <host uid>
+  local d="$1"
+  mkdir -p "$d/bin"
+  printf '#!/usr/bin/env bash\necho "%s"\n' "$2" >"$d/bin/stat"
+  printf '#!/usr/bin/env bash\necho "%s"\n' "$3" >"$d/bin/awk"
+  printf '#!/usr/bin/env bash\nif [[ "$*" == *salo ]]; then echo 999; else echo 0; fi\n' >"$d/bin/id"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/chown.log"\n' "$d" >"$d/bin/chown"
+  printf '#!/usr/bin/env bash\necho "setpriv $*"\n' >"$d/bin/setpriv"
+  chmod +x "$d/bin"/*
+  PATH="$d/bin:$PATH" SALO_DATA_DIR="$d/data" sh deploy/docker-entrypoint.sh echo server
+}
+
+case_docker_runs_as_data_owner() {
+  local d out
+  d="$(new_case_dir docker_runs_as_data_owner)"
+  out="$(entrypoint "$d" 1000 0)"
+  [[ "$out" == "setpriv --reuid=1000 --regid=1000 --clear-groups -- echo server" ]] || die "got: $out"
+  [[ ! -e "$d/chown.log" ]] || die "existing data changed owner"
+}
+
+case_docker_new_folder_goes_to_salo() {
+  local d out
+  d="$(new_case_dir docker_new_folder_goes_to_salo)"
+  out="$(entrypoint "$d" 0 0)"
+  [[ "$out" == "setpriv --reuid=999 --regid=999 --clear-groups -- echo server" ]] || die "got: $out"
+  grep -qx -- "-R salo:salo $d/data" "$d/chown.log" || die "not given to salo"
+}
+
+case_docker_rootless_stays_root() {
+  local d out
+  d="$(new_case_dir docker_rootless_stays_root)"
+  out="$(entrypoint "$d" 0 1000)"
+  [[ "$out" == server ]] || die "got: $out"
+  [[ ! -e "$d/chown.log" ]] || die "existing data changed owner"
+}
+
 # --- runner ------------------------------------------------------------------
 
 failures=0
@@ -774,6 +1104,13 @@ run_case backup_ok
 run_case backup_corrupt
 run_case install_safety_backup_ok
 run_case install_safety_backup_swapped
+for name in install_source_rebuilds_binary install_bundle_uses_its_binary install_source_rebuilds_web \
+  install_source_rebuilds_cli install_sqlite3_installed install_sqlite3_missing_stops \
+  portable_reset_ok portable_reset_copy_fails uninstall_reset_ok uninstall_reset_copy_fails \
+  uninstall_salo_command docker_runs_as_data_owner docker_new_folder_goes_to_salo \
+  docker_rootless_stays_root; do
+  run_case "$name"
+done
 
 if unshare -r true 2>/dev/null; then
   mkdir "$TMP/tmpfs-probe"
@@ -792,7 +1129,8 @@ if unshare -r true 2>/dev/null; then
     restore_safety_dir_swapped restore_stop_fails restore_start_fails \
     restore_dir_with_wal restore_backups_dir_symlinked restore_symlinked_data_path \
     admin_backup_as_salo_fallback_link admin_backup_as_salo_script_link admin_backup_as_salo_ok \
-    admin_db_check admin_db_check_as_salo admin_db_check_no_server; do
+    admin_db_check admin_db_check_as_salo admin_db_check_no_server admin_reset_password \
+    admin_reset_password_refused install_sudo_builds_as_owner; do
     run_case "$name"
   done
 else

@@ -1,6 +1,7 @@
 //! Salo self-hosted Axum + SQLite backend library.
 
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod db;
 pub mod dbcheck;
@@ -36,22 +37,28 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub config: Arc<Config>,
     pub http: Client,
+    /// For addresses users type (URL import, members' ntfy): refuses private networks.
+    pub public_http: Client,
     pub login_limiter: Arc<LoginRateLimiter>,
 }
 
 impl AppState {
     /// Constructs [`AppState`] with a configured HTTP client for external food providers.
     pub fn new(pool: SqlitePool, config: Config) -> Self {
+        const USER_AGENT: &str = concat!("SaloSelfHosted/", env!("CARGO_PKG_VERSION"));
         let http = Client::builder()
             .timeout(Duration::from_secs(6))
-            .user_agent(concat!("SaloSelfHosted/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .build()
+            .expect("failed to build reqwest client");
+        let public_http = providers::web_import::public_client(Duration::from_secs(6), USER_AGENT)
             .expect("failed to build reqwest client");
 
         Self {
             pool,
             config: Arc::new(config),
             http,
+            public_http,
             login_limiter: Arc::new(LoginRateLimiter::default()),
         }
     }
@@ -65,6 +72,12 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/refresh", post(routes::auth::refresh))
         .route("/auth/logout", post(routes::auth::logout))
+        .route("/auth/password", post(routes::auth::change_password))
+        .route("/admin/users", get(routes::auth::list_users))
+        .route(
+            "/admin/users/{id}/reset-password",
+            post(routes::auth::admin_reset_password),
+        )
         .route(
             "/auth/invites",
             post(routes::auth::create_invite).get(routes::auth::list_invites),

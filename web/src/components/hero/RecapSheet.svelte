@@ -67,7 +67,7 @@
 <ModalSheet {open} title="Evening recap" onClose={close}>
   <div class="recap">
     <div class="date-row">
-      <DateSwitcher {date} {today} onChange={changeDate} />
+      <DateSwitcher {date} {today} max={today} onChange={changeDate} />
     </div>
 
     <div class="tiles">

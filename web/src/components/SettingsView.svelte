@@ -3,6 +3,7 @@
   import { flushWaiting } from '../lib/stores/undo';
   import AdminSection from './settings/AdminSection.svelte';
   import AppearanceSection from './settings/AppearanceSection.svelte';
+  import PasswordSheet from './settings/PasswordSheet.svelte';
   import BodySection from './settings/BodySection.svelte';
   import RemindersSection from './settings/RemindersSection.svelte';
   import ServerSection from './settings/ServerSection.svelte';
@@ -17,6 +18,7 @@
   // Changes still waiting when Sign out was tapped (offline, say): the next tap discards them.
   let unsynced = $state(0);
   let signingOut = $state(false);
+  let passwordOpen = $state(false);
   const confirming = $derived(unsynced > 0 && salo.queuedCount > 0);
 
   async function signOut() {
@@ -92,8 +94,18 @@
           {confirming ? 'Sign out anyway' : 'Sign out'}
         </button>
       </SettingRow>
+      <SettingRow
+        label="Password"
+        hint={salo.online ? 'Your other devices will need to sign in again within an hour' : 'Needs your Salo server: you’re offline'}
+      >
+        <button type="button" class="salo-btn-secondary act" disabled={!salo.online} onclick={() => (passwordOpen = true)}>
+          Change
+        </button>
+      </SettingRow>
     </div>
   </section>
+
+  <PasswordSheet open={passwordOpen} onClose={() => (passwordOpen = false)} />
 
   {#if salo.user?.is_admin}
     <AdminSection />

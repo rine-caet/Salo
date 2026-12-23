@@ -18,6 +18,7 @@ pub fn entries(kind: InstallKind) -> Vec<(&'static str, Action)> {
         ("Make a backup", Action::Backup),
         ("Restore a backup", Action::Restore { name: None }),
         ("Check the database", Action::Check),
+        ("Reset a password", Action::ResetPassword { username: String::new() }),
         ("Start on boot", Action::Boot(true)),
         ("Tailscale access", Action::Tailscale(TsMode::Off)),
         ("Update from a bundle", Action::Update { bundle: PathBuf::new() }),
@@ -101,6 +102,10 @@ fn complete(i: &Install, action: &Action) -> Option<Action> {
             let path = prompt("Path to the bundle (.tar.gz), Enter to go back: ")?;
             (!path.is_empty()).then(|| Action::Update { bundle: PathBuf::from(path) })
         }
+        Action::ResetPassword { .. } => {
+            let username = prompt("Username, Enter to go back: ")?;
+            (!username.is_empty()).then_some(Action::ResetPassword { username })
+        }
         other => Some(other.clone()),
     }
 }
@@ -166,6 +171,7 @@ mod tests {
                 "Make a backup",
                 "Restore a backup",
                 "Check the database",
+                "Reset a password",
                 "Start on boot",
                 "Tailscale access",
                 "Update from a bundle",

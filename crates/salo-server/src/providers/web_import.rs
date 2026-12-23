@@ -1,7 +1,12 @@
 //! Anonymous webpage nutrition metadata extractor (`schema.org` JSON-LD `Recipe` / `NutritionInformation`).
 
-use std::net::IpAddr;
+use std::error::Error as _;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
 
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use salo_core::NutrientsPer100;
 use serde::Serialize;
@@ -23,7 +28,79 @@ pub struct ImportedNutritionPreview {
     pub source_url: String,
 }
 
+const MAX_REDIRECTS: usize = 5;
+const PRIVATE_URL: &str = "local or private network URLs are not allowed";
+
+/// Whether an address is anything but the public internet: loopback, private, link-local,
+/// shared (100.64/10, Tailscale), multicast, reserved or documentation ranges, and IPv6 forms
+/// that carry such an IPv4 address (mapped, compatible, NAT64, 6to4).
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_v4(v4),
+        IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_forbidden_v4(v4);
+            }
+            // ::/96: unspecified, loopback and the deprecated IPv4-compatible form; never public.
+            if seg[..6] == [0, 0, 0, 0, 0, 0] {
+                return true;
+            }
+            // NAT64 (64:ff9b::/96) reaches the IPv4 address in its last 32 bits.
+            if seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let v4 = Ipv4Addr::new(
+                    (seg[6] >> 8) as u8,
+                    seg[6] as u8,
+                    (seg[7] >> 8) as u8,
+                    seg[7] as u8,
+                );
+                return is_forbidden_v4(v4);
+            }
+            // 6to4 (2002::/16) embeds an IPv4 address in segments 1-2.
+            if seg[0] == 0x2002 {
+                let v4 = Ipv4Addr::new(
+                    (seg[1] >> 8) as u8,
+                    seg[1] as u8,
+                    (seg[2] >> 8) as u8,
+                    seg[2] as u8,
+                );
+                if is_forbidden_v4(v4) {
+                    return true;
+                }
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || (seg[0] & 0xffc0) == 0xfec0 // site-local (deprecated)
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8) // documentation
+                || (seg[0] == 0x2001 && seg[1] == 0) // Teredo
+                || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 1) // local-use NAT64
+                || seg[0] == 0x0100 && seg[1..4] == [0, 0, 0] // discard-only
+        }
+    }
+}
+
+fn is_forbidden_v4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    a == 0 // "this network"
+        || v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || a >= 240 // reserved
+        || (a == 100 && (64..128).contains(&b)) // shared address space, Tailscale
+        || (a == 192 && b == 0 && c == 0) // IETF protocol assignments
+        || (a == 198 && (b == 18 || b == 19)) // benchmarking
+}
+
 /// Validates that a user-supplied URL is a public `http://` or `https://` address (SSRF guard).
+///
+/// This checks only what the URL itself says. Names are checked again once resolved, on every
+/// connection including redirects, by the client from [`public_client`].
 pub fn validate_public_url(raw: &str) -> AppResult<Url> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -32,7 +109,11 @@ pub fn validate_public_url(raw: &str) -> AppResult<Url> {
 
     let url =
         Url::parse(trimmed).map_err(|_| AppError::BadRequest("invalid URL format".to_string()))?;
+    check_public_url(&url)?;
+    Ok(url)
+}
 
+fn check_public_url(url: &Url) -> AppResult<()> {
     match url.scheme() {
         "http" | "https" => {}
         _ => {
@@ -45,45 +126,118 @@ pub fn validate_public_url(raw: &str) -> AppResult<Url> {
     let host = url
         .host_str()
         .ok_or_else(|| AppError::BadRequest("URL must include a hostname".to_string()))?;
-    let host_lower = host.trim_matches(['[', ']']).to_lowercase();
-
-    if host_lower == "localhost"
-        || host_lower.ends_with(".localhost")
-        || host_lower.ends_with(".local")
-        || host_lower.ends_with(".internal")
+    // The URL parser has already turned any IPv4 spelling (`0x7f.1`, `2130706433`) into
+    // dotted form and put IPv6 in brackets.
+    let forbidden = match host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
     {
-        return Err(AppError::BadRequest(
-            "local or private network URLs are not allowed".to_string(),
-        ));
+        Ok(ip) => is_forbidden_ip(ip),
+        Err(_) => is_local_name(host),
+    };
+    if forbidden {
+        return Err(AppError::BadRequest(PRIVATE_URL.to_string()));
     }
+    Ok(())
+}
 
-    if let Ok(ip) = host_lower.parse::<IpAddr>() {
-        let forbidden = match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
+/// Names that only mean something on this machine or network (with or without a trailing dot).
+fn is_local_name(name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() || name.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    name == "localhost"
+        || [".localhost", ".local", ".internal", ".lan", ".home.arpa"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
+/// Resolves names like the system does, then refuses the lot if any address is not public, so a
+/// name pointing into the LAN (or rebinding to it) is never connected to.
+#[derive(Debug, Default)]
+pub struct PublicOnlyResolver;
+
+impl Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            if is_local_name(&host) {
+                return Err(PRIVATE_URL.into());
             }
-            IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_unique_local()
-                    || v6.is_unicast_link_local()
+            let addrs: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() {
+                return Err(format!("{host} did not resolve").into());
             }
-        };
-        if forbidden {
-            return Err(AppError::BadRequest(
-                "local or private IP addresses are not allowed".to_string(),
-            ));
+            check_resolved(&addrs)?;
+            let addrs: Addrs = Box::new(addrs.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+/// Refuses a name if any one of its addresses is not public.
+fn check_resolved(addrs: &[SocketAddr]) -> Result<(), &'static str> {
+    if addrs.iter().any(|a| is_forbidden_ip(a.ip())) {
+        Err(PRIVATE_URL)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a redirect may be followed: a few hops at most, each to a public URL.
+pub fn redirect_allowed(next: &Url, hops_so_far: usize) -> bool {
+    hops_so_far < MAX_REDIRECTS && check_public_url(next).is_ok()
+}
+
+/// HTTP client for addresses a user typed: no proxy, every resolved address and every redirect
+/// checked.
+pub fn public_client(timeout: Duration, user_agent: &str) -> reqwest::Result<Client> {
+    Client::builder()
+        .timeout(timeout)
+        .user_agent(user_agent)
+        .no_proxy()
+        .dns_resolver(Arc::new(PublicOnlyResolver))
+        .redirect(Policy::custom(|attempt| {
+            if redirect_allowed(attempt.url(), attempt.previous().len()) {
+                attempt.follow()
+            } else {
+                attempt.error(PRIVATE_URL)
+            }
+        }))
+        .build()
+}
+
+/// Reads at most `max` bytes of a body, then stops (the rest is never downloaded).
+pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> reqwest::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        let room = max - out.len();
+        if chunk.len() >= room {
+            out.extend_from_slice(&chunk[..room]);
+            break;
         }
+        out.extend_from_slice(&chunk);
     }
+    Ok(out)
+}
 
-    Ok(url)
+/// An error with its causes, so "blocked" reasons from the resolver or redirect policy show.
+pub fn error_chain(e: &reqwest::Error) -> String {
+    let mut msg = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        msg.push_str(": ");
+        msg.push_str(&s.to_string());
+        source = s.source();
+    }
+    msg
 }
 
 /// Fetches a public webpage anonymously and extracts structured nutrition metadata if present.
+/// `client` must come from [`public_client`].
 pub async fn fetch_and_extract(
     client: &Client,
     raw_url: &str,
@@ -94,7 +248,14 @@ pub async fn fetch_and_extract(
         .header("Accept", "text/html,application/xhtml+xml")
         .send()
         .await
-        .map_err(|e| AppError::BadRequest(format!("could not fetch webpage: {e}")))?;
+        .map_err(|e| {
+            let chain = error_chain(&e);
+            if chain.contains(PRIVATE_URL) {
+                AppError::BadRequest(PRIVATE_URL.to_string())
+            } else {
+                AppError::BadRequest(format!("could not fetch webpage: {chain}"))
+            }
+        })?;
 
     if !resp.status().is_success() {
         return Err(AppError::BadRequest(format!(
@@ -103,16 +264,10 @@ pub async fn fetch_and_extract(
         )));
     }
 
-    let bytes = resp
-        .bytes()
+    let bytes = read_capped(resp, MAX_HTML_BYTES)
         .await
         .map_err(|e| AppError::BadRequest(format!("failed reading webpage: {e}")))?;
-    let slice = if bytes.len() > MAX_HTML_BYTES {
-        &bytes[..MAX_HTML_BYTES]
-    } else {
-        &bytes
-    };
-    let html = String::from_utf8_lossy(slice);
+    let html = String::from_utf8_lossy(&bytes);
 
     extract_nutrition_from_html(&html, url.as_str()).ok_or_else(|| {
         AppError::NotFound(
@@ -442,6 +597,116 @@ mod tests {
         assert_eq!(res.nutrients_per_100.kcal, 185.0);
         assert_eq!(res.nutrients_per_100.protein_g, 16.5);
         assert_eq!(res.nutrients_per_100.sodium_mg, 540.0);
+    }
+
+    #[test]
+    fn rejects_disguised_private_addresses() {
+        for url in [
+            "http://localhost./",
+            "http://LOCALHOST:8080/",
+            "http://app.localhost./",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:7f00:1]:8080/",
+            "http://[::ffff:192.168.1.1]/",
+            "http://[::127.0.0.1]/",
+            "http://[::1]/",
+            "http://[64:ff9b::a00:1]/",
+            "http://[2002:c0a8:101::1]/",
+            "http://[fd7a:115c:a1e0::1]/",
+            "http://[fe80::1]/",
+            "http://[ff02::1]/",
+            "http://100.64.0.1/",
+            "http://100.127.255.254/",
+            "http://0.0.0.0/",
+            "http://0.1.2.3/",
+            "http://169.254.169.254/",
+            "http://224.0.0.1/",
+            "http://255.255.255.255/",
+            "http://2130706433/",
+            "http://0x7f.1/",
+            "http://nas.lan/",
+            "http://router.home.arpa/",
+            "http://printer.local./",
+        ] {
+            assert!(validate_public_url(url).is_err(), "{url} allowed");
+        }
+        for url in [
+            "http://100.128.0.1/",
+            "http://8.8.8.8/",
+            "https://[2606:4700:4700::1111]/",
+            "https://example.com./recipe",
+        ] {
+            assert!(validate_public_url(url).is_ok(), "{url} refused");
+        }
+    }
+
+    #[test]
+    fn a_name_with_any_private_address_is_refused() {
+        let public: SocketAddr = "93.184.216.34:0".parse().unwrap();
+        let private: SocketAddr = "[::ffff:10.0.0.5]:0".parse().unwrap();
+        assert!(check_resolved(&[public]).is_ok());
+        assert!(check_resolved(&[public, private]).is_err());
+        assert!(check_resolved(&["100.100.100.100:0".parse().unwrap()]).is_err());
+    }
+
+    #[tokio::test]
+    async fn resolver_refuses_names_that_reach_this_machine() {
+        for name in ["localhost", "localhost."] {
+            let res = PublicOnlyResolver.resolve(name.parse().unwrap()).await;
+            assert!(res.is_err(), "{name} resolved");
+        }
+    }
+
+    #[test]
+    fn redirects_are_checked_and_limited() {
+        let public = Url::parse("https://example.com/a").unwrap();
+        assert!(redirect_allowed(&public, 0));
+        assert!(!redirect_allowed(&public, MAX_REDIRECTS));
+        for private in [
+            "http://127.0.0.1/",
+            "http://localhost./x",
+            "http://[::ffff:10.0.0.1]/",
+        ] {
+            assert!(
+                !redirect_allowed(&Url::parse(private).unwrap(), 0),
+                "{private}"
+            );
+        }
+        assert!(!redirect_allowed(
+            &Url::parse("file:///etc/passwd").unwrap(),
+            0
+        ));
+    }
+
+    /// A server that promises 10 MB and then stalls: only the cap is read, and the read ends.
+    #[tokio::test]
+    async fn body_is_capped_without_reading_the_rest() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10485760\r\n\r\n")
+                .await
+                .unwrap();
+            let chunk = vec![b'a'; 64 * 1024];
+            for _ in 0..8 {
+                sock.write_all(&chunk).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let resp = Client::new()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap();
+        let body = tokio::time::timeout(Duration::from_secs(10), read_capped(resp, 100_000))
+            .await
+            .expect("read_capped must stop at the cap")
+            .unwrap();
+        assert_eq!(body.len(), 100_000);
     }
 
     #[test]
