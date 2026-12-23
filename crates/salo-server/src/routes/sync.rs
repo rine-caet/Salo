@@ -1,6 +1,7 @@
 //! Offline batch sync: replays the client's queued mutations in order through the same internal
 //! functions as the REST routes. A replayed op changes nothing, a missing target is skipped, and
-//! one failing op never stops the ones after it.
+//! one refused op never stops the ones after it. A database or internal error stops the batch
+//! with a 503, so the client keeps the op instead of dropping it.
 
 use axum::extract::State;
 use axum::Json;
@@ -621,6 +622,15 @@ pub async fn sync_batch(
         match result {
             Ok(true) => skipped_duplicates += 1,
             Ok(false) => processed += 1,
+            // Not the op's fault: answer 503 so the client keeps its whole queue and sends it
+            // again. The ops before this one have been applied and replay as duplicates.
+            Err(e) if e.is_server_fault() => {
+                tracing::error!(error = %e, op = idx, "sync batch stopped on a server error");
+                return Err(AppError::ServiceUnavailable(
+                    "the server could not save your changes right now; they will be sent again"
+                        .to_string(),
+                ));
+            }
             Err(e) => errors.push(format!("op[{idx}]: {e}")),
         }
     }

@@ -9,8 +9,12 @@ use tracing_subscriber::EnvFilter;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Dispatched before logging starts so stdout carries only the JSON report.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("db-check") {
-        std::process::exit(salo_server::dbcheck::run_cli(&args[1..]).await);
+    match args.first().map(String::as_str) {
+        Some("db-check") => std::process::exit(salo_server::dbcheck::run_cli(&args[1..]).await),
+        Some("reset-password") => {
+            std::process::exit(salo_server::cli::run_reset_password(&args[1..]).await)
+        }
+        _ => {}
     }
 
     tracing_subscriber::fmt()

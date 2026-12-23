@@ -27,6 +27,10 @@ pub enum AppError {
     #[error("{0}")]
     TooManyRequests(String),
 
+    /// A temporary failure: the client should keep its request and try again later.
+    #[error("{0}")]
+    ServiceUnavailable(String),
+
     #[error("validation error: {0}")]
     Validation(#[from] ValidationError),
 
@@ -47,6 +51,7 @@ impl IntoResponse for AppError {
             Self::NotFound(m) => (StatusCode::NOT_FOUND, m.clone()),
             Self::Conflict(m) => (StatusCode::CONFLICT, m.clone()),
             Self::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, m.clone()),
+            Self::ServiceUnavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.clone()),
             Self::Sqlx(err) => {
                 tracing::error!(error = %err, "database error");
                 (
@@ -64,6 +69,23 @@ impl IntoResponse for AppError {
         };
 
         (status, Json(json!({ "error": msg }))).into_response()
+    }
+}
+
+impl AppError {
+    /// Database and internal failures, which say nothing about the request itself: retrying
+    /// later may well work. A constraint the data breaks, or a missing row, is not one.
+    pub fn is_server_fault(&self) -> bool {
+        match self {
+            Self::Sqlx(sqlx::Error::RowNotFound) => false,
+            Self::Sqlx(sqlx::Error::Database(db)) => {
+                !(db.is_unique_violation()
+                    || db.is_foreign_key_violation()
+                    || db.is_check_violation())
+            }
+            Self::Sqlx(_) | Self::Internal(_) => true,
+            _ => false,
+        }
     }
 }
 

@@ -248,7 +248,7 @@ pub(crate) fn today_iso() -> String {
 
 fn validate_title(raw: &str, field: &str) -> AppResult<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 200 {
+    if trimmed.is_empty() || trimmed.chars().count() > 200 {
         return Err(AppError::BadRequest(format!(
             "{field} must be 1..=200 characters"
         )));
@@ -458,7 +458,7 @@ pub(crate) async fn create_tag_internal(
 ) -> AppResult<(TagDto, bool)> {
     ensure_default_tags(pool, user_id).await?;
     let name = req.name.trim();
-    if name.is_empty() || name.len() > 32 {
+    if name.is_empty() || name.chars().count() > 32 {
         return Err(AppError::BadRequest(
             "tag name must be 1..=32 characters".to_string(),
         ));

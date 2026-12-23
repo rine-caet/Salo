@@ -7,7 +7,7 @@ use axum::Json;
 use chrono::Utc;
 use serde_json::{json, Map, Value};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Column, Row, SqlitePool, ValueRef};
 
 use crate::auth::AuthUser;
 use crate::error::AppResult;
@@ -15,7 +15,80 @@ use crate::routes::preferences::get_preferences_internal;
 use crate::routes::profile::load_profile;
 use crate::AppState;
 
-/// Exports all user profile, weight, recipe, diary, and exercise data as JSON.
+/// Every table holding a user's data, and where its rows appear in the JSON export. A test
+/// fails when the schema gains a table that is in neither this list nor [`NOT_EXPORTED_TABLES`].
+pub const EXPORTED_TABLES: &[(&str, &str)] = &[
+    ("users", "account (id, username, is_admin, created_at only)"),
+    ("user_profiles", "profile"),
+    ("user_preferences", "preferences"),
+    ("weight_logs", "weights"),
+    ("weight_milestones", "weight_milestones"),
+    ("diary_entries", "diary_entries"),
+    ("exercise_entries", "exercise_entries"),
+    ("daily_goal_snapshots", "daily_goal_snapshots"),
+    ("foods", "custom_foods (the user's own)"),
+    ("food_portions", "custom_foods[].portions"),
+    ("recipes", "recipes"),
+    ("recipe_ingredients", "recipes[].ingredients"),
+    ("pantry_items", "pantry_items"),
+    ("user_tags", "tags"),
+    ("habits", "habits"),
+    ("habit_tags", "habits[].tag_ids"),
+    ("habit_logs", "habit_logs"),
+    ("tasks", "tasks (dailies and to-dos)"),
+    ("task_tags", "tasks[].tag_ids"),
+    ("task_completions", "tasks[].completions"),
+    ("task_recurrence_history", "tasks[].recurrence_history"),
+    ("rpg_profiles", "hero"),
+    ("rpg_daily_rewards", "hero_daily_rewards"),
+    ("reward_events", "reward_events"),
+    ("weekly_bosses", "weekly_bosses"),
+    ("boss_badges", "boss_badges"),
+    ("daily_recaps", "daily_recaps"),
+    ("journal_entries", "journal_entries"),
+    ("water_entries", "water_entries"),
+    ("notification_settings", "notification_settings"),
+    ("workout_routines", "workout_routines"),
+    ("workout_routine_exercises", "workout_routines[].exercises"),
+    (
+        "workout_routine_schedules",
+        "workout_routines[].schedule_history",
+    ),
+    ("workout_day_overrides", "workout_day_overrides"),
+    ("workout_sessions", "workout_sessions"),
+    ("workout_session_exercises", "workout_sessions[].exercises"),
+    ("workout_sets", "workout_sessions[].exercises[].sets"),
+];
+
+/// Tables left out of the export, and why.
+pub const NOT_EXPORTED_TABLES: &[(&str, &str)] = &[
+    ("refresh_tokens", "sign-in secrets"),
+    ("invite_codes", "server administration"),
+    ("server_settings", "server-wide settings (USDA key)"),
+    ("sent_notifications", "which reminders were already pushed"),
+    (
+        "weight_log_aliases",
+        "sync bookkeeping: offline ids of merged rows",
+    ),
+    (
+        "workout_session_aliases",
+        "sync bookkeeping: offline ids of merged rows",
+    ),
+    (
+        "workout_session_exercise_aliases",
+        "sync bookkeeping: offline ids of merged rows",
+    ),
+    ("foods_fts", "search index, rebuilt from foods"),
+    ("foods_fts_data", "search index internals"),
+    ("foods_fts_idx", "search index internals"),
+    ("foods_fts_content", "search index internals"),
+    ("foods_fts_docsize", "search index internals"),
+    ("foods_fts_config", "search index internals"),
+    ("_sqlx_migrations", "schema version"),
+];
+
+/// Exports everything the user has made (see [`EXPORTED_TABLES`]) as JSON; never password hashes
+/// or tokens, and never other members' data.
 pub async fn export_json(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -43,9 +116,10 @@ pub async fn export_json(
 
     let diary_rows = sqlx::query(
         r#"
-        SELECT id, logged_date, meal_slot, food_name_snapshot, food_source_snapshot,
-               portion_label, amount, gram_weight, snapshot_kcal, snapshot_protein,
-               snapshot_carbs, snapshot_fat, snapshot_fiber, snapshot_sugar, snapshot_sodium_mg
+        SELECT id, logged_date, meal_slot, food_id, food_name_snapshot, food_source_snapshot,
+               portion_label, portion_unit, amount, gram_weight, snapshot_kcal, snapshot_protein,
+               snapshot_carbs, snapshot_fat, snapshot_fiber, snapshot_sugar, snapshot_sodium_mg,
+               macros_overridden, created_at
         FROM diary_entries
         WHERE user_id = ? AND deleted_at IS NULL
         ORDER BY logged_date ASC, created_at ASC
@@ -61,6 +135,10 @@ pub async fn export_json(
                 "id": r.get::<String, _>("id"),
                 "logged_date": r.get::<String, _>("logged_date"),
                 "meal_slot": r.get::<String, _>("meal_slot"),
+                "food_id": r.get::<Option<String>, _>("food_id"),
+                "portion_unit": r.get::<Option<String>, _>("portion_unit"),
+                "macros_overridden": r.get::<i64, _>("macros_overridden") != 0,
+                "created_at": r.get::<String, _>("created_at"),
                 "food_name": r.get::<String, _>("food_name_snapshot"),
                 "food_source": r.get::<String, _>("food_source_snapshot"),
                 "portion_label": r.get::<String, _>("portion_label"),
@@ -79,7 +157,7 @@ pub async fn export_json(
 
     let ex_rows = sqlx::query(
         r#"
-        SELECT id, logged_date, activity_name, met_value, duration_min, calories_burned
+        SELECT id, logged_date, activity_name, met_value, duration_min, calories_burned, created_at
         FROM exercise_entries
         WHERE user_id = ? AND deleted_at IS NULL
         ORDER BY logged_date ASC, created_at ASC
@@ -98,6 +176,7 @@ pub async fn export_json(
                 "met_value": r.get::<Option<f64>, _>("met_value"),
                 "duration_min": r.get::<f64, _>("duration_min"),
                 "calories_burned": r.get::<f64, _>("calories_burned"),
+                "created_at": r.get::<String, _>("created_at"),
             })
         })
         .collect();
@@ -165,6 +244,83 @@ pub async fn export_json(
     )
     .await?;
     let preferences = get_preferences_internal(&state.pool, &auth.user_id).await?;
+    let pool = &state.pool;
+    let uid = auth.user_id.as_str();
+
+    let account = sqlx::query("SELECT id, username, is_admin, created_at FROM users WHERE id = ?")
+        .bind(uid)
+        .fetch_optional(pool)
+        .await?
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "username": r.get::<String, _>("username"),
+                "is_admin": r.get::<i64, _>("is_admin") != 0,
+                "created_at": r.get::<String, _>("created_at"),
+            })
+        });
+    let workout_day_overrides = all_rows(
+        pool,
+        "SELECT * FROM workout_day_overrides WHERE user_id = ? ORDER BY date ASC",
+        uid,
+    )
+    .await?;
+    let daily_goal_snapshots = all_rows(
+        pool,
+        "SELECT * FROM daily_goal_snapshots WHERE user_id = ? ORDER BY logged_date ASC",
+        uid,
+    )
+    .await?;
+    let tags = all_rows(
+        pool,
+        "SELECT * FROM user_tags WHERE user_id = ? ORDER BY created_at ASC, id ASC",
+        uid,
+    )
+    .await?;
+    let habits = export_habits(pool, uid).await?;
+    let habit_logs = all_rows(
+        pool,
+        "SELECT * FROM habit_logs WHERE user_id = ? ORDER BY logged_date ASC, created_at ASC, id ASC",
+        uid,
+    )
+    .await?;
+    let tasks = export_tasks(pool, uid).await?;
+    let custom_foods = export_custom_foods(pool, uid).await?;
+    let recipes = export_recipes(pool, uid).await?;
+    let hero = all_rows(pool, "SELECT * FROM rpg_profiles WHERE user_id = ?", uid)
+        .await?
+        .pop();
+    let hero_daily_rewards = all_rows(
+        pool,
+        "SELECT * FROM rpg_daily_rewards WHERE user_id = ? ORDER BY log_date ASC",
+        uid,
+    )
+    .await?;
+    let reward_events = all_rows(
+        pool,
+        "SELECT * FROM reward_events WHERE user_id = ? ORDER BY occurred_on ASC, created_at ASC, id ASC",
+        uid,
+    )
+    .await?;
+    let weekly_bosses = all_rows(
+        pool,
+        "SELECT * FROM weekly_bosses WHERE user_id = ? ORDER BY week_start ASC",
+        uid,
+    )
+    .await?;
+    let boss_badges = all_rows(
+        pool,
+        "SELECT * FROM boss_badges WHERE user_id = ? ORDER BY week_start ASC",
+        uid,
+    )
+    .await?;
+    let notification_settings = all_rows(
+        pool,
+        "SELECT * FROM notification_settings WHERE user_id = ?",
+        uid,
+    )
+    .await?
+    .pop();
 
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -178,6 +334,7 @@ pub async fn export_json(
             "app": "Salo",
             "exported_at": Utc::now().to_rfc3339(),
             "username": auth.username,
+            "account": account,
             "profile": profile,
             "weights": weights,
             "diary_entries": diary,
@@ -190,6 +347,20 @@ pub async fn export_json(
             "journal_entries": journal_entries,
             "water_entries": water_entries,
             "preferences": preferences,
+            "workout_day_overrides": workout_day_overrides,
+            "daily_goal_snapshots": daily_goal_snapshots,
+            "tags": tags,
+            "habits": habits,
+            "habit_logs": habit_logs,
+            "tasks": tasks,
+            "custom_foods": custom_foods,
+            "recipes": recipes,
+            "hero": hero,
+            "hero_daily_rewards": hero_daily_rewards,
+            "reward_events": reward_events,
+            "weekly_bosses": weekly_bosses,
+            "boss_badges": boss_badges,
+            "notification_settings": notification_settings,
         })),
     ))
 }
@@ -308,7 +479,7 @@ const ROUTINE_EXERCISE_COLS: &[(&str, Col)] = &[
 /// All of the user's routines (archived included) with exercises and schedule history.
 async fn export_routines(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Value>> {
     let rows = sqlx::query(
-        "SELECT id, name, sort_order, archived, created_at, updated_at \
+        "SELECT id, name, short_name, sort_order, archived, created_at, updated_at \
          FROM workout_routines WHERE user_id = ? ORDER BY sort_order ASC, created_at ASC, id ASC",
     )
     .bind(user_id)
@@ -321,6 +492,7 @@ async fn export_routines(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Valu
             &[
                 ("id", Col::Text),
                 ("name", Col::Text),
+                ("short_name", Col::OptText),
                 ("sort_order", Col::Int),
                 ("archived", Col::Int),
                 ("created_at", Col::Text),
@@ -411,4 +583,153 @@ async fn export_sessions(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Valu
         out.push(session);
     }
     Ok(out)
+}
+
+/// Columns never written to an export row: the owner is implied by the export itself.
+const OWNER_COLUMNS: &[&str] = &["user_id", "owner_user_id"];
+
+/// One row with every column, typed as SQLite stored it; `*_json` text is parsed back to JSON.
+fn full_row_to_json(r: &SqliteRow) -> Value {
+    let mut m = Map::new();
+    for col in r.columns() {
+        let name = col.name();
+        if OWNER_COLUMNS.contains(&name) {
+            continue;
+        }
+        let i = col.ordinal();
+        let null = r.try_get_raw(i).map(|v| v.is_null()).unwrap_or(true);
+        let v = if null {
+            Value::Null
+        } else if let Ok(n) = r.try_get::<i64, _>(i) {
+            json!(n)
+        } else if let Ok(f) = r.try_get::<f64, _>(i) {
+            json!(f)
+        } else if let Ok(t) = r.try_get::<String, _>(i) {
+            if name.ends_with("_json") {
+                serde_json::from_str(&t).unwrap_or(Value::String(t))
+            } else {
+                Value::String(t)
+            }
+        } else {
+            Value::Null
+        };
+        m.insert(name.to_string(), v);
+    }
+    Value::Object(m)
+}
+
+/// Every column of the rows `sql` selects with one bound id.
+async fn all_rows(pool: &SqlitePool, sql: &str, bind: &str) -> AppResult<Vec<Value>> {
+    let rows = sqlx::query(sql).bind(bind).fetch_all(pool).await?;
+    Ok(rows.iter().map(full_row_to_json).collect())
+}
+
+/// The first column of each row, as strings (ids of a link table).
+async fn ids(pool: &SqlitePool, sql: &str, bind: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(sql).bind(bind).fetch_all(pool).await?)
+}
+
+async fn export_habits(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Value>> {
+    let mut habits = all_rows(
+        pool,
+        "SELECT * FROM habits WHERE user_id = ? ORDER BY created_at ASC, id ASC",
+        user_id,
+    )
+    .await?;
+    for h in &mut habits {
+        let id = h["id"].as_str().unwrap_or_default().to_string();
+        h["tag_ids"] = json!(
+            ids(
+                pool,
+                "SELECT tag_id FROM habit_tags WHERE habit_id = ? ORDER BY tag_id",
+                &id
+            )
+            .await?
+        );
+    }
+    Ok(habits)
+}
+
+async fn export_tasks(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Value>> {
+    let mut tasks = all_rows(
+        pool,
+        "SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at ASC, id ASC",
+        user_id,
+    )
+    .await?;
+    for t in &mut tasks {
+        let id = t["id"].as_str().unwrap_or_default().to_string();
+        t["tag_ids"] = json!(
+            ids(
+                pool,
+                "SELECT tag_id FROM task_tags WHERE task_id = ? ORDER BY tag_id",
+                &id
+            )
+            .await?
+        );
+        t["completions"] = json!(
+            all_rows(
+                pool,
+                "SELECT completed_date, completed_at FROM task_completions \
+                 WHERE task_id = ? ORDER BY completed_date ASC",
+                &id,
+            )
+            .await?
+        );
+        t["recurrence_history"] = json!(
+            all_rows(
+                pool,
+                "SELECT effective_from, recurrence_json FROM task_recurrence_history \
+                 WHERE task_id = ? ORDER BY effective_from ASC",
+                &id,
+            )
+            .await?
+        );
+    }
+    Ok(tasks)
+}
+
+/// The user's own foods (custom foods and the foods behind recipes), with portions.
+async fn export_custom_foods(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Value>> {
+    let mut foods = all_rows(
+        pool,
+        "SELECT * FROM foods WHERE owner_user_id = ? ORDER BY cached_at ASC, id ASC",
+        user_id,
+    )
+    .await?;
+    for f in &mut foods {
+        let id = f["id"].as_str().unwrap_or_default().to_string();
+        f["portions"] = json!(
+            all_rows(
+                pool,
+                "SELECT id, label, gram_weight FROM food_portions WHERE food_id = ? ORDER BY rowid",
+                &id,
+            )
+            .await?
+        );
+    }
+    Ok(foods)
+}
+
+async fn export_recipes(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<Value>> {
+    let mut recipes = all_rows(
+        pool,
+        "SELECT r.*, f.name AS name FROM recipes r LEFT JOIN foods f ON f.id = r.food_id \
+         WHERE r.user_id = ? ORDER BY r.created_at ASC, r.id ASC",
+        user_id,
+    )
+    .await?;
+    for r in &mut recipes {
+        let id = r["id"].as_str().unwrap_or_default().to_string();
+        r["ingredients"] = json!(
+            all_rows(
+                pool,
+                "SELECT id, ingredient_food_id, ingredient_name, amount, portion_label, gram_weight \
+                 FROM recipe_ingredients WHERE recipe_id = ? ORDER BY rowid",
+                &id,
+            )
+            .await?
+        );
+    }
+    Ok(recipes)
 }
