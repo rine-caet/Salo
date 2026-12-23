@@ -3,6 +3,7 @@ import {
   Html5QrcodeScannerState,
   type Html5QrcodeCameraScanConfig,
 } from 'html5-qrcode';
+import { cameraError } from './errors';
 
 export interface ActiveScannerHandle {
   stop: () => Promise<void>;
@@ -104,14 +105,11 @@ export async function startBarcodeScan(
       }
 
       if (camState !== 'granted') {
-        onError(
-          'Camera permission denied. Tap "Open App Settings" to allow Camera access for Salo.',
-          true,
-        );
+        onError('Salo isn’t allowed to use the camera. Tap Open settings to allow it, or type the barcode below.', true);
         return { stop: async () => {} };
       }
     } catch (err) {
-      onError(extractErrorMessage(err, 'Could not request camera permission.'), true);
+      onError(cameraError(err).message, true);
       return { stop: async () => {} };
     }
 
@@ -154,17 +152,17 @@ export async function startBarcodeScan(
           }
           onDetected(clean);
         } else {
-          onError('No barcode content detected. Try aligning the barcode inside the frame.');
+          onError('No barcode found. Hold it inside the frame and try again.');
         }
       })
       .catch((err) => {
         if (finished || cancelled) return;
         finished = true;
         setNativeScanMode(false, onNativeActive);
-        const msg = extractErrorMessage(err, 'Native camera scanner failed.');
+        const msg = extractErrorMessage(err, '');
         if (msg.toLowerCase().includes('cancel')) return;
-        const needsSettings = msg.toLowerCase().includes('permission');
-        onError(msg, needsSettings);
+        const plain = cameraError(err);
+        onError(plain.message, plain.needsSettings);
       });
 
     return { stop: stopNative };
@@ -177,7 +175,7 @@ export async function startBarcodeScan(
     !navigator.mediaDevices?.getUserMedia
   ) {
     onError(
-      'Browser camera scanning requires HTTPS or localhost. Use manual barcode entry below, or use the Android app over plain HTTP.',
+      'In a browser the camera works only on a secure (https) address. Type the barcode below, or use the Android app.',
     );
     return { stop: async () => {} };
   }
@@ -277,12 +275,8 @@ export async function startBarcodeScan(
     }
   } catch (err) {
     await safeStop();
-    onError(
-      extractErrorMessage(
-        err,
-        'Camera unavailable. Allow camera permission in your browser or enter the barcode manually.',
-      ),
-    );
+    // The browser asks for the camera itself: there is no app settings page to open here.
+    onError(cameraError(err).message);
   }
 
   return { stop: safeStop };

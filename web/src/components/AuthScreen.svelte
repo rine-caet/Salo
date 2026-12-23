@@ -1,16 +1,21 @@
 <script lang="ts">
   import { api, getServerUrl, normalizeServerUrl, setServerUrl } from '../lib/api';
   import { untrack } from 'svelte';
+  import { passwordProblem } from '../lib/account';
+  import { friendlyError } from '../lib/errors';
   import { salo } from '../lib/state.svelte';
 
   let {
     initialMode,
     onBack,
+    notice = null,
   }: {
     /** The welcome page's choice: Sign in opens login; Join and Set up open registration. */
     initialMode: 'login' | 'register';
     /** Back to the welcome page. */
     onBack: () => void;
+    /** A note above the form (the session ended). */
+    notice?: string | null;
   } = $props();
 
   // Each welcome choice mounts this screen afresh, so its first mode is all that is needed.
@@ -21,6 +26,7 @@
   });
   let username = $state('');
   let password = $state('');
+  let passwordAgain = $state('');
   let inviteCode = $state('');
   let serverUrl = $state(getServerUrl());
   let showServerConfig = $state(false);
@@ -30,6 +36,13 @@
   async function submit(e: Event) {
     e.preventDefault();
     error = null;
+    if (mode === 'register') {
+      const problem = passwordProblem(password, passwordAgain);
+      if (problem) {
+        error = problem;
+        return;
+      }
+    }
     busy = true;
     try {
       const serverChanged = normalizeServerUrl(serverUrl) !== getServerUrl();
@@ -47,7 +60,10 @@
       }
       await salo.loadAfterAuth();
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Unable to connect to server';
+      error = friendlyError(
+        err,
+        mode === 'register' ? 'Couldn’t create the account. Check the fields and try again.' : 'Couldn’t sign in. Try again.',
+      );
     } finally {
       busy = false;
     }
@@ -67,6 +83,10 @@
             : 'Sign in to your private diary'}
       </p>
     </header>
+
+    {#if notice}
+      <p class="notice" role="status">{notice}</p>
+    {/if}
 
     <form onsubmit={submit} class="salo-card form">
       {#if error}
@@ -112,6 +132,20 @@
         />
       </div>
 
+      {#if mode === 'register'}
+        <div class="field">
+          <label class="salo-label" for="auth-pass-again">Password again</label>
+          <input
+            id="auth-pass-again"
+            type="password"
+            class="salo-input"
+            bind:value={passwordAgain}
+            autocomplete="new-password"
+            required
+            placeholder="The same password"
+          />
+        </div>
+      {/if}
 
       <button type="submit" class="salo-btn-primary submit" disabled={busy}>
         {busy
@@ -238,6 +272,16 @@
 
   .submit {
     width: 100%;
+  }
+
+  .notice {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--hair-strong);
+    border-radius: var(--r-well);
+    color: var(--cream);
+    font-size: 13.5px;
+    line-height: 1.45;
   }
 
   /* Quiet text actions: ink shade, 44px tall hit area. */

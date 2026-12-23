@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { friendlyError } from '../lib/errors';
   import { api } from '../lib/api';
   import { salo } from '../lib/state.svelte';
   import type { ActivityLevel, GoalType, ProfileDto, Sex, UnitSystem } from '../lib/types';
@@ -77,7 +78,7 @@
       salo.targets = res.targets;
       await salo.loadAfterAuth();
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Failed to save profile';
+      error = friendlyError(err, 'Couldn’t save your details. Check the numbers on each step and try again.');
     } finally {
       busy = false;
     }

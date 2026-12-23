@@ -14,6 +14,7 @@
   import { diet } from '../../lib/stores/diet.svelte';
   import { pantry } from '../../lib/stores/pantry.svelte';
   import { salo } from '../../lib/state.svelte';
+  import { formatFriendlyDate, todayIsoDate } from '../../lib/units';
   import type { FoodDto, MealSlot, RecipeDto } from '../../lib/types';
   import type { PortionUnit, ServingOption } from '../../lib/types/diet';
   import BarcodeScannerModal from '../BarcodeScannerModal.svelte';
@@ -83,6 +84,10 @@
     });
   });
 
+  // A past day (from the Food tab) is named, so nothing lands on the wrong day unseen.
+  const logTitle = $derived(
+    date === todayIsoDate() ? 'Log food' : `Log food · ${formatFriendlyDate(date, todayIsoDate())}`,
+  );
   const title = $derived(
     step === 'portion' && food
       ? food.name
@@ -94,7 +99,7 @@
           ? formRecipe
             ? 'Edit recipe'
             : 'New recipe'
-          : 'Log food',
+          : logTitle,
   );
   const owned = $derived(food !== null && isOwnedFood(food, salo.user?.id ?? null));
   const saved = $derived(food !== null && pantry.isSaved(food.id));

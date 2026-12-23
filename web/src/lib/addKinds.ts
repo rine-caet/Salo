@@ -29,3 +29,11 @@ export const ADD_HINT_KEY = 'salo.hint.add';
 export function shouldShowAddHint(seen: boolean, entries: number): boolean {
   return !seen && entries === 0;
 }
+
+/**
+ * The day (+) > Food logs to: the day the Food tab shows when it is open on Food, else today
+ * (Home and the other tabs show no date).
+ */
+export function foodLogDate(s: { tab: string; dietSub: string; activeDate: string; today: string }): string {
+  return s.tab === 'diet' && s.dietSub === 'food' ? s.activeDate : s.today;
+}

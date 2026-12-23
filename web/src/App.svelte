@@ -16,6 +16,7 @@
   import ServerTooOld from './components/ServerTooOld.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import WorkoutView from './components/workout/WorkoutView.svelte';
+  import WorkoutAddSheet, { type WorkoutAddChoice } from './components/workout/WorkoutAddSheet.svelte';
   import WeightTab from './components/weight/WeightTab.svelte';
   import { dietSub } from './lib/stores/dietSub.svelte';
   import PlanTab from './components/plan/PlanTab.svelte';
@@ -27,7 +28,7 @@
   import Toast from './components/ui/Toast.svelte';
   import BottomNav from './components/ui/BottomNav.svelte';
   import WindowLight from './components/ui/WindowLight.svelte';
-  import { ADD_HINT_KEY, shouldShowAddHint, type AddKind } from './lib/addKinds';
+  import { ADD_HINT_KEY, foodLogDate, shouldShowAddHint, type AddKind } from './lib/addKinds';
   import { lightFor, minuteOfDay } from './lib/light';
   import { salo } from './lib/state.svelte';
   import { closeJournal, openJournal, openQuestSheet, planUi } from './lib/stores/planUi.svelte';
@@ -39,8 +40,11 @@
 
   let addSheetOpen = $state(false);
   let foodModalOpen = $state(false);
-  let foodModalMeal = $state<MealSlot>('lunch');
+  /** null: by the time of day. */
+  let foodModalMeal = $state<MealSlot | null>(null);
+  let foodModalDate = $state(todayIsoDate());
   let exerciseModalOpen = $state(false);
+  let workoutAddOpen = $state(false);
 
   let mainEl = $state<HTMLElement | null>(null);
   let pulling = $state(false);
@@ -74,6 +78,7 @@
       addSheetOpen ||
       foodModalOpen ||
       exerciseModalOpen ||
+      workoutAddOpen ||
       planUi.sheet !== null
     ) {
       return;
@@ -108,15 +113,24 @@
     void salo.init();
   });
 
-  function openFoodPicker(meal: MealSlot) {
+  function openFoodPicker(meal: MealSlot | null, date = todayIsoDate()) {
     foodModalMeal = meal;
+    foodModalDate = date;
     foodModalOpen = true;
   }
 
-  /** The (+) sheet and the Workout tab show no date, so they log for today. */
+  /** Where no date shows (Home, the Workout tab), logging is for today. */
   function focusToday() {
     const today = todayIsoDate();
     if (salo.activeDate !== today) void salo.loadDiary(today);
+  }
+
+  /** (+) > Food: the day the Food tab shows, else today. */
+  function logFoodFromAdd() {
+    const today = todayIsoDate();
+    const date = foodLogDate({ tab: salo.activeTab, dietSub: dietSub.value, activeDate: salo.activeDate, today });
+    if (date === today) focusToday();
+    openFoodPicker(null, date);
   }
 
   let waterOpen = $state(false);
@@ -140,6 +154,23 @@
     exerciseModalOpen = true;
   }
 
+  /** (+) > Workout's choices; the Workout tab opens on today. */
+  async function pickWorkout(choice: WorkoutAddChoice) {
+    workoutAddOpen = false;
+    await tick();
+    const today = todayIsoDate();
+    if (choice === 'cardio') {
+      logCardio();
+    } else if (choice === 'change-day') {
+      workouts.openOverride(today);
+      salo.setTab('workout');
+    } else {
+      workouts.subTab = 'session';
+      if (workouts.date !== today) void workouts.setDate(today);
+      salo.setTab('workout');
+    }
+  }
+
   /**
    * The (+) sheet's one router: close it, then open the kind's own form. One line per kind. The
    * form opens once the (+) sheet has closed and handed focus back to (+), so closing the form
@@ -149,11 +180,11 @@
     addSheetOpen = false;
     await tick();
     if (kind === 'quest') openQuestSheet({ mode: 'new', kind: 'todo', date: null });
-    else if (kind === 'food') /* PLAN-4: food logger */ { focusToday(); openFoodPicker('lunch'); }
+    else if (kind === 'food') logFoodFromAdd();
     else if (kind === 'weight') /* PLAN-4: weight quick log */ { dietSub.openWeight(); salo.setTab('diet'); }
     else if (kind === 'journal') openJournal(todayIsoDate());
     else if (kind === 'water') openWater();
-    else /* PLAN-5: workout actions */ logCardio();
+    else workoutAddOpen = true;
   }
 
   // First run: one toast pointing at (+), once the (empty) diary has loaded.
@@ -190,6 +221,12 @@
     <ServerConnectScreen onBack={salo.user ? undefined : () => (authChoice = null)} />
   {:else if salo.serverTooOld}
     <ServerTooOld />
+  {:else if !salo.user && salo.sessionExpired && !authChoice}
+    <AuthScreen
+      initialMode="login"
+      notice="You were signed out on this device, for example after a password change. Sign in again: changes that haven’t synced yet are kept here and sync once you’re back."
+      onBack={() => (salo.sessionExpired = false)}
+    />
   {:else if !salo.user && !authChoice}
     <Welcome newServer={welcomeVariant(salo.hasUsers) === 'new-server'} onChoose={(c) => (authChoice = c)} />
   {:else if !salo.user && authChoice}
@@ -231,7 +268,7 @@
           onOpenWater={openWater}
           onLogFood={() => {
             focusToday();
-            openFoodPicker('lunch');
+            openFoodPicker(null);
           }}
           onEditHome={() => (editHomeOpen = true)}
         />
@@ -265,8 +302,9 @@
 
     <EditHomeSheet open={editHomeOpen} onClose={() => (editHomeOpen = false)} />
     <AddSheet open={addSheetOpen} nutritionOnly={salo.nutritionOnly} onClose={() => (addSheetOpen = false)} onOpen={openAdd} />
-    <FoodLogger open={foodModalOpen} date={salo.activeDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />
+    <FoodLogger open={foodModalOpen} date={foodModalDate} initialMeal={foodModalMeal} onClose={() => (foodModalOpen = false)} />
     <ExerciseModal open={exerciseModalOpen} onClose={() => (exerciseModalOpen = false)} />
+    <WorkoutAddSheet open={workoutAddOpen} onClose={() => (workoutAddOpen = false)} onPick={pickWorkout} />
     <QuestSheet />
     <JournalSheet
       open={planUi.journalDate !== null}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getServerUrl } from '../lib/api';
+  import { friendlyError, UNREACHABLE_MSG } from '../lib/errors';
   import { ServerTooOldError } from '../lib/serverVersion';
   import { salo } from '../lib/state.svelte';
 
@@ -23,10 +24,11 @@
         error = err.message;
         errorNote = `Server version ${err.version}`;
       } else {
-        error =
-          err instanceof Error
-            ? `${err.message.replace(/\.$/, '')}. Check that salo-server is running with SALO_HOST=0.0.0.0 and firewall allows port 8080.`
-            : 'Could not reach Salo server';
+        error = friendlyError(err, 'Couldn’t connect to this address.');
+        // For whoever runs the server; the household member passes it on.
+        if (error === UNREACHABLE_MSG) {
+          errorNote = 'Running the server yourself? Start it with SALO_HOST=0.0.0.0 and allow port 8080 in the firewall.';
+        }
       }
     } finally {
       testing = false;
@@ -156,7 +158,8 @@
   .error-note {
     display: block;
     margin-top: 4px;
-    font-weight: 700;
+    font-weight: 600;
+    color: var(--muted);
   }
 
   .submit {
