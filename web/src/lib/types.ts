@@ -64,6 +64,13 @@ export interface AuthResponse {
   user: AuthUserDto;
 }
 
+export interface AdminUserDto {
+  id: string;
+  username: string;
+  is_admin: boolean;
+  created_at: string;
+}
+
 export interface InviteDto {
   code: string;
   created_at: string;

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appendRejected,
+  createFlushRunner,
   loadServerCopy,
   outboxStatus,
   ownedBy,
@@ -275,4 +276,72 @@ test('a_newer_journal_save_replaces_the_queued_one_for_that_day', () => {
   assert.deepEqual(supersededIds(queue, 'journal:2026-12-05', 'a'), [1, 5]);
   // Another day adds a second op; ops without a key are never removed.
   assert.deepEqual(supersededIds(queue, 'journal:2026-12-07', 'a'), []);
+});
+
+/** A fake flush: sends what is queued for the user, slowly, and leaves what arrives meanwhile. */
+function fakeOutbox() {
+  const queue: { user: string; tag: string }[] = [];
+  const sent: string[][] = [];
+  let fail = false;
+  const run = async (user: string) => {
+    const batch = queue.filter((o) => o.user === user);
+    await new Promise((r) => setTimeout(r, 20));
+    if (fail) throw new Error('offline');
+    sent.push(batch.map((o) => o.tag));
+    for (const o of batch) queue.splice(queue.indexOf(o), 1);
+    return { synced: batch.length, remaining: queue.filter((o) => o.user === user).length };
+  };
+  return {
+    queue,
+    sent,
+    run,
+    failNext: () => {
+      fail = true;
+    },
+  };
+}
+
+test('a_change_queued_during_a_flush_is_sent_by_the_flush_that_joins_it', async () => {
+  const box = fakeOutbox();
+  const flush = createFlushRunner(box.run);
+  box.queue.push({ user: 'u1', tag: 'A' });
+  const first = flush('u1');
+  await new Promise((r) => setTimeout(r, 5));
+  box.queue.push({ user: 'u1', tag: 'B' }); // tapped while A is on its way
+  const second = flush('u1'); // B's timer joins the running flush
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.deepEqual(box.sent, [['A'], ['B']]);
+  assert.equal(r1.remaining, 1);
+  assert.equal(r2.remaining, 0);
+  assert.equal(box.queue.length, 0);
+});
+
+test('a_joined_flush_with_nothing_new_is_not_run_again', async () => {
+  const box = fakeOutbox();
+  const flush = createFlushRunner(box.run);
+  box.queue.push({ user: 'u1', tag: 'A' });
+  const [r1, r2] = await Promise.all([flush('u1'), flush('u1')]);
+  assert.deepEqual(box.sent, [['A']]);
+  assert.deepEqual(r1, r2);
+});
+
+test('a_joined_flush_that_fails_rejects_both_callers', async () => {
+  const box = fakeOutbox();
+  const flush = createFlushRunner(box.run);
+  box.queue.push({ user: 'u1', tag: 'A' });
+  box.failNext();
+  const results = await Promise.allSettled([flush('u1'), flush('u1')]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ['rejected', 'rejected'],
+  );
+  assert.equal(box.queue.length, 1);
+});
+
+test('another_users_flush_waits_for_the_running_one', async () => {
+  const box = fakeOutbox();
+  const flush = createFlushRunner(box.run);
+  box.queue.push({ user: 'u1', tag: 'A' }, { user: 'u2', tag: 'X' });
+  await Promise.all([flush('u1'), flush('u2')]);
+  assert.deepEqual(box.sent, [['A'], ['X']]);
 });

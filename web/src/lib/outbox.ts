@@ -175,3 +175,38 @@ export async function loadServerCopy<T>(deps: {
   await deps.apply(copy);
   return true;
 }
+
+/**
+ * One flush at a time. A caller for the user whose flush is running waits for it; when ops
+ * were queued meanwhile (its `remaining` > 0) the caller runs the next flush for them instead of
+ * returning the earlier result, so a change made during a slow sync is sent. When the running
+ * flush fails, its callers fail too (the queue is as it was). A caller for another user waits
+ * for the running flush to end first.
+ */
+export function createFlushRunner<R extends { remaining: number }>(
+  run: (userId: string) => Promise<R>,
+): (userId: string) => Promise<R> {
+  let inFlight: { userId: string; promise: Promise<R> } | null = null;
+  return async (userId) => {
+    while (inFlight) {
+      const current = inFlight;
+      if (current.userId !== userId) {
+        await current.promise.catch(() => undefined);
+        continue;
+      }
+      const res = await current.promise;
+      if (res.remaining === 0) return res;
+      // Another caller may have started the next flush already: join that one.
+      if (inFlight && inFlight !== current) continue;
+      break;
+    }
+    const promise = run(userId);
+    const entry = { userId, promise };
+    inFlight = entry;
+    const done = () => {
+      if (inFlight === entry) inFlight = null;
+    };
+    promise.then(done, done);
+    return promise;
+  };
+}

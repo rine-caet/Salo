@@ -1,6 +1,6 @@
 // The server API level this app needs (spec section 16). Pure: no imports.
 
-export const REQUIRED_API_LEVEL = 6;
+export const REQUIRED_API_LEVEL = 7;
 
 export const SERVER_TOO_OLD_MESSAGE = 'Your Salo server is older than this app — update the server';
 
@@ -16,6 +16,23 @@ export function isServerTooOld(h: { api_level?: number | null }): boolean {
 export function syncGate(apiLevel: number | null, tooOld: boolean): 'go' | 'check' | 'stop' {
   if (tooOld) return 'stop';
   return apiLevel === null ? 'check' : 'go';
+}
+
+/**
+ * Before a flush (a sync, pull-to-refresh, sign-out): true when ops may go to the server. When its
+ * level is unknown (the app started offline) the server is asked first; unreachable or too old
+ * sends nothing.
+ */
+export async function readyToSend(s: {
+  apiLevel(): number | null;
+  tooOld(): boolean;
+  check(): Promise<boolean>;
+}): Promise<boolean> {
+  const gate = syncGate(s.apiLevel(), s.tooOld());
+  if (gate === 'stop') return false;
+  if (gate === 'go') return true;
+  if (!(await s.check())) return false;
+  return syncGate(s.apiLevel(), s.tooOld()) === 'go';
 }
 
 /** Thrown when connecting to a server that is too old; carries the version it reported. */

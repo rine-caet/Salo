@@ -5,10 +5,13 @@ import {
   getServerUrl,
   getStoredSession,
   isNativeApp,
+  onSessionExpired,
   setServerUrl,
 } from './api';
 import { coerceTab, DEFAULT_PREFERENCES, restorePreferences, type TabId } from './appearance';
-import { isServerTooOld, ServerTooOldError, syncGate } from './serverVersion';
+import { isServerTooOld, readyToSend, ServerTooOldError, syncGate } from './serverVersion';
+import { diaryReplyAction } from './diet';
+import { rpgToast } from './hero';
 import { computeLocalUpcomingReminders } from './localRpg';
 import { syncLocalQuestNotifications } from './notifications';
 import { createProfileSaver } from './profileSaver';
@@ -71,6 +74,12 @@ class SaloStore {
   needsServerSetup = $state(false);
   hasUsers = $state(true);
   user = $state<AuthUserDto | null>(null);
+  /**
+   * The server ended this device's session (a password change or reset, say): the sign-in
+   * screen shows with a note. The outbox and the device copies stay for the same user's
+   * next sign-in; another account signing in clears the copies as usual.
+   */
+  sessionExpired = $state(false);
   profile = $state<ProfileDto | null>(null);
   targets = $state<NutritionTargets | null>(null);
   activeDate = $state(todayIsoDate());
@@ -133,6 +142,8 @@ class SaloStore {
   private refusalsToReconcile = false;
   // A notice waiting for an Undo toast to close, rather than replacing it.
   private pendingNotice: string | null = null;
+  // Sign-out's own logout call may find the session already gone: that is not an expiry.
+  private signingOut = false;
 
   setTab(t: TabId) {
     this.activeTab = coerceTab(t, this.nutritionOnly);
@@ -206,7 +217,18 @@ class SaloStore {
     else this.toast(msg);
   }
 
+  /** The server refused the stored refresh token: back to sign-in, keeping the outbox. */
+  private expireSession() {
+    if (!this.user || this.signingOut) return;
+    this.endSession();
+    this.user = null;
+    this.syncing = false;
+    this.refreshing = false;
+    this.sessionExpired = true;
+  }
+
   async init() {
+    onSessionExpired(() => this.expireSession());
     // Ops queued before sign-in (the legacy appearance push) belong to the stored session's user.
     setOutboxUser(getStoredSession().user?.id ?? null);
     await this.retireLegacyAppearance();
@@ -396,6 +418,7 @@ class SaloStore {
       await this.clearUserData();
     }
     this.user = session.user;
+    this.sessionExpired = false;
     setOutboxUser(userId);
     if (userId) localStorage.setItem(LS_CACHE_OWNER, userId);
     const live = this.session.capture();
@@ -458,7 +481,7 @@ class SaloStore {
     const live = this.session.capture();
     this.activeDate = date;
     const cached = await getCachedDiaryDay(date);
-    if (!live()) return;
+    if (!live() || this.activeDate !== date) return;
     if (cached) {
       this.diary = cached;
     } else {
@@ -467,7 +490,7 @@ class SaloStore {
 
     // If local changes are still queued, avoid overwriting optimistic day state.
     if ((await getQueueCount()) > 0) {
-      if (!live()) return;
+      if (!live() || this.activeDate !== date) return;
       this.loadingDiary = false;
       if (!this.diary || this.diary.date !== date) {
         this.diary = this.buildEmptyDiary(date);
@@ -478,9 +501,14 @@ class SaloStore {
     try {
       const data = await api.getDiaryDay(date);
       if (!live()) return;
-      // A change queued while the request was out is newer than this copy.
-      if ((await getQueueCount()) > 0 || !live()) {
-        if (live() && (!this.diary || this.diary.date !== date)) {
+      const queued = await getQueueCount();
+      if (!live()) return;
+      // A reply for a day the user has left is dropped; a change queued while the request was
+      // out is newer than this copy.
+      const action = diaryReplyAction({ requested: date, active: this.activeDate, queued });
+      if (action === 'drop') return;
+      if (action === 'keep-local') {
+        if (!this.diary || this.diary.date !== date) {
           this.diary = cached ?? this.buildEmptyDiary(date);
         }
         return;
@@ -489,12 +517,12 @@ class SaloStore {
       this.online = true;
       await cacheDiaryDay(data);
     } catch {
-      if (!live()) return;
+      if (!live() || this.activeDate !== date) return;
       if (!this.diary || this.diary.date !== date) {
         this.diary = cached ?? this.buildEmptyDiary(date);
       }
     } finally {
-      if (live()) this.loadingDiary = false;
+      if (live() && this.activeDate === date) this.loadingDiary = false;
     }
   }
 
@@ -644,13 +672,8 @@ class SaloStore {
         max_hp: delta.max_hp,
       };
     }
-    if (delta.leveled_up) {
-      this.toast(`Level Up! Lv ${delta.level} (+25 Bonus Coins)`);
-    } else if (delta.xp_delta > 0 || delta.coins_delta > 0) {
-      this.toast(`+${delta.xp_delta} XP · +${delta.coins_delta} Coins`);
-    } else if (delta.hp_delta < 0) {
-      this.toast(`${delta.hp_delta} HP`);
-    }
+    const msg = rpgToast(delta, this.nutritionOnly);
+    if (msg) this.toast(msg);
   }
 
   // --- Durable Local-First Outbox & Background Sync Engine -------------------
@@ -713,6 +736,9 @@ class SaloStore {
           this.reloadAfterRefusals(),
         ]);
         this.syncVersion += 1;
+      } else if (remaining > 0) {
+        // Changes made while this batch was out: send them too.
+        this.scheduleSync(300);
       }
     } catch (err) {
       if (!live()) return;
@@ -769,7 +795,11 @@ class SaloStore {
     const live = this.session.capture();
     this.refreshing = true;
     try {
-      if (this.user && !this.serverTooOld && (await getQueueCount()) > 0) {
+      // Asks the server's version first: a server too old for this app gets no ops (the gate
+      // shows instead), and an unreachable one shows the offline toast.
+      if (!(await this.checkHealth())) throw new Error('Salo server unreachable');
+      if (!live() || this.serverTooOld) return;
+      if (this.user && (await getQueueCount()) > 0) {
         await this.flushOutbox();
         this.syncFailed = false;
       }
@@ -791,10 +821,11 @@ class SaloStore {
       this.online = true;
       this.backoffMs = 5000;
       this.toast('Refreshed');
-    } catch {
+    } catch (err) {
       if (!live()) return;
-      this.online = false;
-      this.toast('Offline — showing local data');
+      // A server that answered with an error is reachable.
+      this.online = err instanceof ApiError;
+      this.toast(this.online ? 'Couldn’t refresh — showing what’s on this device' : 'Offline — showing local data');
     } finally {
       this.refreshing = false;
     }
@@ -1000,22 +1031,39 @@ class SaloStore {
    */
   async signOut(opts: { discardUnsynced?: boolean } = {}): Promise<{ signedOut: boolean; unsynced: number }> {
     const userId = this.user?.id ?? null;
-    const res = await signOutSteps({
-      userId,
-      discardUnsynced: opts.discardUnsynced === true,
-      canFlush: !this.serverTooOld,
-      flush: () => this.flushOutbox(false),
-      queued: () => getQueueCount(userId),
-      endSession: () => this.endSession(),
-      runResetHooks: () => this.resetHooks.run(),
-      logout: () => api.logout(),
-      clearLocal: async () => {
-        clearSession();
-        await this.clearLocalState();
-      },
-      dropQueued: () => (userId ? dropQueuedOps(userId) : Promise.resolve(0)),
+    // A server whose version is unknown (started offline) is asked first; too old gets no ops.
+    const canFlush = await readyToSend({
+      apiLevel: () => this.serverApiLevel,
+      tooOld: () => this.serverTooOld,
+      check: () => this.checkHealth(),
     });
+    this.signingOut = true;
+    let res: Awaited<ReturnType<typeof signOutSteps>>;
+    try {
+      res = await signOutSteps({
+        userId,
+        discardUnsynced: opts.discardUnsynced === true,
+        canFlush,
+        flush: () => this.flushOutbox(false),
+        queued: () => getQueueCount(userId),
+        endSession: () => this.endSession(),
+        runResetHooks: () => this.resetHooks.run(),
+        logout: () => api.logout(),
+        clearLocal: async () => {
+          clearSession();
+          await this.clearLocalState();
+        },
+        dropQueued: () => (userId ? dropQueuedOps(userId) : Promise.resolve(0)),
+      });
+    } finally {
+      this.signingOut = false;
+    }
     if (!res.signedOut) {
+      // The server ended the session during the flush: sign-in keeps the changes for later.
+      if (!getStoredSession().refreshToken) {
+        this.expireSession();
+        return { signedOut: true, unsynced: res.unsynced };
+      }
       this.queuedCount = res.unsynced;
       this.scheduleSync(this.backoffMs);
     }

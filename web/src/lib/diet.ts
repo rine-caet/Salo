@@ -488,3 +488,16 @@ export function sortChronological(entries: DietEntry[]): DietEntry[] {
   keyed.sort((a, b) => (a.t === b.t ? a.i - b.i : a.t - b.t));
   return keyed.map((k) => k.e);
 }
+
+/**
+ * What to do with a diary day the server sent: drop it when the user has moved to another day
+ * meanwhile, keep the local copy while changes are still queued (they are newer), else apply.
+ */
+export function diaryReplyAction(s: {
+  requested: string;
+  active: string;
+  queued: number;
+}): 'apply' | 'drop' | 'keep-local' {
+  if (s.requested !== s.active) return 'drop';
+  return s.queued > 0 ? 'keep-local' : 'apply';
+}

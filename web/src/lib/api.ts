@@ -1,5 +1,6 @@
 import type {
   AdminSettingsDto,
+  AdminUserDto,
   AuthResponse,
   AuthUserDto,
   BaseUnit,
@@ -38,6 +39,7 @@ import type {
   WeightHistoryResponse,
   WeightLogDto,
 } from './types';
+import { createRefresher } from './authRefresh';
 import { questsSnapshotPath } from './quests';
 
 const LS_SERVER_URL = 'salo_server_url';
@@ -116,36 +118,25 @@ export class ApiError extends Error {
   }
 }
 
-let refreshInFlight: Promise<boolean> | null = null;
+let sessionExpiredHandler: (() => void) | null = null;
 
-async function tryRefreshToken(): Promise<boolean> {
-  if (refreshInFlight) return refreshInFlight;
-  const { refreshToken } = getStoredSession();
-  if (!refreshToken) return false;
-
-  refreshInFlight = (async () => {
-    try {
-      const resp = await fetch(`${getServerUrl()}/api/v1/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
-      if (!resp.ok) {
-        clearSession();
-        return false;
-      }
-      const data = (await resp.json()) as AuthResponse;
-      saveSession(data);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      refreshInFlight = null;
-    }
-  })();
-
-  return refreshInFlight;
+/** Called when the server refuses the stored refresh token: the session has ended. */
+export function onSessionExpired(fn: (() => void) | null): void {
+  sessionExpiredHandler = fn;
 }
+
+const tryRefreshToken = createRefresher({
+  readRefreshToken: () => getStoredSession().refreshToken,
+  post: (token) =>
+    fetch(`${getServerUrl()}/api/v1/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: token }),
+    }),
+  save: (body) => saveSession(body as AuthResponse),
+  clear: clearSession,
+  onExpired: () => sessionExpiredHandler?.(),
+});
 
 export async function request<T>(
   path: string,
@@ -242,6 +233,23 @@ export const api = {
     }
     clearSession();
   },
+
+  /** Needs the current password; the reply is a fresh session (other devices are signed out). */
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    const auth = await request<AuthResponse>('/api/v1/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    saveSession(auth);
+    return auth;
+  },
+
+  listUsers: () => request<AdminUserDto[]>('/api/v1/admin/users'),
+  resetUserPassword: (id: string) =>
+    request<{ temporary_password: string }>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}/reset-password`,
+      { method: 'POST' },
+    ),
 
   createInvite: () => request<InviteDto>('/api/v1/auth/invites', { method: 'POST' }),
   listInvites: () => request<InviteDto[]>('/api/v1/auth/invites'),
