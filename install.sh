@@ -202,6 +202,13 @@ find_cargo() {
     sudo_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
     [[ -n "$sudo_home" ]] && candidates+=("${sudo_home}/.cargo/bin/cargo")
   fi
+  local owner owner_home
+  owner="$(stat -c '%U' "$SCRIPT_DIR" 2>/dev/null || true)"
+  # Under sudo, the checkout owner's toolchain too: build_as builds as them.
+  if [[ ${EUID:-$(id -u)} -eq 0 && -n "$owner" && "$owner" != root && "$owner" != UNKNOWN ]]; then
+    owner_home="$(getent passwd "$owner" 2>/dev/null | cut -d: -f6 || true)"
+    [[ -n "$owner_home" ]] && candidates+=("${owner_home}/.cargo/bin/cargo")
+  fi
   for c in "${candidates[@]}"; do
     if [[ -n "$c" && -x "$c" ]]; then
       echo "$c"
@@ -267,6 +274,87 @@ make_safety_backup() { # <prefix>
   printf '%s' "$bak_dir"
 }
 
+# Backups and restores need the sqlite3 command: install it, or stop before changing anything.
+ensure_sqlite3() {
+  command -v sqlite3 >/dev/null 2>&1 && return 0
+  warn "The sqlite3 command is missing. Salo's backups and restores need it."
+  local cmd=()
+  if command -v apt-get >/dev/null 2>&1; then
+    cmd=(apt-get install -y sqlite3)
+  elif command -v dnf >/dev/null 2>&1; then
+    cmd=(dnf install -y sqlite)
+  elif command -v pacman >/dev/null 2>&1; then
+    cmd=(pacman -S --needed --noconfirm sqlite)
+  elif command -v zypper >/dev/null 2>&1; then
+    cmd=(zypper --non-interactive install sqlite3)
+  elif command -v apk >/dev/null 2>&1; then
+    cmd=(apk add sqlite)
+  fi
+  if [[ ${#cmd[@]} -gt 0 ]]; then
+    [[ ${EUID:-$(id -u)} -eq 0 ]] || cmd=(sudo "${cmd[@]}")
+    if prompt_yn "Install it now (${cmd[*]})?" "y"; then
+      "${cmd[@]}" || true
+    fi
+  fi
+  command -v sqlite3 >/dev/null 2>&1 && return 0
+  fail "sqlite3 is still missing. Install it (package 'sqlite3' or 'sqlite') and run the installer again."
+  exit 1
+}
+
+# Under sudo, a checkout that belongs to a normal user is built as that user, so that
+# target/ and web/ don't fill up with root's files. Prints that user, or nothing.
+build_owner() {
+  local owner
+  [[ ${EUID:-$(id -u)} -eq 0 ]] && command -v runuser >/dev/null 2>&1 || return 0
+  owner="$(stat -c '%U' "$SCRIPT_DIR" 2>/dev/null || true)"
+  [[ -n "$owner" && "$owner" != root && "$owner" != UNKNOWN ]] || return 0
+  # A toolchain only root can run has to build as root.
+  [[ -z "$CARGO_BIN" ]] || runuser -u "$owner" -- test -x "$CARGO_BIN" || return 0
+  printf '%s' "$owner"
+}
+
+build_as() { # <command...>
+  local owner home dir
+  owner="$(build_owner)"
+  if [[ -z "$owner" ]]; then
+    "$@"
+    return
+  fi
+  home="$(getent passwd "$owner" | cut -d: -f6)"
+  # Earlier installs built as root; hand those outputs back to the checkout's owner.
+  for dir in target web/node_modules web/dist crates/salo-control/target; do
+    if [[ -d "${SCRIPT_DIR}/${dir}" && ! -L "${SCRIPT_DIR}/${dir}" ]]; then
+      chown -R -- "${owner}:" "${SCRIPT_DIR}/${dir}" 2>/dev/null || true
+    fi
+  done
+  runuser -u "$owner" -- env HOME="$home" \
+    PATH="${home}/.cargo/bin:${home}/.local/share/pnpm:${PATH}" "$@"
+}
+
+# A checkout has the web sources, so rebuild: an upgrade must not embed an old web/dist.
+# A bundle ships web/dist only.
+build_web_ui() {
+  local web="${SCRIPT_DIR}/web"
+  local quiet=(env CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0)
+  if [[ -f "${web}/package.json" ]] && build_as sh -c 'command -v node && command -v pnpm' >/dev/null 2>&1; then
+    run_with_spinner "Installing web dependencies" build_as "${quiet[@]}" pnpm --dir "$web" install --frozen-lockfile || \
+      run_with_spinner "Installing web dependencies" build_as "${quiet[@]}" pnpm --dir "$web" install --no-frozen-lockfile
+    run_with_spinner "Building embedded web UI" build_as "${quiet[@]}" pnpm --dir "$web" run build
+  elif [[ -f "${web}/package.json" ]] && build_as sh -c 'command -v node && command -v npm' >/dev/null 2>&1; then
+    run_with_spinner "Installing web dependencies" build_as "${quiet[@]}" npm --prefix "$web" install
+    run_with_spinner "Building embedded web UI" build_as "${quiet[@]}" npm --prefix "$web" run build
+  elif [[ -f "${web}/dist/index.html" ]]; then
+    if [[ -f "${web}/package.json" ]]; then
+      warn "Node.js with pnpm or npm not found: keeping web/dist, which may be older than this source."
+    else
+      ok "Using prebuilt embedded UI (web/dist)."
+    fi
+  else
+    fail "web/dist/index.html is missing and Node.js with pnpm or npm isn't installed."
+    exit 1
+  fi
+}
+
 prepare_binary() {
   local auto_use_prebuilt="${1:-0}"
   SOURCE_BINARY=""
@@ -288,27 +376,13 @@ prepare_binary() {
     exit 1
   fi
 
-  if [[ ! -f "${SCRIPT_DIR}/web/dist/index.html" ]]; then
-    if command -v pnpm >/dev/null 2>&1; then
-      run_with_spinner "Installing web dependencies" pnpm --dir "${SCRIPT_DIR}/web" install --frozen-lockfile || \
-        run_with_spinner "Installing web dependencies" pnpm --dir "${SCRIPT_DIR}/web" install
-      run_with_spinner "Building embedded web UI" pnpm --dir "${SCRIPT_DIR}/web" run build
-    elif command -v npm >/dev/null 2>&1; then
-      run_with_spinner "Installing web dependencies" npm --prefix "${SCRIPT_DIR}/web" install
-      run_with_spinner "Building embedded web UI" npm --prefix "${SCRIPT_DIR}/web" run build
-    else
-      fail "web/dist/index.html is missing and neither pnpm nor npm is installed."
-      exit 1
-    fi
-  else
-    ok "Using prebuilt embedded UI (web/dist)."
-  fi
+  build_web_ui
 
   if [[ -z "$CARGO_BIN" ]]; then
     warn "Rust toolchain (cargo) not found."
     if prompt_yn "Install Rust via rustup.rs now (~200 MB, needed once to compile)?" "y"; then
       if command -v curl >/dev/null 2>&1; then
-        run_with_spinner "Installing Rust toolchain via rustup" bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
+        run_with_spinner "Installing Rust toolchain via rustup" build_as bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
         export PATH="${HOME}/.cargo/bin:${PATH}"
         CARGO_BIN="$(find_cargo || true)"
       else
@@ -333,7 +407,9 @@ prepare_binary() {
 
   echo ""
   info "Compiling salo-server (release mode — this can take 2–5 minutes on an SBC)..."
-  run_with_spinner "Building salo-server (${HOST_ARCH})" "$CARGO_BIN" build --release -p salo-server --manifest-path "${SCRIPT_DIR}/Cargo.toml"
+  # Always build (cargo only redoes what changed): a binary left in target/ may be an old version.
+  run_with_spinner "Building salo-server (${HOST_ARCH})" build_as "$CARGO_BIN" build --release -p salo-server \
+    --manifest-path "${SCRIPT_DIR}/Cargo.toml" --target-dir "${SCRIPT_DIR}/target"
   SOURCE_BINARY="${SCRIPT_DIR}/target/release/salo-server"
 }
 
@@ -356,6 +432,81 @@ wait_for_health() {
     tail -n 20 "${install_dir}/salo.log" >&2 || true
   fi
   exit 1
+}
+
+# The salo-start / salo-stop / salo-status / salo-reset scripts of a portable install,
+# written on install and again on update. Uses INSTALL_DIR, DATA_DIR and PORT.
+write_portable_helpers() {
+  cat >"${INSTALL_DIR}/bin/salo-start" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+INSTALL_DIR="${INSTALL_DIR}"
+PID_FILE="\${INSTALL_DIR}/salo.pid"
+LOG_FILE="\${INSTALL_DIR}/salo.log"
+if [[ -f "\$PID_FILE" ]] && kill -0 "\$(cat "\$PID_FILE")" 2>/dev/null; then
+  echo "Salo is already running (PID \$(cat "\$PID_FILE"))."
+  exit 0
+fi
+set -a
+# shellcheck disable=SC1091
+source "\${INSTALL_DIR}/salo.env"
+set +a
+cd "\${INSTALL_DIR}"
+nohup "\${INSTALL_DIR}/bin/salo-server" >"\$LOG_FILE" 2>&1 &
+echo \$! >"\$PID_FILE"
+echo "Salo started (PID \$!, log: \$LOG_FILE)"
+EOF
+
+  cat >"${INSTALL_DIR}/bin/salo-stop" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+PID_FILE="${INSTALL_DIR}/salo.pid"
+if [[ -f "\$PID_FILE" ]]; then
+  pid="\$(cat "\$PID_FILE")"
+  kill "\$pid" 2>/dev/null || true
+  rm -f "\$PID_FILE"
+  echo "Salo stopped."
+else
+  echo "Salo is not running."
+fi
+EOF
+
+  cat >"${INSTALL_DIR}/bin/salo-status" <<EOF
+#!/usr/bin/env bash
+PID_FILE="${INSTALL_DIR}/salo.pid"
+if [[ -f "\$PID_FILE" ]] && kill -0 "\$(cat "\$PID_FILE")" 2>/dev/null; then
+  echo "Running (PID \$(cat "\$PID_FILE"))"
+  curl -fsS "http://127.0.0.1:${PORT}/api/v1/health" 2>/dev/null && echo "" || true
+else
+  echo "Stopped"
+  exit 1
+fi
+EOF
+
+  cat >"${INSTALL_DIR}/bin/salo-reset" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+"${INSTALL_DIR}/bin/salo-stop" || true
+# Copy everything first: if any copy fails, nothing is deleted.
+BAK=""
+abort() {
+  [[ -z "\$BAK" ]] || rm -rf -- "\$BAK"
+  echo "Could not make a complete safety backup (is the disk full?); nothing was deleted." >&2
+  "${INSTALL_DIR}/bin/salo-start" || true
+  exit 1
+  }
+mkdir -p "${DATA_DIR}/backups" || abort
+BAK="\$(mktemp -d "${DATA_DIR}/backups/pre-reset-\$(date +%Y%m%d-%H%M%S)-XXXXXX")" || abort
+for f in salo.db salo.db-wal .jwt_secret; do
+  [[ -f "${DATA_DIR}/\$f" ]] || continue
+  cp -a -- "${DATA_DIR}/\$f" "\$BAK/\$f" || abort
+done
+rm -f "${DATA_DIR}/salo.db" "${DATA_DIR}/salo.db-wal" "${DATA_DIR}/salo.db-shm" "${DATA_DIR}/.jwt_secret"
+echo "Factory reset complete (backup saved to \$BAK)."
+"${INSTALL_DIR}/bin/salo-start"
+EOF
+
+  chmod +x "${INSTALL_DIR}/bin/salo-start" "${INSTALL_DIR}/bin/salo-stop" "${INSTALL_DIR}/bin/salo-status" "${INSTALL_DIR}/bin/salo-reset"
 }
 
 GUI_INSTALLED=0
@@ -389,13 +540,11 @@ install_control_gui() {
     update-desktop-database /usr/share/applications 2>/dev/null || true
   fi
 
+  # Only a bundle's ready-made binary: one left in target/ may be an old version.
   local control_bin=""
-  for candidate in "${SCRIPT_DIR}/salo-control" "${SCRIPT_DIR}/crates/salo-control/target/release/salo-control"; do
-    if binary_matches_arch "$candidate" "$HOST_ARCH"; then
-      control_bin="$candidate"
-      break
-    fi
-  done
+  if binary_matches_arch "${SCRIPT_DIR}/salo-control" "$HOST_ARCH"; then
+    control_bin="${SCRIPT_DIR}/salo-control"
+  fi
 
   if [[ -n "$control_bin" ]]; then
     install -m 0755 "$control_bin" /usr/local/bin/salo-control
@@ -412,7 +561,9 @@ install_control_gui() {
     fi
 
     if [[ $should_build -eq 1 ]]; then
-      if run_with_spinner "Building salo-control GUI (${HOST_ARCH})" "$CARGO_BIN" build --release --manifest-path "${SCRIPT_DIR}/crates/salo-control/Cargo.toml"; then
+      if run_with_spinner "Building salo-control GUI (${HOST_ARCH})" build_as "$CARGO_BIN" build --release \
+        --manifest-path "${SCRIPT_DIR}/crates/salo-control/Cargo.toml" \
+        --target-dir "${SCRIPT_DIR}/crates/salo-control/target"; then
         if [[ -x "${SCRIPT_DIR}/crates/salo-control/target/release/salo-control" ]]; then
           install -m 0755 "${SCRIPT_DIR}/crates/salo-control/target/release/salo-control" /usr/local/bin/salo-control
           GUI_INSTALLED=1
@@ -433,15 +584,14 @@ install_salo_cli() {
   local dest="/usr/local/bin/salo"
   [[ "$MODE" == "system" ]] || dest="${TARGET_HOME}/.local/bin/salo"
 
+  # A bundle's ready-made binary, else build: one left in target/ may be an old version.
   local cli_bin=""
-  for candidate in "${SCRIPT_DIR}/salo" "${SCRIPT_DIR}/crates/salo-control/target/release/salo"; do
-    if binary_matches_arch "$candidate" "$HOST_ARCH"; then
-      cli_bin="$candidate"
-      break
-    fi
-  done
-  if [[ -z "$cli_bin" && -f "${SCRIPT_DIR}/crates/salo-control/Cargo.toml" && -n "$CARGO_BIN" ]]; then
-    if run_with_spinner "Building the salo command (${HOST_ARCH})" "$CARGO_BIN" build --release --bin salo --manifest-path "${SCRIPT_DIR}/crates/salo-control/Cargo.toml"; then
+  if binary_matches_arch "${SCRIPT_DIR}/salo" "$HOST_ARCH"; then
+    cli_bin="${SCRIPT_DIR}/salo"
+  elif [[ -f "${SCRIPT_DIR}/crates/salo-control/Cargo.toml" && -n "$CARGO_BIN" ]]; then
+    if run_with_spinner "Building the salo command (${HOST_ARCH})" build_as "$CARGO_BIN" build --release --bin salo \
+      --manifest-path "${SCRIPT_DIR}/crates/salo-control/Cargo.toml" \
+      --target-dir "${SCRIPT_DIR}/crates/salo-control/target"; then
       cli_bin="${SCRIPT_DIR}/crates/salo-control/target/release/salo"
     fi
   fi
@@ -477,16 +627,13 @@ OS_NAME="$(detect_distro)"
 RAM_SIZE="$(detect_ram)"
 HAS_SYSTEMCTL=0; command -v systemctl >/dev/null 2>&1 && HAS_SYSTEMCTL=1
 HAS_TAILSCALE=0; command -v tailscale >/dev/null 2>&1 && HAS_TAILSCALE=1
-HAS_SQLITE=0; command -v sqlite3 >/dev/null 2>&1 && HAS_SQLITE=1
 CARGO_BIN="$(find_cargo || true)"
 
+# Only the binary a bundle ships. A source checkout is always rebuilt.
 PREBUILT_BIN=""
-for candidate in "${SCRIPT_DIR}/salo-server" "${SCRIPT_DIR}/target/release/salo-server"; do
-  if binary_matches_arch "$candidate" "$HOST_ARCH"; then
-    PREBUILT_BIN="$candidate"
-    break
-  fi
-done
+if binary_matches_arch "${SCRIPT_DIR}/salo-server" "$HOST_ARCH"; then
+  PREBUILT_BIN="${SCRIPT_DIR}/salo-server"
+fi
 
 TARGET_USER="${SUDO_USER:-$USER}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "$HOME")"
@@ -563,6 +710,8 @@ if [[ $UPDATE_MODE -eq 1 ]]; then
   DB_PATH="$(read_env_var "$ENV_FILE" "SALO_DB_PATH" "${DATA_DIR}/salo.db")"
   DATA_DIR="$(dirname "$DB_PATH")"
 
+  ensure_sqlite3
+
   step "1/3" "Prepare Updated Binary (${MODE})"
   prepare_binary 1
 
@@ -588,6 +737,7 @@ if [[ $UPDATE_MODE -eq 1 ]]; then
 
   install -m 0755 "$SOURCE_BINARY" "$BIN_PATH"
   ok "Updated binary at ${BIN_PATH}"
+  [[ "$MODE" == "system" ]] || write_portable_helpers
 
   if [[ "$MODE" == "system" ]]; then
     chown -R salo:salo "$DATA_DIR" 2>/dev/null || true
@@ -676,6 +826,7 @@ else
   DATA_DIR="${INSTALL_DIR}/data"
   ok "Selected: Portable User Install (${INSTALL_DIR})"
 fi
+ensure_sqlite3
 
 # --- Step 2: Factory-Fresh Database Check ------------------------------------
 step "2/6" "Database & Accounts Check"
@@ -844,9 +995,6 @@ EOF
     if [[ -f "${SCRIPT_DIR}/deploy/backup.sh" ]]; then
       install -m 0755 "${SCRIPT_DIR}/deploy/backup.sh" /usr/local/bin/salo-backup
     fi
-    if [[ $HAS_SQLITE -eq 0 ]]; then
-      warn "sqlite3 CLI not found; install sqlite3 package so nightly backups can run."
-    fi
     cat >/etc/systemd/system/salo-backup.service <<EOF
 [Unit]
 Description=Salo SQLite Online Snapshot Backup
@@ -878,67 +1026,7 @@ EOF
   [[ $ENABLE_BACKUP_TIMER -eq 1 ]] && systemctl enable --now salo-backup.timer
   install_control_gui
 else
-  # Write clean user-local helper scripts
-  cat >"${INSTALL_DIR}/bin/salo-start" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-INSTALL_DIR="${INSTALL_DIR}"
-PID_FILE="\${INSTALL_DIR}/salo.pid"
-LOG_FILE="\${INSTALL_DIR}/salo.log"
-if [[ -f "\$PID_FILE" ]] && kill -0 "\$(cat "\$PID_FILE")" 2>/dev/null; then
-  echo "Salo is already running (PID \$(cat "\$PID_FILE"))."
-  exit 0
-fi
-set -a
-# shellcheck disable=SC1091
-source "\${INSTALL_DIR}/salo.env"
-set +a
-cd "\${INSTALL_DIR}"
-nohup "\${INSTALL_DIR}/bin/salo-server" >"\$LOG_FILE" 2>&1 &
-echo \$! >"\$PID_FILE"
-echo "Salo started (PID \$!, log: \$LOG_FILE)"
-EOF
-
-  cat >"${INSTALL_DIR}/bin/salo-stop" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-PID_FILE="${INSTALL_DIR}/salo.pid"
-if [[ -f "\$PID_FILE" ]]; then
-  pid="\$(cat "\$PID_FILE")"
-  kill "\$pid" 2>/dev/null || true
-  rm -f "\$PID_FILE"
-  echo "Salo stopped."
-else
-  echo "Salo is not running."
-fi
-EOF
-
-  cat >"${INSTALL_DIR}/bin/salo-status" <<EOF
-#!/usr/bin/env bash
-PID_FILE="${INSTALL_DIR}/salo.pid"
-if [[ -f "\$PID_FILE" ]] && kill -0 "\$(cat "\$PID_FILE")" 2>/dev/null; then
-  echo "Running (PID \$(cat "\$PID_FILE"))"
-  curl -fsS "http://127.0.0.1:${PORT}/api/v1/health" 2>/dev/null && echo "" || true
-else
-  echo "Stopped"
-  exit 1
-fi
-EOF
-
-  cat >"${INSTALL_DIR}/bin/salo-reset" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-"${INSTALL_DIR}/bin/salo-stop" || true
-STAMP="\$(date +%Y%m%d-%H%M%S)"
-BAK="${DATA_DIR}/backups/pre-reset-\${STAMP}"
-mkdir -p "\$BAK"
-cp -a "${DATA_DIR}/salo.db"* "${DATA_DIR}/.jwt_secret" "\$BAK/" 2>/dev/null || true
-rm -f "${DATA_DIR}/salo.db" "${DATA_DIR}/salo.db-wal" "${DATA_DIR}/salo.db-shm" "${DATA_DIR}/.jwt_secret"
-echo "Factory reset complete (backup saved to \$BAK)."
-"${INSTALL_DIR}/bin/salo-start"
-EOF
-
-  chmod +x "${INSTALL_DIR}/bin/salo-start" "${INSTALL_DIR}/bin/salo-stop" "${INSTALL_DIR}/bin/salo-status" "${INSTALL_DIR}/bin/salo-reset"
+  write_portable_helpers
 
   # Ensure files belong to target user if invoked via sudo
   if [[ ${EUID:-$(id -u)} -eq 0 && -n "${SUDO_USER:-}" ]]; then

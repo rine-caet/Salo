@@ -377,6 +377,32 @@ snapshot_backup \"\$@\"" _ "$DB_PATH" "$BACKUP_DIR"
     echo "Restored ${name} (safety backup at ${safety_dir}) and started salo.service."
     ;;
 
+  reset-password)
+    username="${1:-}"
+    if [[ $# -ne 1 || -z "$username" || "$username" == -* ]]; then
+      echo "Usage: salo-admin reset-password <username>" >&2
+      exit 1
+    fi
+    server_bin="/usr/local/bin/salo-server"
+    if [[ ! -x "$server_bin" ]]; then
+      echo "salo-server is not installed at ${server_bin}." >&2
+      exit 1
+    fi
+    if [[ ! -f "$DB_PATH" ]]; then
+      echo "Database not found at $DB_PATH" >&2
+      exit 1
+    fi
+    # As salo, so no root-owned -wal or -shm file is left. A server older than 0.4.0-pre5
+    # doesn't know reset-password and would start serving instead: it can never listen on
+    # this host name, so it stops with an error. stdout carries only the new password.
+    as_salo=()
+    if id -u salo >/dev/null 2>&1; then
+      as_salo=(runuser -u salo --)
+    fi
+    "${as_salo[@]}" env SALO_DB_PATH="$DB_PATH" SALO_HOST=reset-password.invalid \
+      "$server_bin" reset-password "$username"
+    ;;
+
   db-check)
     server_bin="/usr/local/bin/salo-server"
     if [[ ! -x "$server_bin" ]]; then
@@ -442,7 +468,7 @@ snapshot_backup \"\$@\"" _ "$DB_PATH" "$BACKUP_DIR"
     ;;
 
   *)
-    echo "Usage: salo-admin {start|stop|restart|enable-boot|disable-boot|tailscale-up|tailscale-down|tailscale-mode <lan|serve|funnel>|backup|list-backups|restore <name>|db-check|update <bundle.tar.gz>|factory-reset|logs [lines]}" >&2
+    echo "Usage: salo-admin {start|stop|restart|enable-boot|disable-boot|tailscale-up|tailscale-down|tailscale-mode <lan|serve|funnel>|backup|list-backups|restore <name>|db-check|reset-password <username>|update <bundle.tar.gz>|factory-reset|logs [lines]}" >&2
     exit 1
     ;;
 esac

@@ -21,6 +21,7 @@ fi
 ok()   { echo "  ${GREEN}✓${RESET}  $*"; }
 warn() { echo "  ${AMBER}!${RESET}  $*"; }
 info() { echo "  ${CYAN}ℹ${RESET}  $*"; }
+fail() { echo "  ${ROSE}✗${RESET}  $*" >&2; }
 
 prompt_yn() {
   local question="$1"
@@ -76,19 +77,52 @@ ensure_root() {
   fi
 }
 
-backup_and_wipe_dir() {
-  local data_dir="$1"
+# Copies the database, its -wal and .jwt_secret into a new directory under backups/, and
+# only then deletes them. Returns 1, having deleted nothing, if the copy isn't complete.
+# In system mode the salo account owns the data directory, so a fixed name there could be a
+# link that salo planted: mktemp makes an unpredictable one, which is checked from inside
+# before anything is copied (as make_safety_backup in install.sh does).
+backup_and_wipe_dir() { # <data dir>
+  local data_dir bak f
+  if [[ ! -d "$1" ]]; then
+    info "No data directory at $1; nothing to wipe."
+    return 0
+  fi
+  data_dir="$(cd -P -- "$1" && pwd -P)" || return 1
   if [[ -f "${data_dir}/salo.db" ]]; then
-    local stamp
-    stamp="$(date +%Y%m%d-%H%M%S)"
-    local bak="${data_dir}/backups/pre-reset-${stamp}"
-    mkdir -p "$bak"
-    cp -a "${data_dir}/salo.db"* "${data_dir}/.jwt_secret" "$bak/" 2>/dev/null || true
+    mkdir -p -- "${data_dir}/backups" || return 1
+    bak="$(mktemp -d "${data_dir}/backups/pre-reset-$(date +%Y%m%d-%H%M%S)-XXXXXX")" || return 1
+    if ! (
+      cd -- "$bak" || exit 1
+      [[ "$(pwd -P)" == "$bak" && "$(stat -c '%u %a' .)" == "${EUID} 700" && -z "$(ls -A)" ]] || exit 1
+      for f in salo.db salo.db-wal .jwt_secret; do
+        if [[ -f "${data_dir}/${f}" ]]; then
+          cp -a -- "${data_dir}/${f}" "./${f}" || exit 1
+        fi
+      done
+      chmod 0755 .
+    ); then
+      rm -rf -- "$bak"
+      return 1
+    fi
     ok "Safety backup saved to ${bak}"
   fi
   rm -f "${data_dir}/salo.db" "${data_dir}/salo.db-wal" "${data_dir}/salo.db-shm" "${data_dir}/.jwt_secret"
   ok "Database and JWT secret cleared (0 accounts)"
 }
+
+# A portable install put `salo` in ~/.local/bin. It stays while a user service still needs it.
+remove_portable_cli() { # <home>
+  [[ -f "$1/.local/bin/salo" ]] || return 0
+  if [[ -f "$1/.config/systemd/user/salo-server.service" ]]; then
+    info "Kept $1/.local/bin/salo: the salo-server user service still uses it."
+  else
+    rm -f -- "$1/.local/bin/salo"
+    ok "Removed the salo command ($1/.local/bin/salo)"
+  fi
+}
+
+NO_BACKUP="Could not make a complete safety backup (is the disk full?); nothing was deleted."
 
 case "$ACTION" in
   1)
@@ -96,7 +130,11 @@ case "$ACTION" in
       ensure_root
       if prompt_yn "Factory reset Dedicated Server (/var/lib/salo)?" "n"; then
         systemctl stop salo.service 2>/dev/null || true
-        backup_and_wipe_dir "/var/lib/salo"
+        if ! backup_and_wipe_dir "/var/lib/salo"; then
+          systemctl start salo.service 2>/dev/null || true
+          fail "$NO_BACKUP"
+          exit 1
+        fi
         chown -R salo:salo /var/lib/salo 2>/dev/null || true
         systemctl start salo.service 2>/dev/null || true
         ok "Dedicated Salo server restarted factory-fresh!"
@@ -104,7 +142,11 @@ case "$ACTION" in
     elif [[ $HAS_LOCAL -eq 1 ]]; then
       if prompt_yn "Factory reset Portable Install (${USER_DIR})?" "n"; then
         "${USER_DIR}/bin/salo-stop" 2>/dev/null || true
-        backup_and_wipe_dir "${USER_DIR}/data"
+        if ! backup_and_wipe_dir "${USER_DIR}/data"; then
+          "${USER_DIR}/bin/salo-start" 2>/dev/null || true
+          fail "$NO_BACKUP"
+          exit 1
+        fi
         "${USER_DIR}/bin/salo-start" 2>/dev/null || true
         ok "Portable Salo server restarted factory-fresh!"
       fi
@@ -119,7 +161,7 @@ case "$ACTION" in
     systemctl disable --now salo-backup.timer 2>/dev/null || true
     rm -f /etc/systemd/system/salo.service /etc/systemd/system/salo-backup.service /etc/systemd/system/salo-backup.timer
     systemctl daemon-reload 2>/dev/null || true
-    rm -f /usr/local/bin/salo-server /usr/local/bin/salo-backup /usr/local/bin/salo-control /usr/local/bin/salo-admin
+    rm -f /usr/local/bin/salo-server /usr/local/bin/salo-backup /usr/local/bin/salo-control /usr/local/bin/salo-admin /usr/local/bin/salo
     rm -f /usr/share/polkit-1/actions/org.salo.server.policy /usr/share/applications/salo-control.desktop /usr/share/icons/hicolor/scalable/apps/salo-control.svg
     rm -rf /etc/salo
     ok "Removed systemd units, binaries, desktop GUI assets, and /etc/salo"
@@ -151,6 +193,7 @@ case "$ACTION" in
       rm -rf "${USER_DIR}/bin" "${USER_DIR}/salo.env" "${USER_DIR}/salo.log" "${USER_DIR}/salo.pid"
       ok "Removed binaries/config; preserved ${USER_DIR}/data"
     fi
+    remove_portable_cli "$TARGET_HOME"
     ;;
 
   *)
