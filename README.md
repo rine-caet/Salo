@@ -5,7 +5,17 @@
   </picture>
 </h1>
 
-**Salo** is a privacy-first, self-hosted calorie, macro, and nutrition tracker inspired by Cronometer and MyFitnessPal—zero paywalls, zero third-party data harvesting, and complete data ownership.
+**Salo** is a privacy-first, self-hosted companion for food, training and small daily habits—zero paywalls, zero third-party data harvesting, and complete data ownership. One household shares one server; each person has an account.
+
+## What it does
+
+- **Food**: log meals against calorie and macro targets, with barcode scanning, custom foods and recipes.
+- **Water**: tap a glass, cup or bottle and see the day's total.
+- **Workouts**: plan routines, run sessions, log cardio and rest days.
+- **Quests**: habits, dailies and to-dos on a calendar, with reminders.
+- **Weight**: weigh-ins and the trend over time.
+- **Journal**: a few lines about the day, in Markdown.
+- **Hero**: a small pixel character who levels up as you log, with a weekly boss and an evening recap. A nutrition-only mode hides quests and the hero.
 
 ## Highlights
 
@@ -25,7 +35,13 @@ chmod +x install.sh uninstall.sh
 
 The interactive installer sets up either a **Dedicated `systemd` Server** (`/var/lib/salo`) or a **Portable User Install** (`~/.local/share/salo`), configures ports and optional **Tailscale Funnel** HTTPS (so family members need zero VPN/Tailscale apps), and starts factory-fresh with **0 accounts**. Running `./install.sh --update` updates an existing installation in-place while preserving accounts, data, and settings.
 
-### 2. Migrate to Another Machine
+### 2. Manage the server
+
+`install.sh` also installs the `salo` command: `salo --status`, `salo --backup`, `salo --help`.
+
+**Forgotten password?** A member asks the admin, who resets it in the app (Profile → Settings → Admin → Members → Reset password). If the admin's own password is lost, run `salo --reset-password <username>` on the server. Both give a temporary password to sign in with and then change.
+
+### 3. Install on Another Machine
 
 ```bash
 ./deploy/pack-bundle.sh --include-binary
@@ -33,7 +49,7 @@ The interactive installer sets up either a **Dedicated `systemd` Server** (`/var
 tar -xzf salo-server-bundle.tar.gz && cd salo && ./install.sh
 ```
 
-Open **`http://127.0.0.1:8080`** (or your Tailscale HTTPS URL) to create your first Admin account.
+The bundle carries no accounts or data (to move yours, see [the guide](deploy/SELF_HOSTING_GUIDE.md#3-migrating-to-a-shelf-server-raspberry-pi-5--orange-pi-3b--rock-5c--nanopi--n100)). Open **`http://127.0.0.1:8080`** (or your Tailscale HTTPS URL) to create your first Admin account.
 
 ## Project Structure
 
@@ -42,4 +58,8 @@ Open **`http://127.0.0.1:8080`** (or your Tailscale HTTPS URL) to create your fi
 - `web/` — Svelte 5 + Vite + Tailwind PWA frontend with IndexedDB offline queue
 - `src-tauri/` — Tauri v2 native desktop & Android wrapper
 - `deploy/` — `Dockerfile`, `docker-compose.yml`, `systemd` unit, online backup script, and [SELF_HOSTING_GUIDE.md](deploy/SELF_HOSTING_GUIDE.md)
-- `.github/workflows/release.yml` — Automated multi-platform builds (`x86_64`, `aarch64` ARM boards, Windows, Android `.apk`)
+- `.github/workflows/release.yml` — Multi-platform build workflow, started by hand (releases are currently made by hand; on ARM boards build from source)
+
+## License
+
+[MIT](LICENSE)
