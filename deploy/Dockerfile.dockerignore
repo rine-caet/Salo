@@ -1,0 +1,10 @@
+# Only what the Dockerfile copies: data/ (the database and its secret) stays out.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!web
+!deploy/docker-entrypoint.sh
+**/target
+**/node_modules
+web/dist

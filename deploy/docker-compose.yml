@@ -8,6 +8,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
+      # The server runs as whoever owns this folder, so no chown is needed.
       - ../data:/data
     environment:
       SALO_HOST: 0.0.0.0

@@ -53,6 +53,7 @@ cp "${ROOT_DIR}/uninstall.sh" "${STAGE_DIR}/uninstall.sh"
 cp "${ROOT_DIR}/Cargo.toml" "${STAGE_DIR}/Cargo.toml"
 cp "${ROOT_DIR}/Cargo.lock" "${STAGE_DIR}/Cargo.lock"
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/README.md"
+cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/LICENSE"
 # Copy sources without build output (a local salo-control target/ can be gigabytes).
 tar -C "${ROOT_DIR}" --exclude='target' -cf - crates | tar -C "${STAGE_DIR}" -xf -
 cp -a "${ROOT_DIR}/deploy" "${STAGE_DIR}/deploy"

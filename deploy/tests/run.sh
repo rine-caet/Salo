@@ -1039,6 +1039,46 @@ case_admin_reset_password_refused() {
   [[ ! -e "$d/server.log" ]] || die "the server ran: $(cat "$d/server.log")"
 }
 
+# --- Docker entrypoint -------------------------------------------------------
+
+# Runs deploy/docker-entrypoint.sh as fake root with stubs: the data directory is owned by
+# <owner uid>, and <host uid> is what root in the container maps to (0 = rootful Docker).
+entrypoint() { # <case dir> <owner uid> <host uid>
+  local d="$1"
+  mkdir -p "$d/bin"
+  printf '#!/usr/bin/env bash\necho "%s"\n' "$2" >"$d/bin/stat"
+  printf '#!/usr/bin/env bash\necho "%s"\n' "$3" >"$d/bin/awk"
+  printf '#!/usr/bin/env bash\nif [[ "$*" == *salo ]]; then echo 999; else echo 0; fi\n' >"$d/bin/id"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/chown.log"\n' "$d" >"$d/bin/chown"
+  printf '#!/usr/bin/env bash\necho "setpriv $*"\n' >"$d/bin/setpriv"
+  chmod +x "$d/bin"/*
+  PATH="$d/bin:$PATH" SALO_DATA_DIR="$d/data" sh deploy/docker-entrypoint.sh echo server
+}
+
+case_docker_runs_as_data_owner() {
+  local d out
+  d="$(new_case_dir docker_runs_as_data_owner)"
+  out="$(entrypoint "$d" 1000 0)"
+  [[ "$out" == "setpriv --reuid=1000 --regid=1000 --clear-groups -- echo server" ]] || die "got: $out"
+  [[ ! -e "$d/chown.log" ]] || die "existing data changed owner"
+}
+
+case_docker_new_folder_goes_to_salo() {
+  local d out
+  d="$(new_case_dir docker_new_folder_goes_to_salo)"
+  out="$(entrypoint "$d" 0 0)"
+  [[ "$out" == "setpriv --reuid=999 --regid=999 --clear-groups -- echo server" ]] || die "got: $out"
+  grep -qx -- "-R salo:salo $d/data" "$d/chown.log" || die "not given to salo"
+}
+
+case_docker_rootless_stays_root() {
+  local d out
+  d="$(new_case_dir docker_rootless_stays_root)"
+  out="$(entrypoint "$d" 0 1000)"
+  [[ "$out" == server ]] || die "got: $out"
+  [[ ! -e "$d/chown.log" ]] || die "existing data changed owner"
+}
+
 # --- runner ------------------------------------------------------------------
 
 failures=0
@@ -1067,7 +1107,8 @@ run_case install_safety_backup_swapped
 for name in install_source_rebuilds_binary install_bundle_uses_its_binary install_source_rebuilds_web \
   install_source_rebuilds_cli install_sqlite3_installed install_sqlite3_missing_stops \
   portable_reset_ok portable_reset_copy_fails uninstall_reset_ok uninstall_reset_copy_fails \
-  uninstall_salo_command; do
+  uninstall_salo_command docker_runs_as_data_owner docker_new_folder_goes_to_salo \
+  docker_rootless_stays_root; do
   run_case "$name"
 done
 

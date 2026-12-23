@@ -22,9 +22,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /data salo
 
+COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
 COPY --from=rust-builder /app/target/release/salo-server /usr/local/bin/salo-server
 
-USER salo
+# No USER line: the entrypoint starts as root only to pick the account that owns /data
+# (salo for a new volume), then drops to it before the server runs.
 WORKDIR /data
 VOLUME ["/data"]
 
@@ -34,4 +37,5 @@ ENV SALO_HOST=0.0.0.0 \
     SALO_EXTERNAL_LOOKUPS=true
 
 EXPOSE 8080
+ENTRYPOINT ["sh", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["/usr/local/bin/salo-server"]
